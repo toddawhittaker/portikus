@@ -29,6 +29,7 @@ export {
 	type StateBadgeProps,
 	type WorkspaceState,
 } from "./StateBadge.js";
+export { Switch, type SwitchProps } from "./Switch.js";
 export {
 	CONTROL_CLASS,
 	FIELD_CLASS,

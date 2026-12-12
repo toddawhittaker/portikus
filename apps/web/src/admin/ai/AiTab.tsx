@@ -1,5 +1,5 @@
 import type { AiSettingsView } from "@portikus/contracts";
-import { Skeleton, useToast } from "@portikus/ui";
+import { Skeleton, Switch, useToast } from "@portikus/ui";
 import { errorText } from "../../api/request.js";
 import { AdminSection, AdminGroup as Group } from "../AdminSection.js";
 import { AgentKeysGroup } from "./AgentKeysGroup.js";
@@ -90,21 +90,15 @@ function SwitchGroup({ view }: { view: AiSettingsView }) {
 	return (
 		<Group id="ai-switch-title" title="Assistant" testId="ai-switch-group">
 			<div className="grid gap-1">
-				<label
-					className={`pk-switch text-md ${locked ? "cursor-not-allowed text-ink-muted" : ""}`}
-				>
-					<input
-						type="checkbox"
-						role="switch"
-						aria-checked={on}
-						data-testid="ai-switch"
-						checked={on}
-						aria-disabled={locked || save.isPending || undefined}
-						aria-describedby={REASON}
-						onChange={(event) => toggle(event.target.checked)}
-					/>
-					<span>Turn on the assistant for administrators</span>
-				</label>
+				<Switch
+					className="text-md"
+					label="Turn on the assistant for administrators"
+					testId="ai-switch"
+					checked={on}
+					ariaDisabled={locked || save.isPending}
+					describedBy={REASON}
+					onChange={toggle}
+				/>
 				<p id={REASON} className="pk-muted m-0 text-sm" data-testid="ai-switch-reason">
 					{locked
 						? blocked

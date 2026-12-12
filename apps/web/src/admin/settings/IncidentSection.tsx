@@ -1,4 +1,4 @@
-import { Skeleton, useToast } from "@portikus/ui";
+import { Skeleton, Switch, useToast } from "@portikus/ui";
 import { type ReactNode, useState } from "react";
 import { IncidentConfirm } from "../incident/IncidentConfirm.js";
 import {
@@ -139,19 +139,15 @@ function SwitchRow({
 	}
 	return (
 		<div className="grid max-w-[60rem] gap-2 py-3" data-testid={testId}>
-			<label className="pk-switch font-medium">
-				<input
-					type="checkbox"
-					role="switch"
-					aria-checked={saved}
-					aria-describedby={hintId}
-					data-testid={`${testId}-switch`}
-					// The saved position: it moves only once the change is confirmed and proved.
-					checked={saved}
-					onChange={(event) => setAsking(event.target.checked)}
-				/>
-				<span>{copy.label}</span>
-			</label>
+			<Switch
+				className="font-medium"
+				label={copy.label}
+				testId={`${testId}-switch`}
+				// The saved position: it moves only once the change is confirmed and proved.
+				checked={saved}
+				describedBy={hintId}
+				onChange={setAsking}
+			/>
 			<p id={hintId} className="m-0 max-w-[60ch] text-sm leading-[18px] text-ink-muted">
 				{copy.hint}
 			</p>

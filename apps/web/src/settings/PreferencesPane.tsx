@@ -20,6 +20,7 @@ import {
 	HINT_CLASS,
 	LABEL_CLASS,
 	Select,
+	Switch,
 	TextField,
 	Toggletip,
 } from "@portikus/ui";
@@ -256,20 +257,13 @@ export function PreferencesPane({
 								already running keeps the colors it started with until you restart it.
 							</Toggletip>
 						</div>
-						<label className="pk-switch">
-							<input
-								type="checkbox"
-								role="switch"
-								aria-describedby="terminal-colours-hint"
-								aria-checked={terminalTheme === "light"}
-								checked={terminalTheme === "light"}
-								onChange={(event) =>
-									change({ terminalTheme: event.target.checked ? "light" : "dark" })
-								}
-							/>
-							{/* A fixed name, so on and off mean light and dark. */}
-							<span>Light terminal</span>
-						</label>
+						<Switch
+							// A fixed name, so on and off mean light and dark.
+							label="Light terminal"
+							checked={terminalTheme === "light"}
+							describedBy="terminal-colours-hint"
+							onChange={(light) => change({ terminalTheme: light ? "light" : "dark" })}
+						/>
 						<p className={HINT_CLASS} id="terminal-colours-hint">
 							What a new terminal starts with.
 						</p>

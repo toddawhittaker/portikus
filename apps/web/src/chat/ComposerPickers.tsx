@@ -35,6 +35,7 @@ import {
 	MenuRoot,
 	MenuTrigger,
 	Skeleton,
+	Switch,
 } from "@portikus/ui";
 import {
 	type ReactNode,
@@ -335,21 +336,15 @@ function Pick({
 /** The "Read replies aloud" switch (ADR 0071), in the options panel's heading row. */
 function ReadAloudSwitch({ readAloud }: { readAloud: ReadAloud }) {
 	return (
-		<button
-			type="button"
-			role="switch"
-			aria-checked={readAloud.on}
+		<Switch
 			className="pk-picks-aloud"
-			data-testid="composer-read-aloud"
-			onClick={() => readAloud.set(!readAloud.on)}
-		>
-			<span>Read replies aloud</span>
-			{/* The state is the switch's own; the track and the word are for the eye. */}
-			<span className="pk-picks-aloud-track" aria-hidden={true} />
-			<span className="pk-picks-aloud-state" aria-hidden={true}>
-				{readAloud.on ? "On" : "Off"}
-			</span>
-		</button>
+			label="Read replies aloud"
+			labelFirst={true}
+			showState={true}
+			testId="composer-read-aloud"
+			checked={readAloud.on}
+			onChange={readAloud.set}
+		/>
 	);
 }
 
