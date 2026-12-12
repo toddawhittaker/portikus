@@ -1,16 +1,40 @@
 import { AssistantUnavailableReason } from "@portikus/contracts";
-import { afterEach, describe, expect, test } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { ApiError } from "../api/request.js";
 import { onStepUpProof, promptStepUp, setStepUpPrompt } from "../api/stepUpPrompt.js";
 import {
 	ANOTHER_SIGN_IN_TEXT,
 	assistantSession,
-	isAnotherSignInRefusal,
 	isNotEnabled,
-	isSnapshot,
-	isStepUpRefusal,
 	notEnabledText,
+	readSocketFrame,
+	useAssistantConversation,
 } from "./useAssistant.js";
+
+/** The conversation's socket, as `connectChatStore` hands it to the hook. */
+interface FakeSocket {
+	send: ReturnType<typeof vi.fn>;
+	stop: ReturnType<typeof vi.fn>;
+	onFrame: ((data: unknown) => void) | undefined;
+}
+const sockets: FakeSocket[] = [];
+
+vi.mock("../chat/connectChatStore.js", () => ({
+	connectChatStore: (
+		_path: string,
+		_store: unknown,
+		onFrame?: (data: unknown) => void,
+	) => {
+		const socket: FakeSocket = {
+			send: vi.fn(() => true),
+			stop: vi.fn(),
+			onFrame,
+		};
+		sockets.push(socket);
+		return socket;
+	},
+}));
 
 test("only the server's AI_NOT_ENABLED code reads as not enabled", () => {
 	expect(
@@ -32,46 +56,27 @@ test("every reason has its own browser line", () => {
 	for (const line of lines) expect(line).toMatch(/assistant/i);
 });
 
-test("only an error frame with STEP_UP_REQUIRED is a step-up refusal", () => {
-	const frame = (body: object) => JSON.stringify({ sessionId: "s", seq: 3, ...body });
-	expect(
-		isStepUpRefusal(frame({ type: "error", message: "x", code: "STEP_UP_REQUIRED" })),
-	).toBe(true);
-	expect(isStepUpRefusal(frame({ type: "error", message: "STEP_UP_REQUIRED" }))).toBe(
-		false,
-	);
-	expect(isStepUpRefusal(frame({ type: "text", code: "STEP_UP_REQUIRED" }))).toBe(
-		false,
-	);
-	expect(isStepUpRefusal("STEP_UP_REQUIRED {")).toBe(false);
-	expect(isStepUpRefusal(new ArrayBuffer(2))).toBe(false);
-});
-
-test("only the error frame about another sign-in is that refusal", () => {
-	const frame = (body: object) => JSON.stringify({ sessionId: "s", seq: 3, ...body });
+test("the other-sign-in refusal's words are fixed", () => {
 	expect(ANOTHER_SIGN_IN_TEXT).toBe(
 		"This card was shown in another sign-in. Ask again here.",
 	);
-	expect(
-		isAnotherSignInRefusal(frame({ type: "error", message: ANOTHER_SIGN_IN_TEXT })),
-	).toBe(true);
-	expect(
-		isAnotherSignInRefusal(frame({ type: "error", message: "Something else." })),
-	).toBe(false);
-	expect(
-		isAnotherSignInRefusal(frame({ type: "message", message: ANOTHER_SIGN_IN_TEXT })),
-	).toBe(false);
-	expect(isAnotherSignInRefusal(`${ANOTHER_SIGN_IN_TEXT} {`)).toBe(false);
-	expect(isAnotherSignInRefusal(new ArrayBuffer(2))).toBe(false);
 });
 
-test("only a snapshot frame is a snapshot", () => {
-	expect(isSnapshot(JSON.stringify({ type: "snapshot", seq: 0, cards: [] }))).toBe(
-		true,
-	);
-	expect(isSnapshot(JSON.stringify({ type: "text", text: "snapshot" }))).toBe(false);
-	expect(isSnapshot('"snapshot" {')).toBe(false);
-	expect(isSnapshot(new ArrayBuffer(2))).toBe(false);
+test("only a snapshot or an error frame is read, and only its type and error fields", () => {
+	const frame = (body: object) => JSON.stringify({ sessionId: "s", seq: 3, ...body });
+	expect(readSocketFrame(frame({ type: "snapshot" }))).toEqual({ type: "snapshot" });
+	expect(
+		readSocketFrame(frame({ type: "error", message: "x", code: "STEP_UP_REQUIRED" })),
+	).toEqual({ type: "error", message: "x", code: "STEP_UP_REQUIRED" });
+	expect(
+		readSocketFrame(frame({ type: "error", message: ANOTHER_SIGN_IN_TEXT })),
+	).toEqual({ type: "error", message: ANOTHER_SIGN_IN_TEXT });
+	expect(readSocketFrame(frame({ type: "text", text: "plain" }))).toBeNull();
+	expect(readSocketFrame(frame({ type: 7, note: "snapshot" }))).toBeNull();
+	expect(readSocketFrame('"snapshot" {')).toBeNull();
+	expect(readSocketFrame('"error" {')).toBeNull();
+	expect(readSocketFrame("null")).toBeNull();
+	expect(readSocketFrame(new ArrayBuffer(2))).toBeNull();
 });
 
 describe("a refused approval (SPEC.md section 5.3)", () => {
@@ -186,5 +191,163 @@ describe("the step-up prompt", () => {
 		setStepUpPrompt(async () => true);
 		await promptStepUp({ kind: "window" });
 		expect(order).toEqual(["listener", "asker"]);
+	});
+});
+
+describe("the frames the conversation socket hands the hook", () => {
+	const ID = "11111111-1111-4111-8111-111111111111";
+	const frame = (body: object) => JSON.stringify({ sessionId: ID, seq: 3, ...body });
+	const TEXT = ANOTHER_SIGN_IN_TEXT;
+
+	afterEach(() => {
+		setStepUpPrompt(null);
+		sockets.length = 0;
+	});
+
+	function setup() {
+		const resets: string[] = [];
+		const view = renderHook(() =>
+			useAssistantConversation(ID, (reason) => resets.push(reason)),
+		);
+		const feed = (data: unknown) => {
+			const socket = sockets[sockets.length - 1];
+			act(() => socket?.onFrame?.(data));
+		};
+		return { ...view, resets, feed };
+	}
+
+	/** A proof closed the socket and an answer waits for the new one's snapshot. */
+	function holdAnAnswer(session: ReturnType<typeof setup>["result"]["current"]) {
+		act(() => session.proofMade());
+		act(() => {
+			session.answer("call-1", "approve");
+		});
+		const socket = sockets[sockets.length - 1];
+		expect(socket?.send).not.toHaveBeenCalled();
+	}
+
+	test.each([
+		[
+			"a whole snapshot",
+			frame({ type: "snapshot", cards: [], turnRunning: false, truncated: false }),
+		],
+		[
+			"a bare snapshot, which the store would refuse",
+			JSON.stringify({ type: "snapshot" }),
+		],
+	])("%s frees the answer held for it", (_name, data) => {
+		const { result, feed } = setup();
+		holdAnAnswer(result.current);
+		feed(data);
+		const socket = sockets[sockets.length - 1];
+		expect(socket?.send).toHaveBeenCalledWith({
+			type: "permission.answer",
+			id: "call-1",
+			optionId: "approve",
+		});
+	});
+
+	test("the refusal from another sign-in resets the card as elsewhere", () => {
+		const { resets, feed } = setup();
+		feed(frame({ type: "error", message: TEXT }));
+		expect(resets).toEqual(["elsewhere"]);
+	});
+
+	test("an error frame without the other-sign-in words, or of another type, resets nothing", () => {
+		const { resets, feed } = setup();
+		feed(frame({ type: "error", message: "Something else." }));
+		feed(frame({ type: "message", message: TEXT }));
+		feed(frame({ type: "error" }));
+		expect(resets).toEqual([]);
+	});
+
+	test("a step-up refusal asks for a proof, and the answer follows on the reopened socket", async () => {
+		const { result, feed } = setup();
+		setStepUpPrompt(async () => true);
+		act(() => {
+			result.current.answer("call-1", "approve", "users_delete");
+		});
+		const socket = sockets[sockets.length - 1];
+		expect(socket?.send).toHaveBeenCalledTimes(1);
+		feed(frame({ type: "error", message: "x", code: "STEP_UP_REQUIRED" }));
+		// The proof closes the socket: a new one opens and the answer waits for its snapshot.
+		await vi.waitFor(() => expect(sockets).toHaveLength(2));
+		expect(socket?.stop).toHaveBeenCalled();
+		const reopened = sockets[1];
+		expect(reopened?.send).not.toHaveBeenCalled();
+		feed(frame({ type: "snapshot", cards: [], turnRunning: false, truncated: false }));
+		expect(reopened?.send).toHaveBeenCalledWith({
+			type: "permission.answer",
+			id: "call-1",
+			optionId: "approve",
+			confirmation: "users_delete",
+		});
+	});
+
+	test("a step-up refusal the person cancels resets the card as cancelled", async () => {
+		const { result, resets, feed } = setup();
+		setStepUpPrompt(async () => false);
+		act(() => {
+			result.current.answer("call-1", "approve");
+		});
+		feed(frame({ type: "error", message: "x", code: "STEP_UP_REQUIRED" }));
+		await vi.waitFor(() => expect(resets).toEqual(["cancelled"]));
+	});
+
+	test("an error frame with another code is not a step-up refusal", async () => {
+		const { result, resets, feed } = setup();
+		let asked = 0;
+		setStepUpPrompt(async () => {
+			asked += 1;
+			return true;
+		});
+		act(() => {
+			result.current.answer("call-1", "approve");
+		});
+		feed(frame({ type: "error", message: "x", code: "OTHER" }));
+		feed(frame({ type: "text", code: "STEP_UP_REQUIRED" }));
+		await Promise.resolve();
+		expect(asked).toBe(0);
+		expect(resets).toEqual([]);
+	});
+
+	test("an error frame can be both refusals at once, as each is read on its own", async () => {
+		const { result, resets, feed } = setup();
+		setStepUpPrompt(async () => false);
+		act(() => {
+			result.current.answer("call-1", "approve");
+		});
+		feed(frame({ type: "error", message: TEXT, code: "STEP_UP_REQUIRED" }));
+		await vi.waitFor(() => expect(resets).toEqual(["elsewhere", "cancelled"]));
+	});
+
+	test("malformed, binary and unknown frames do nothing", async () => {
+		const { result, resets, feed } = setup();
+		let asked = 0;
+		setStepUpPrompt(async () => {
+			asked += 1;
+			return true;
+		});
+		holdAnAnswer(result.current);
+		for (const data of [
+			"not json",
+			'"snapshot" {',
+			`${TEXT} {`,
+			"STEP_UP_REQUIRED {",
+			new ArrayBuffer(2),
+			42,
+			null,
+			"null",
+			"[]",
+			JSON.stringify({ type: "no.such.frame", note: "snapshot" }),
+			JSON.stringify({ type: "text", text: "snapshot" }),
+			JSON.stringify({ type: 7 }),
+		])
+			feed(data);
+		await Promise.resolve();
+		const socket = sockets[sockets.length - 1];
+		expect(socket?.send).not.toHaveBeenCalled();
+		expect(resets).toEqual([]);
+		expect(asked).toBe(0);
 	});
 });
