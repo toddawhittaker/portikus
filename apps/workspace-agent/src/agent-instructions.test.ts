@@ -2,11 +2,14 @@
  * The home's instruction files belong to the student; only the platform's
  * own leftovers are removed (SPEC.md §3).
  */
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+	type FileHandle,
 	lstat,
 	mkdir,
 	mkdtemp,
+	open,
 	readFile,
 	readlink,
 	rm,
@@ -15,7 +18,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
 	CLAUDE_INSTRUCTIONS,
 	CODEX_INSTRUCTIONS,
@@ -33,6 +36,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	vi.restoreAllMocks();
 	await rm(root, { recursive: true, force: true });
 });
 
@@ -108,6 +112,39 @@ describe("returnHomeInstructions", () => {
 		expect(await readFile(join(home, CLAUDE_INSTRUCTIONS), "utf8")).toBe(
 			"@~/.codex/AGENTS.md\nmine\n",
 		);
+	});
+
+	test("a named pipe where a file belongs is skipped without blocking", async () => {
+		const codex = join(home, CODEX_INSTRUCTIONS);
+		const claude = join(home, CLAUDE_INSTRUCTIONS);
+		execFileSync("mkfifo", [codex]);
+		execFileSync("mkfifo", [claude]);
+		expect(await returnHomeInstructions(home)).toEqual([]);
+		expect((await lstat(codex)).isFIFO()).toBe(true);
+		expect((await lstat(claude)).isFIFO()).toBe(true);
+	});
+
+	test("a named pipe in the Claude file alone is skipped without blocking", async () => {
+		const claude = join(home, CLAUDE_INSTRUCTIONS);
+		execFileSync("mkfifo", [claude]);
+		expect(await returnHomeInstructions(home)).toEqual([]);
+		expect((await lstat(claude)).isFIFO()).toBe(true);
+	});
+
+	test("a file far past any template's size is left alone and not read whole", async () => {
+		const probe = await open(join(root, "probe"), "w");
+		await probe.close();
+		const readWhole = vi.spyOn(Object.getPrototypeOf(probe) as FileHandle, "readFile");
+		const big = Buffer.alloc(10 * 1024 * 1024, 0x61);
+		await writeFile(join(home, CODEX_INSTRUCTIONS), big);
+		await writeFile(
+			join(home, CLAUDE_INSTRUCTIONS),
+			Buffer.concat([big, Buffer.from("\n")]),
+		);
+		expect(await returnHomeInstructions(home)).toEqual([]);
+		expect((await lstat(join(home, CODEX_INSTRUCTIONS))).size).toBe(big.length);
+		expect((await lstat(join(home, CLAUDE_INSTRUCTIONS))).size).toBe(big.length + 1);
+		expect(readWhole).not.toHaveBeenCalled();
 	});
 
 	test("symbolic links are never followed or replaced", async () => {

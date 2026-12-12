@@ -424,7 +424,7 @@ test("a student lands on the keyboard topic from its anchor", async ({ browser }
 		"Codex (GUI) and Codex (TUI)",
 		"Skills, MCP servers and plugins",
 		"Coding agent status, alerts and usage",
-		"Voice input in a terminal",
+		"Voice input",
 		"Files and the editor",
 		"Code help in the editor",
 		"Recovery points",

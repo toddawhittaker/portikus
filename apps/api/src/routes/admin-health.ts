@@ -22,13 +22,13 @@ import { imagesDirOf, readPublished } from "../image/release-notices.js";
 const WORKER_STALE_AFTER_MS = 2 * 60_000;
 
 /** How long an agent has to answer `/health` before it counts as down. */
-const AGENT_PROBE_TIMEOUT_MS = 2000;
+const AGENT_ANSWER_TIMEOUT_MS = 2000;
 
 /** Ask one agent whether it answers. Never throws. */
 async function agentAnswers(agent: AgentClient): Promise<boolean> {
 	try {
 		const response = await agent.fetchRaw("GET", "/health", {
-			signal: AbortSignal.timeout(AGENT_PROBE_TIMEOUT_MS),
+			signal: AbortSignal.timeout(AGENT_ANSWER_TIMEOUT_MS),
 		});
 		await response.body?.cancel();
 		return response.ok;

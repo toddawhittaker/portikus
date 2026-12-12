@@ -66,8 +66,11 @@ export async function readJson(
 /** How long any one agent call may take before it is treated as unreachable. */
 export const AGENT_TIMEOUT_MS = 5000;
 
-/** The agent's own TLS check is capped at 1 s, so a probe needs little more. */
-export const AGENT_PROBE_TIMEOUT_MS = 1500;
+/**
+ * The agent's own probe may take 3 s (2 s of plain HTTP, then 1 s of TLS), so
+ * the API waits a little longer than that (SPEC.md section 14).
+ */
+export const AGENT_PROBE_TIMEOUT_MS = 3500;
 
 /**
  * Stopping waits three seconds for SIGTERM before SIGKILL, so the agent needs

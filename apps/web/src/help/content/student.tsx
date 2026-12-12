@@ -54,7 +54,7 @@ const KEYS: readonly { keys: string; what: string }[] = [
 	},
 	{
 		keys: "Alt+Shift+M",
-		what: "Hold while a terminal has the keyboard to talk into it; let go to stop. The microphone button in the terminal's title bar does the same while held.",
+		what: "Hold while a terminal, the editor or a chat's message box has the keyboard to talk into it; let go to stop. The microphone button does the same while held.",
 	},
 	{
 		keys: tabFocusKey(),
@@ -297,8 +297,9 @@ export const STUDENT_HELP: HelpPart = {
 							over a terminal, pinch on a trackpad, or use the zoom buttons in its title
 							bar; the percentage between them goes back to 100%. A terminal leaves{" "}
 							<kbd className="pk-mono-body">Ctrl+=</kbd> and{" "}
-							<kbd className="pk-mono-body">Ctrl+-</kbd> to the shell. The zoom is kept
-							for this browser tab only.
+							<kbd className="pk-mono-body">Ctrl+-</kbd> to the shell. Portikus saves
+							the zoom with your settings, so it comes back after a reload, a restarted
+							workspace or in another browser.
 						</li>
 						<li>
 							After the workspace stops or restarts, an old terminal says it ended.
@@ -315,17 +316,23 @@ export const STUDENT_HELP: HelpPart = {
 		AGENT_STATUS_TOPIC,
 		{
 			id: "student-voice",
-			title: "Voice input in a terminal",
+			title: "Voice input",
 			body: (
 				<>
 					<p>
-						You can talk instead of typing. Hold down the microphone button in a
-						terminal's title bar, or hold{" "}
-						<kbd className="pk-mono-body">Alt+Shift+M</kbd> while the terminal has the
-						keyboard, and speak. Listening stops when you let go. With the keyboard on
-						the microphone button, holding Space or Enter works too. The words appear at
-						the bottom of the terminal as they are heard, then are typed at the prompt.
-						Voice input never presses Enter, so check the text and press Enter yourself.
+						You can talk instead of typing, in a terminal, in the editor and in a chat's
+						message box. Hold down the microphone button, or hold{" "}
+						<kbd className="pk-mono-body">Alt+Shift+M</kbd> while the terminal, the
+						editor or the message box has the keyboard, and speak. Listening stops when
+						you let go. With the keyboard on the microphone button, holding Space or
+						Enter works too. In a terminal the button is in the title bar, and the words
+						appear at the bottom of the terminal as they are heard, then are typed at
+						the prompt. In the editor the button is in the file's header line, and each
+						phrase is put in the file at the cursor, replacing any selection, and marks
+						the file unsaved as typing does. There is no microphone on a file you can
+						only look at, such as an image, a CSV table or a diff. In a chat the button
+						is beside Send, and the words go into the message box. Voice input never
+						presses Enter or sends a message, so check the text and send it yourself.
 					</p>
 					<p>
 						Your browser does the listening, not Portikus. The audio goes to your
@@ -708,14 +715,26 @@ export const STUDENT_HELP: HelpPart = {
 					<ul>
 						<li>
 							<strong>Profile</strong> shows what your institution sign-in provides, and
-							lets you add a picture and links.
+							lets you add a picture and links. Under <strong>Linked accounts</strong>,
+							a course sign-in can join your single sign-on (SSO) account: if you opened
+							Portikus from your course and also sign in with your institution's SSO,
+							choose <strong>Link to my SSO account</strong> and finish signing in in
+							the new tab. Your course then opens your SSO account and its workspace.
+							The course account's workspace is archived, not deleted. The button is
+							there only for a short time after you open Portikus from the course; if it
+							is gone, open Portikus from the course again. In an SSO account, the same
+							section lists each linked course sign-in with an <strong>Unlink</strong>{" "}
+							button, and your next launch from that course opens the course account
+							again.
 						</li>
 						<li>
 							<strong>Preferences</strong> covers the color scheme (you can also change
-							it from a file pane's three-dots menu under Color scheme, in Edit or
-							Diff), editor auto-save and word wrap, terminal colors, screen reader
-							mode, desktop notifications for coding agents and your workspace's
-							timezone.
+							it from a file pane's three-dots menu under Color scheme, in Edit or Diff)
+							and the editor color scheme (the editor's colors; light or dark still
+							follows the color scheme), editor auto-save, its delay and word wrap,
+							terminal colors, desktop notifications for coding agents, accessibility
+							(screen reader mode, voice input, and the read-aloud volume and speed) and
+							your workspace's timezone.
 						</li>
 						<li>
 							<strong>Password</strong> appears when your account has a Portikus
@@ -750,10 +769,11 @@ export const STUDENT_HELP: HelpPart = {
 					</p>
 					<p>
 						Once your courses have closed, signing in shows a{" "}
-						<strong>Course closed</strong> page instead of your workspace. It lists your
-						projects, archived ones included, with a <strong>Download</strong> button
-						for each, which gives you a zip. There is no terminal, editor or chat there.
-						Download what you want to keep before the date in the email.
+						<strong>Your course has ended</strong> page instead of your workspace. It
+						lists your projects, archived ones included, with a{" "}
+						<strong>Download</strong> button for each, which gives you a zip. There is
+						no terminal, editor or chat there. Download what you want to keep before the
+						date in the email.
 					</p>
 					<p>
 						After the date, your account and workspace are gone and Portikus cannot

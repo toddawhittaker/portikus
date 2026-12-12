@@ -7,9 +7,9 @@ export const AGENT_STATUS_TOPIC: HelpPart["topics"][number] = {
 	body: (
 		<>
 			<p>
-				A terminal running Claude Code or Codex shows what the agent is doing, in its
-				tab and in the project list. The mark has a shape as well as a color, and the
-				tab's name says it too.
+				A tab running Claude Code or Codex, a terminal or a chat, shows what the agent
+				is doing, in the tab and in the project list. The mark has a shape as well as a
+				color, and the tab's name says it too.
 			</p>
 			<ul>
 				<li>
@@ -23,8 +23,8 @@ export const AGENT_STATUS_TOPIC: HelpPart["topics"][number] = {
 					not looked at it yet. The marks forget this when you reload the page.
 				</li>
 				<li>
-					A project in the list shows the most urgent state of its terminals, so you can
-					see an agent in another project that is waiting for you.
+					A project in the list shows the most urgent state of its tabs, so you can see
+					an agent in another project that is waiting for you.
 				</li>
 				<li>
 					Under each project, the project list also shows each agent tab that has

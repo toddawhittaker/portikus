@@ -234,7 +234,8 @@ export class CodexAgent implements ChatAgent {
 	/** The app-server, started and on its thread; a stopped one is started again. */
 	private async ready(): Promise<Client> {
 		if (this.stopping) throw new Error(STOPPED_MESSAGE);
-		if (!this.client?.running) {
+		// A client still in its handshake has no thread yet, so a send waits for it.
+		if (this.starting || !this.client?.running) {
 			this.starting ??= this.boot().finally(() => {
 				this.starting = null;
 			});
@@ -694,12 +695,11 @@ export class CodexAgent implements ChatAgent {
 		const input = await this.input(text, attachments);
 		if (input.length === 0) return;
 		const client = await this.ready();
-		this.userMessage(text, attachments);
+		const messageId = this.userMessage(text, attachments);
 		this.beginTurn();
 		const collaboration = this.settings.mode === "plan" ? "plan" : "default";
-		const start = client.request(
-			"turn/start",
-			turnStartParams(
+		const start = client.request("turn/start", {
+			...turnStartParams(
 				this.threadId,
 				input,
 				this.settings,
@@ -707,7 +707,8 @@ export class CodexAgent implements ChatAgent {
 				collaboration,
 				this.collaboration,
 			),
-		);
+			clientUserMessageId: messageId,
+		});
 		this.turnStart = start.then(
 			(result) => {
 				const turn = parsed(TurnStartResult, result)?.turn;
@@ -731,26 +732,38 @@ export class CodexAgent implements ChatAgent {
 		await this.turnStart;
 		const client = this.client;
 		if (!client || !this.turnId) throw new Error(BUSY_MESSAGE);
+		const messageId = randomUUID();
 		try {
 			await client.request("turn/steer", {
 				threadId: this.threadId,
 				input,
 				expectedTurnId: this.turnId,
+				clientUserMessageId: messageId,
 			});
 		} catch {
 			throw new Error("Codex cannot take a message right now. Wait, or stop it first.");
 		}
-		this.userMessage(text, attachments);
+		this.userMessage(text, attachments, messageId);
 	}
 
-	private userMessage(text: string, attachments: ChatAttachment[]): void {
+	/**
+	 * Show the student's message. Its id goes to Codex as the message's
+	 * client id, which the rebuilt history keeps, so whatever is placed after
+	 * it, such as an automatic handoff notice, survives a reload (SPEC.md §10.8).
+	 */
+	private userMessage(
+		text: string,
+		attachments: ChatAttachment[],
+		id: string = randomUUID(),
+	): string {
 		this.sink.emit({
 			type: "message",
-			id: randomUUID(),
+			id,
 			role: "user",
 			markdown: text,
 			...(attachments.length > 0 ? { attachments } : {}),
 		});
+		return id;
 	}
 
 	/** Run a `!` command with Codex's own shell command, outside the model (ADR 0073). */
