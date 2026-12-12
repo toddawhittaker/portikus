@@ -15,7 +15,10 @@ const FIRST = project({ id: "44444444-4444-4444-8444-444444444444", name: "alpha
 const SECOND = project({ id: "55555555-5555-4555-8555-555555555555", name: "bravo" });
 const KEY = `portikus.lastProject.${WORKSPACE.id}`;
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+	localStorage.clear();
+	FakeWebSocket.reset();
+});
 afterEach(() => vi.unstubAllGlobals());
 
 test("with nothing remembered, the first project opens", () => {
@@ -64,7 +67,7 @@ function stubProjects() {
 
 /** The centre pane shows its route once the server has said the workspace is running. */
 async function workspaceRunning() {
-	FakeWebSocket.last = null;
+	FakeWebSocket.reset();
 	await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
 	act(() =>
 		FakeWebSocket.last?.onmessage?.({

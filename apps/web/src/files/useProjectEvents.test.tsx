@@ -141,8 +141,7 @@ function closeLatest(code: number, waitMs: number) {
 
 beforeEach(() => {
 	vi.useFakeTimers();
-	FakeWebSocket.all = [];
-	FakeWebSocket.last = null;
+	FakeWebSocket.reset();
 	vi.stubGlobal("WebSocket", FakeWebSocket);
 });
 
@@ -153,8 +152,7 @@ afterEach(() => {
 
 test("a socket the server refuses is not opened again", () => {
 	for (const code of [4401, 4404, 1008]) {
-		FakeWebSocket.all = [];
-		FakeWebSocket.last = null;
+		FakeWebSocket.reset();
 		const { unmount } = mountSocket();
 		expect(FakeWebSocket.all).toHaveLength(1);
 		closeLatest(code, 60_000);

@@ -85,18 +85,25 @@ describe("font sizes stay on the type scale", () => {
 		expect(scan(WEB_CSS, `a { font-size: ${value}; }`)).toEqual([]);
 	});
 
-	test.each(["11px", "12.5px", "1rem", "0.8rem", "small", "120%", "var(--other)"])(
-		"%s is found, with its line and the fix",
-		(value) => {
-			const hits = scan(
-				"packages/ui/src/theme.css",
-				`a {\n\tcolor: red;\n\tfont-size: ${value};\n}`,
-			);
-			expect(hits).toMatchObject([{ line: 3 }]);
-			expect(hits[0]?.message).toContain(value);
-			expect(hits[0]?.message).toContain("var(--text-xs)");
-		},
-	);
+	test.each([
+		"11px",
+		"12.5px",
+		"1rem",
+		"0.8rem",
+		"small",
+		"120%",
+		"var(--other)",
+		"var(--text-sm--line-height)",
+		"var(--text-2xl--line-height)",
+	])("%s is found, with its line and the fix", (value) => {
+		const hits = scan(
+			"packages/ui/src/theme.css",
+			`a {\n\tcolor: red;\n\tfont-size: ${value};\n}`,
+		);
+		expect(hits).toMatchObject([{ line: 3 }]);
+		expect(hits[0]?.message).toContain(value);
+		expect(hits[0]?.message).toContain("var(--text-xs)");
+	});
 
 	test("a value without a closing semicolon and !important are read", () => {
 		expect(scan(WEB_CSS, "a { font-size: 11px }")).toHaveLength(1);
@@ -122,6 +129,48 @@ describe("font sizes stay on the type scale", () => {
 		);
 		expect(hits).toMatchObject([{ line: 1 }, { line: 2 }]);
 		expect(hits[0]?.message).toContain("text-xs");
+	});
+
+	test.each(["text-[0.8rem]", "text-[12pt]", "text-[length:1.2rem]", "text-[.9rem]"])(
+		"the Tailwind size %s is found",
+		(cls) => {
+			const hits = scan(UI_TSX, `<b className="px-1 md:${cls}" />`);
+			expect(hits).toMatchObject([{ line: 1 }]);
+			expect(hits[0]?.message).toContain(cls);
+		},
+	);
+
+	test.each([
+		"fontSize: 12",
+		"fontSize: 0.75",
+		"fontSize: 12px",
+		"fontSize: 1rem",
+		`fontSize: "11px"`,
+		"fontSize: '0.8rem'",
+		"fontSize: `13pt`",
+	])("the inline size %s is found in a component", (inline) => {
+		const hits = scan(
+			UI_TSX,
+			`const a = 1;\nconst x = <b style={{ color: "red", ${inline} }} />;`,
+		);
+		expect(hits).toMatchObject([{ line: 2 }]);
+		expect(hits[0]?.message).toContain("text-xs");
+	});
+
+	test("an inline size from a token, a variable or an em is allowed, and only .tsx is read", () => {
+		for (const ok of [
+			`fontSize: "var(--text-sm)"`,
+			"fontSize: size",
+			`fontSize: "inherit"`,
+			`fontSize: "0.9em"`,
+		]) {
+			expect(scan(UI_TSX, `const x = <b style={{ ${ok} }} />;`)).toEqual([]);
+		}
+		expect(
+			scan("packages/ui/src/a.ts", "const x = <b style={{ fontSize: 12 }} />;"),
+		).toEqual([]);
+		// A library option is not a style prop.
+		expect(scan(UI_TSX, "new Xterm({ fontSize: 13 });")).toEqual([]);
 	});
 
 	test("Tailwind scale classes and variable sizes are allowed", () => {

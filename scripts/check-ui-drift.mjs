@@ -15,9 +15,10 @@ const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
 const SWITCH_HOME = "packages/ui/src/primitives/Switch.tsx";
 
 // A font size is on the scale when it is a type token, inherited, relative to
-// the parent (em), or the density token, which is itself 13 or 14 px.
+// the parent (em), or the density token, which is itself 13 or 14 px. A
+// `--text-*--line-height` token is a line height, not a size.
 const SIZE_OK = [
-	/^var\(--text-[a-z0-9-]+\)$/,
+	/^var\(--text-(?![a-z0-9-]*--)[a-z0-9-]+\)$/,
 	/^inherit$/,
 	/^\d*\.?\d+em$/,
 	/^var\(--pk-font\)$/,
@@ -88,12 +89,29 @@ function checkFontSize(path, src, hits) {
 			});
 		}
 	} else if (/\.tsx?$/.test(path)) {
-		for (const m of src.matchAll(/\btext-\[\d*\.?\d+px\]/g)) {
+		// An arbitrary Tailwind size in px, rem or pt, e.g. text-[11px] or text-[0.8rem].
+		for (const m of src.matchAll(/\btext-\[[^\]]*\d(?:px|rem|pt)\]/g)) {
 			hits.push({
 				path,
 				line: lineOf(src, m.index),
 				message: `${m[0]} is off the type scale; use text-xs to text-2xl (packages/ui/src/theme.css)`,
 			});
+		}
+		// An inline size in a style prop: a bare number, or a px, rem or pt
+		// literal. A library option such as xterm's `fontSize: 13` is not a
+		// style prop and is left alone.
+		if (path.endsWith(".tsx")) {
+			const size =
+				/\bfontSize\s*:\s*(?:\d*\.?\d+(?:px|rem|pt)?\b|["'`]\s*\d*\.?\d+(?:px|rem|pt)\s*["'`])/g;
+			for (const prop of src.matchAll(/\bstyle=\{\{[\s\S]*?\}\}/g)) {
+				for (const m of prop[0].matchAll(size)) {
+					hits.push({
+						path,
+						line: lineOf(src, prop.index + m.index),
+						message: `${m[0]} is off the type scale; use a text-xs to text-2xl class or var(--text-xs) to var(--text-2xl) (packages/ui/src/theme.css)`,
+					});
+				}
+			}
 		}
 	}
 }

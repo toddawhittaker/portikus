@@ -333,7 +333,7 @@ export async function startFakeAgent(
 	registerProcessRoutes(app, s);
 	registerListeningRoutes(app, s);
 	registerCodingAgentRoutes(app, s);
-	registerChatRoutes(app, s);
+	const { chats } = registerChatRoutes(app, s);
 	const languageServers = registerLanguageServerRoutes(app);
 
 	await app.listen({ port: options.port ?? 0, host: "127.0.0.1" });
@@ -383,6 +383,8 @@ export async function startFakeAgent(
 				s.memory,
 				s.reinstallNotes,
 				s.terminalsExit,
+				chats,
+				pendingFsPaths,
 			]) {
 				map.clear();
 			}
