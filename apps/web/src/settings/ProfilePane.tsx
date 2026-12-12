@@ -150,7 +150,7 @@ export function ProfilePane({
 								/>
 							) : (
 								<span
-									className="grid size-12 shrink-0 place-items-center rounded-full border border-line bg-surface-sunken text-[15px] font-semibold text-ink"
+									className="grid size-12 shrink-0 place-items-center rounded-full border border-line bg-surface-sunken text-lg font-semibold text-ink"
 									data-testid="account-initials"
 									aria-hidden="true"
 								>

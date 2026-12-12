@@ -25,7 +25,7 @@ export function AdministratorsOnly() {
 				<Link
 					to="/"
 					data-testid="open-my-workspace"
-					className="pk-btn pk-focus-ring inline-flex h-[var(--size-control-lg)] items-center justify-center rounded-sm bg-accent-fill px-5 font-medium text-[15px] text-on-accent-fill no-underline hover:bg-accent-fill-hover active:bg-accent-fill-active"
+					className="pk-btn pk-focus-ring inline-flex h-[var(--size-control-lg)] items-center justify-center rounded-sm bg-accent-fill px-5 font-medium text-md text-on-accent-fill no-underline hover:bg-accent-fill-hover active:bg-accent-fill-active"
 				>
 					Open my workspace
 				</Link>

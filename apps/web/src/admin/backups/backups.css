@@ -39,9 +39,9 @@
 	}
 	.pk-backup-sets tbody th {
 		grid-area: when;
-		font-size: 15px;
+		font-size: var(--text-lg);
 		font-weight: 600;
-		line-height: 22px;
+		line-height: var(--leading-lg);
 	}
 	.pk-backup-sets thead th:nth-child(n + 3) {
 		display: none;
