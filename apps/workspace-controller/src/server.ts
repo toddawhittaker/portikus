@@ -351,22 +351,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 			body: StartInstanceRequest,
 			budgetMs: (body) => startBudgetMs(body.timeoutSeconds),
 			flight: "start",
-			run: (name, body, signal) =>
-				provider.start(
-					name,
-					{
-						timeoutSeconds: body.timeoutSeconds,
-						agentToken: body.agentToken,
-						hostname: body.hostname,
-						previewHostSuffix: body.previewHostSuffix,
-						timezone: body.timezone,
-						dockerGiB: body.dockerGiB,
-						recoveryGiB: body.recoveryGiB,
-						cpuAllowance: body.cpuAllowance,
-						docker: body.docker,
-					},
-					signal,
-				),
+			run: (name, body, signal) => provider.start(name, body, signal),
 			send: (reply, result, { name, log, durationMs }) => {
 				log.info({ instance: name, durationMs }, "instance started");
 				return reply.code(200).send(result);
