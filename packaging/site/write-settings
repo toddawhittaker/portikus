@@ -25,6 +25,10 @@ Usage:
       settings that differ from the site view's while accounts are not
       carried over to them. The admin page's open trial (in the root site
       job's state DIR) is not checked.
+  write-settings [--etc DIR] [--keys FILE] check-secrets
+      `portikus setup` runs it too: refuses, exiting 1, a secrets.yaml that
+      holds an install answer, since setup passes it to Ansible after
+      portikus.yaml and the answer there would win. Names keys, never values.
 """
 
 import base64
@@ -723,6 +727,12 @@ def read_answers(etc, keys_file):
     }
 
 
+def answers_in_secrets(etc, keys_file):
+    """The install answers secrets.yaml holds; there they would replace portikus.yaml's."""
+    secrets = load(etc + "/secrets.yaml")
+    return sorted(key for _, key, kind in read_keys(keys_file) if kind == "setting" and key in secrets)
+
+
 def main(argv):
     etc, keys_file, state, public_port, args = ETC, KEYS_FILE, STATE, None, argv[1:]
     check_accounts = "--check-accounts" in args
@@ -748,6 +758,14 @@ def main(argv):
         refusal = setup_refusal(etc, state)
         if refusal:
             print(refusal, file=sys.stderr)
+            return 1
+        return 0
+    if args == ["check-secrets"]:
+        stray = answers_in_secrets(etc, keys_file)
+        if stray:
+            print(etc + "/secrets.yaml holds install answers, which would replace those in portikus.yaml: "
+                  + ", ".join(stray) + ". Move them to portikus.yaml or run sudo dpkg-reconfigure portikus.",
+                  file=sys.stderr)
             return 1
         return 0
     if args:

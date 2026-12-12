@@ -205,6 +205,23 @@ class WriteSettings(unittest.TestCase):
                     self.assertNotIn("Traceback", caught.exception.stderr)
                     self.assertEqual(Path(self.etc, name).read_text(), text)
 
+    def check_secrets(self):
+        return subprocess.run([sys.executable, str(WRITER), "--etc", self.etc, "--keys", str(KEYS), "check-secrets"],
+                              capture_output=True, text=True)
+
+    def test_an_install_answer_in_secrets_yaml_is_refused(self):
+        """Setup reads secrets.yaml after portikus.yaml, so an answer there would replace the one debconf shows."""
+        self.write(self.BASE)
+        self.assertEqual(self.check_secrets().returncode, 0)
+        self.lay_out({"secrets.yaml": "portikus_alert_webhook_url: https://hooks.example.edu/x\n"})
+        self.assertEqual(self.check_secrets().returncode, 0)
+        self.lay_out({"secrets.yaml": "portikus_alert_webhook_url: https://hooks.example.edu/x\n"
+                                      "portikus_public_host: other.example.edu\n"})
+        done = self.check_secrets()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("portikus_public_host", done.stderr)
+        self.assertNotIn("other.example.edu", done.stderr)
+
     def test_an_empty_file_counts_as_no_settings(self):
         self.lay_out({"portikus.yaml": "", "secrets.yaml": "# nothing yet\n"})
         self.write(self.BASE)
