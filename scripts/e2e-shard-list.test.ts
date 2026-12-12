@@ -1,6 +1,11 @@
 import { describe, expect, test } from "vitest";
 // @ts-expect-error The shard script is a plain .mjs script with no type declarations.
-import { addTimings, packShards, parseTimings, ranAllShards } from "./e2e-shard-list.mjs";
+import {
+	addTimings,
+	packShards,
+	parseTimings,
+	ranAllShards,
+} from "./e2e-shard-list.mjs";
 
 type Shard = { files: string[]; seconds: number };
 const pack = (
