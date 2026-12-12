@@ -1,5 +1,13 @@
 import type { AdminEgressView } from "@portikus/contracts";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import type { QueryClient } from "@tanstack/react-query";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { json, openToggletip, renderWithQuery, stubFetch } from "../../test-utils.js";
 import { NetworkTab } from "./NetworkTab.js";
@@ -17,8 +25,14 @@ interface Call {
 function stubEgress(
 	start: AdminEgressView,
 	answer?: (call: Call) => Response | undefined,
+	elsewhere?: { bump?: () => void },
 ): Call[] {
 	let view = start;
+	if (elsewhere) {
+		elsewhere.bump = () => {
+			view = { ...view, version: view.version + 1 };
+		};
+	}
 	const calls: Call[] = [];
 	stubFetch((url, init) => {
 		const method = init?.method ?? "GET";
@@ -35,10 +49,31 @@ function stubEgress(
 		calls.push(call);
 		const special = answer?.(call);
 		if (special) return special;
+		// As the API does: a write made against an older version is refused.
+		const sent =
+			(call.body as { version?: number } | undefined)?.version ??
+			Number(new URL(url, "http://x").searchParams.get("version"));
+		if (sent !== view.version) {
+			return json(409, { code: "EGRESS_VERSION_STALE", message: "stale" });
+		}
 		view = { ...view, version: view.version + 1 };
 		return json(200, view);
 	});
 	return calls;
+}
+
+/**
+ * Another administrator's change lands: the server's version moves on and
+ * the page's next poll brings the new view while a dialog is open. The
+ * stale-version refusal then has to come from the version the dialog opened with.
+ */
+async function changedElsewhere(client: QueryClient, bump: () => void) {
+	bump();
+	await act(async () => {
+		await client.refetchQueries({ queryKey: ["admin", "egress"] });
+		// The query cache hands the new view to the page on the next tick.
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	});
 }
 
 async function shown() {
@@ -647,5 +682,79 @@ describe("blocked sites (ADR 0043)", () => {
 		const row = screen.getByTestId("egress-blocked-row");
 		expect(row.textContent).toContain("Blocked site");
 		expect(within(row).queryByRole("button")).toBeNull();
+	});
+});
+
+describe("a dialog saves against the version it opened with (SPEC.md section 20.1)", () => {
+	const REFUSED =
+		"Someone else changed the network policy, so it was reloaded. Check it and try again.";
+
+	test("the entry dialog", async () => {
+		const elsewhere: { bump?: () => void } = {};
+		const calls = stubEgress(egressView(), undefined, elsewhere);
+		const client = renderWithQuery(<NetworkTab />);
+		await shown();
+		fireEvent.click(screen.getByRole("button", { name: "Edit api.example.edu" }));
+		const dialog = await screen.findByTestId("egress-entry-dialog");
+		await changedElsewhere(client, () => elsewhere.bump?.());
+		fireEvent.click(within(dialog).getByTestId("egress-entry-save"));
+		await waitFor(() => expect(calls).toHaveLength(1));
+		expect(calls[0]?.body).toMatchObject({ version: 3 });
+		expect((await within(dialog).findByTestId("egress-entry-error")).textContent).toBe(
+			REFUSED,
+		);
+	});
+
+	test("the blocked site dialog", async () => {
+		const elsewhere: { bump?: () => void } = {};
+		const calls = stubEgress(egressView({ mode: "open" }), undefined, elsewhere);
+		const client = renderWithQuery(<NetworkTab />);
+		await shown();
+		fireEvent.click(screen.getByTestId("egress-block-add"));
+		const dialog = await screen.findByTestId("egress-block-dialog");
+		fireEvent.change(within(dialog).getByTestId("egress-block-value"), {
+			target: { value: "chess.example.com" },
+		});
+		await changedElsewhere(client, () => elsewhere.bump?.());
+		fireEvent.click(within(dialog).getByTestId("egress-block-save"));
+		await waitFor(() => expect(calls).toHaveLength(1));
+		expect(calls[0]?.body).toMatchObject({ version: 3 });
+		expect((await within(dialog).findByTestId("egress-block-error")).textContent).toBe(
+			REFUSED,
+		);
+	});
+
+	test("the unblock confirmation", async () => {
+		const elsewhere: { bump?: () => void } = {};
+		const calls = stubEgress(egressView({ mode: "open" }), undefined, elsewhere);
+		const client = renderWithQuery(<NetworkTab />);
+		await shown();
+		fireEvent.click(screen.getByRole("button", { name: "Remove dns.google" }));
+		const confirm = await screen.findByTestId("egress-block-remove-dialog");
+		await changedElsewhere(client, () => elsewhere.bump?.());
+		fireEvent.click(within(confirm).getByRole("button", { name: "Remove" }));
+		await waitFor(() => expect(calls).toHaveLength(1));
+		expect(calls[0]?.url).toContain("?version=3");
+		expect((await within(confirm).findByRole("alert")).textContent).toBe(REFUSED);
+	});
+
+	test("the ports form takes the version from when editing began", async () => {
+		const elsewhere: { bump?: () => void } = {};
+		const calls = stubEgress(egressView(), undefined, elsewhere);
+		const client = renderWithQuery(<NetworkTab />);
+		await shown();
+		fireEvent.change(screen.getByTestId("egress-ports"), { target: { value: "443" } });
+		await changedElsewhere(client, () => elsewhere.bump?.());
+		fireEvent.click(screen.getByTestId("egress-ports-save"));
+		await waitFor(() => expect(calls).toHaveLength(1));
+		expect(calls[0]?.body).toEqual({ version: 3, ports: [443] });
+		expect((await screen.findByRole("alert")).textContent).toBe(REFUSED);
+		// The refusal reloaded the policy, so trying again carries the current version.
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		fireEvent.click(screen.getByTestId("egress-ports-save"));
+		await waitFor(() => expect(calls).toHaveLength(2));
+		expect(calls[1]?.body).toEqual({ version: 4, ports: [443] });
 	});
 });

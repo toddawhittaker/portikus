@@ -12,6 +12,9 @@ export function PortsPart({ view }: { view: AdminEgressView }) {
 	const write = useEgressWrite();
 	const toast = useToast();
 	const [draft, setDraft] = useState<string | null>(null);
+	// The policy version when editing began, so a poll in between cannot hide
+	// another administrator's change from the API's stale-version check.
+	const [editedAt, setEditedAt] = useState<number | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const value = draft ?? view.ports.join(", ");
 
@@ -23,13 +26,19 @@ export function PortsPart({ view }: { view: AdminEgressView }) {
 		}
 		setError(null);
 		write.mutate(
-			{ kind: "ports", version: view.version, ports: parsed.ports },
+			{ kind: "ports", version: editedAt ?? view.version, ports: parsed.ports },
 			{
 				onSuccess: () => {
 					setDraft(null);
+					setEditedAt(null);
 					toast.show({ tone: "success", title: "Ports saved" });
 				},
-				onError: (failure) => setError(egressErrorText(failure)),
+				onError: (failure) => {
+					// The refusal reloads the policy, so the next try, which the message asks
+					// for, carries the current version.
+					setEditedAt(null);
+					setError(egressErrorText(failure));
+				},
 			},
 		);
 	}
@@ -58,7 +67,10 @@ export function PortsPart({ view }: { view: AdminEgressView }) {
 					data-testid="egress-ports"
 					value={value}
 					error={announced(error)}
-					onChange={(event) => setDraft(event.target.value)}
+					onChange={(event) => {
+						setEditedAt((began) => began ?? view.version);
+						setDraft(event.target.value);
+					}}
 				/>
 				{/* An empty label row, so Save lines up with the input whatever shows under it. */}
 				<div className={FIELD_CLASS}>

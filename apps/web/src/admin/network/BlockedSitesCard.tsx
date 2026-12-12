@@ -23,8 +23,16 @@ import { egressErrorText, useEgressWrite } from "./queries.js";
 export function BlockedSitesCard({ view }: { view: AdminEgressView }) {
 	const write = useEgressWrite();
 	const toast = useToast();
-	const [draft, setDraft] = useState<BlockedSiteDraft | null>(null);
-	const [removing, setRemoving] = useState<EgressBlockedSite | null>(null);
+	// Each dialog keeps the policy version it opened with, so a later poll cannot
+	// hide another administrator's change from the API's stale-version check.
+	const [draft, setDraft] = useState<{
+		site: BlockedSiteDraft;
+		version: number;
+	} | null>(null);
+	const [removing, setRemoving] = useState<{
+		site: EgressBlockedSite;
+		version: number;
+	} | null>(null);
 	const removed = useRef(false);
 	const sites = view.blockedSites;
 	const idle = view.mode === "allow-list" && sites.length === 0;
@@ -32,10 +40,10 @@ export function BlockedSitesCard({ view }: { view: AdminEgressView }) {
 	function remove() {
 		if (!removing) return;
 		write.mutate(
-			{ kind: "block-remove", version: view.version, id: removing.id },
+			{ kind: "block-remove", version: removing.version, id: removing.site.id },
 			{
 				onSuccess: () => {
-					toast.show({ tone: "success", title: `${removing.value} unblocked` });
+					toast.show({ tone: "success", title: `${removing.site.value} unblocked` });
 					// The row and its Remove button are gone, so focus the card heading.
 					removed.current = true;
 					setRemoving(null);
@@ -68,7 +76,9 @@ export function BlockedSitesCard({ view }: { view: AdminEgressView }) {
 				<Button
 					iconStart="plus"
 					data-testid="egress-block-add"
-					onClick={() => setDraft({ value: "", label: "" })}
+					onClick={() =>
+						setDraft({ site: { value: "", label: "" }, version: view.version })
+					}
 				>
 					Block…
 				</Button>
@@ -110,7 +120,10 @@ export function BlockedSitesCard({ view }: { view: AdminEgressView }) {
 											className="pk-row-action"
 											aria-label={`Edit ${site.value}`}
 											onClick={() =>
-												setDraft({ id: site.id, value: site.value, label: site.label })
+												setDraft({
+													site: { id: site.id, value: site.value, label: site.label },
+													version: view.version,
+												})
 											}
 										>
 											Edit
@@ -122,7 +135,7 @@ export function BlockedSitesCard({ view }: { view: AdminEgressView }) {
 											aria-label={`Remove ${site.value}`}
 											onClick={() => {
 												removed.current = false;
-												setRemoving(site);
+												setRemoving({ site, version: view.version });
 											}}
 										>
 											Remove
@@ -136,8 +149,8 @@ export function BlockedSitesCard({ view }: { view: AdminEgressView }) {
 			)}
 			{draft ? (
 				<BlockedSiteDialog
-					draft={draft}
-					version={view.version}
+					draft={draft.site}
+					version={draft.version}
 					onClose={() => setDraft(null)}
 				/>
 			) : null}
@@ -154,7 +167,7 @@ export function BlockedSitesCard({ view }: { view: AdminEgressView }) {
 					<ConfirmDialog
 						id="egress-block-remove-confirm"
 						testId="egress-block-remove-dialog"
-						title={`Unblock ${removing.value}?`}
+						title={`Unblock ${removing.site.value}?`}
 						description={
 							view.mode === "open"
 								? "Workspaces can reach it again within seconds."
