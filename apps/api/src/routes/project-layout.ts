@@ -30,20 +30,27 @@ function countPanes(node: SplitNode): number {
 	return node.children.reduce((total, child) => total + countPanes(child), 0);
 }
 
-/** Layout bytes the user keeps in every project but `exceptProjectId`. */
-async function otherLayoutBytes(
+/**
+ * Layout bytes the user would keep with `text` saved in `projectId`. The new
+ * layout is measured as the column stores it, the way the others are, so a
+ * save that fits is never counted over the limit afterwards.
+ */
+async function layoutBytesWith(
 	db: Kysely<Database>,
 	userId: string,
-	exceptProjectId: string,
+	projectId: string,
+	text: string,
 ): Promise<number> {
 	const row = await db
 		.selectFrom("projects")
 		.innerJoin("workspaces", "workspaces.id", "projects.workspace_id")
 		.select(
-			sql<string>`coalesce(sum(octet_length(projects.layout::text)), 0)::text`.as("n"),
+			sql<string>`(coalesce(sum(octet_length(projects.layout::text)), 0) + octet_length(${text}::jsonb::text))::text`.as(
+				"n",
+			),
 		)
 		.where("workspaces.owner_user_id", "=", userId)
-		.where("projects.id", "!=", exceptProjectId)
+		.where("projects.id", "!=", projectId)
 		.executeTakeFirstOrThrow();
 	return Number(row.n);
 }
@@ -107,8 +114,7 @@ export function registerProjectLayoutRoutes(
 			const userId = requireUser(request).id;
 			// A soft bound: two saves racing may pass it by one layout each.
 			if (
-				(await otherLayoutBytes(db, userId, row.id)) + Buffer.byteLength(text) >
-				MAX_LAYOUT_BYTES_PER_USER
+				(await layoutBytesWith(db, userId, row.id, text)) > MAX_LAYOUT_BYTES_PER_USER
 			) {
 				return sendError(
 					reply,
