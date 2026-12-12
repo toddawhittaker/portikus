@@ -51,9 +51,12 @@ export { AgentCallError, AgentStreamError };
  * body that breaks mid-stream reads as undefined, so a route answers that the
  * reply could not be read rather than failing with a 500.
  */
-export async function readJson(response: Response): Promise<unknown> {
+export async function readJson(
+	response: Response,
+	limitBytes?: number,
+): Promise<unknown> {
 	try {
-		return await readCappedJson(response);
+		return await readCappedJson(response, limitBytes);
 	} catch (error) {
 		if (error instanceof AgentStreamError) return undefined;
 		throw error;
