@@ -6,7 +6,7 @@ It owns /etc/portikus/notify.json, the administrator alert settings (ADR
 that let the API and the worker reach the alert hosts those settings name.
 
 Setup also has it write /etc/portikus/notify-operator.json, the channels the
-operator set at install, from secrets.yaml or the old alerts.env only. Kept
+operator set at install, from secrets.yaml only. Kept
 alerts (a staff change made with a key) go to them as well as to notify.json's
 (SPEC.md section 20.3). No request or restore rewrites that file, and
 alerts.conf always lets its hosts through.
@@ -38,9 +38,9 @@ Usage:
   alerts-job            take and apply pending requests (the path unit)
   alerts-job seed       setup: write notify-operator.json from the
                         secrets.yaml values on standard input
-                        ({"pushoverUserKey", "pushoverAppToken", "webhookUrl"})
-                        or else from the old alerts.env; create notify.json
-                        from the same values when it is missing; then bring
+                        ({"pushoverUserKey", "pushoverAppToken", "webhookUrl"});
+                        create notify.json from the same values when it is
+                        missing; then bring
                         alerts.conf in line with both files
   alerts-job restore    a backup restore: a whole notify.json on standard
                         input replaces the current one
@@ -70,8 +70,6 @@ NOTIFY_FILE = "/etc/portikus/notify.json"
 # The install-time channels; only setup writes it (SPEC.md section 20.3).
 OPERATOR_FILE = "/etc/portikus/notify-operator.json"
 NOTIFY_GROUP = "portikus-notify"
-# Written by setup up to Epic 35; read once, to seed notify.json.
-ALERTS_ENV = "/etc/portikus/alerts.env"
 # The egress proxy includes every *.conf here; this job owns alerts.conf.
 PROXY_DIR = "/etc/portikus/egress-proxy.d"
 PROXY_FILE = "alerts.conf"
@@ -341,7 +339,7 @@ def merge(update, stored):
 
 
 def legacy_file(user_key, app_token, webhook_url):
-    """notify.json from the Pushover keys and webhook URL of secrets.yaml or alerts.env."""
+    """notify.json from the Pushover keys and webhook URL of secrets.yaml."""
     alerts = dict(OFF["alerts"])
     if user_key or app_token:
         alerts["pushover"] = {"userKey": user_key, "appToken": app_token}
@@ -420,24 +418,12 @@ def open_dir(path):
     return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
 
 
-def read_env_file(data):
-    """KEY=VALUE lines as systemd reads an unquoted EnvironmentFile."""
-    values = {}
-    for line in data.decode("utf-8", "replace").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            key, value = line.split("=", 1)
-            values[key.strip()] = value.strip()
-    return values
-
-
 # ---- The job ----
 
 class Runner:
     def __init__(self, root="", run_=None, clock=time.time):
         self.notify_file = root + NOTIFY_FILE
         self.operator_file = root + OPERATOR_FILE
-        self.alerts_env = root + ALERTS_ENV
         self.proxy_dir = root + PROXY_DIR
         self.squid_conf = root + SQUID_CONF
         self.jobs_dir = root + JOBS_DIR
@@ -680,16 +666,6 @@ class Runner:
         values = (given.get("pushoverUserKey", ""), given.get("pushoverAppToken", ""), given.get("webhookUrl", ""))
         if any(values):
             return legacy_file(*values), "secrets.yaml"
-        fd = open_dir(os.path.dirname(self.alerts_env))
-        try:
-            raw = read_at(fd, os.path.basename(self.alerts_env), MAX_REQUEST_BYTES)
-        finally:
-            os.close(fd)
-        env = read_env_file(raw) if raw is not None else {}
-        values = (env.get("ALERT_PUSHOVER_USER_KEY", ""), env.get("ALERT_PUSHOVER_APP_TOKEN", ""),
-                  env.get("ALERT_WEBHOOK_URL", ""))
-        if any(values):
-            return legacy_file(*values), "alerts.env"
         return OFF, "nothing set"
 
     def run_seed(self, stdin, out):

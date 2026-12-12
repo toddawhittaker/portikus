@@ -2342,10 +2342,8 @@ settings, writes the file, and writes the alert hosts into
 the page.
 
 - Setup fills the file only when it is missing, from the
-  `portikus_alert_*` keys in `secrets.yaml` or an old `alerts.env`. An
-  upgrade does the same before the services restart, and warns, without
-  failing, when the old settings are refused, such as a webhook not on
-  port 443. After that the page owns the file.
+  `portikus_alert_*` keys in `secrets.yaml`. After that the page owns the
+  file.
 - Those same keys are also the install-time channels. Setup writes them to
   `/etc/portikus/notify-operator.json` (root:portikus-notify, 0640) on every
   run, and neither the page nor a restore changes that file. A staff change
