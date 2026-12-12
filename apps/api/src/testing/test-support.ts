@@ -118,6 +118,8 @@ export interface ApiWorldOptions {
 	users?: Record<string, MockUser>;
 	/** `false` when tests sign in by session cookie and need no provider. */
 	mock?: false;
+	/** `false` when each test builds its own server, because it needs settings or timing the shared one cannot give. */
+	server?: false;
 }
 
 /** What `useApiWorld` hands a test file. Reads fail loudly when the part was not asked for. */
@@ -126,8 +128,12 @@ export interface ApiWorld {
 	readonly db: Kysely<Database>;
 	readonly mock: MockOidcProvider;
 	readonly agent: FakeAgent;
-	/** A fresh server for each test, closed after it. */
-	readonly app: FastifyInstance;
+	/**
+	 * A fresh server for each test, closed after it. A test that needs one with
+	 * other settings closes this one and assigns its own; whichever is current at
+	 * the end is closed.
+	 */
+	app: FastifyInstance;
 }
 
 /**
@@ -160,7 +166,10 @@ export function useApiWorld(options: ApiWorldOptions = {}): ApiWorld {
 			return part(agent, "fake agent (pass agent: token)");
 		},
 		get app() {
-			return part(app, "server");
+			return part(app, "server (server: false, or the database is skipped)");
+		},
+		set app(value: FastifyInstance) {
+			app = value;
 		},
 	};
 
@@ -189,6 +198,7 @@ export function useApiWorld(options: ApiWorldOptions = {}): ApiWorld {
 		if (!testDb) return;
 		await testDb.truncate();
 		agent?.reset();
+		if (options.server === false) return;
 		const config =
 			typeof options.config === "function" ? options.config() : options.config;
 		const server = buildTestServer(
@@ -203,7 +213,7 @@ export function useApiWorld(options: ApiWorldOptions = {}): ApiWorld {
 		app = server;
 		await server.ready();
 		return async () => {
-			await server.close();
+			await app?.close();
 		};
 	});
 
