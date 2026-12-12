@@ -152,6 +152,16 @@ function liveProofs(key: string, now: number): number[] {
 	return (everyTimeProofs.get(key) ?? []).filter((lapses) => lapses > now);
 }
 
+/**
+ * For tests only: the keys (`<session key>:<purpose>`) that still hold a
+ * proof nobody has used. Read-only; a test fixture that reuses session IDs
+ * checks that none of its sessions are left here.
+ */
+export function everyTimeProofKeysForTests(): string[] {
+	const now = Date.now();
+	return [...everyTimeProofs.keys()].filter((key) => liveProofs(key, now).length > 0);
+}
+
 /** Unlock one more use of an every-time action for this session. */
 export function grantEveryTimeProof(sessionId: string, purpose: StepUpPurpose): void {
 	const now = Date.now();
