@@ -699,7 +699,9 @@ for (const colorScheme of ["dark", "light"] as const) {
 		// The switch shares the title's row and ends at the panel's end.
 		const panel = await box(view.getByTestId("composer-picks"));
 		const title = await box(view.locator(".pk-composer-picks-title"));
-		const aloud = await box(view.getByTestId("composer-read-aloud"));
+		const aloud = await box(
+			view.getByTestId("composer-read-aloud").locator("xpath=ancestor::label"),
+		);
 		expect(
 			Math.abs(aloud.y + aloud.height / 2 - (title.y + title.height / 2)),
 		).toBeLessThan(4);

@@ -1,5 +1,5 @@
 import { type AiSettingsView, MAX_AI_TRIAGE_DAILY_LIMIT } from "@portikus/contracts";
-import { Button, TextField, useToast } from "@portikus/ui";
+import { Button, Switch, TextField, useToast } from "@portikus/ui";
 import { type FormEvent, useEffect, useId, useState } from "react";
 import { ApiError, errorText } from "../../api/request.js";
 import { AdminGroup as Group } from "../AdminSection.js";
@@ -25,18 +25,14 @@ function SwitchRow({
 	const hintId = useId();
 	return (
 		<div className="grid gap-1">
-			<label className="pk-switch text-md">
-				<input
-					type="checkbox"
-					role="switch"
-					aria-checked={checked}
-					data-testid={testId}
-					checked={checked}
-					aria-describedby={hintId}
-					onChange={(event) => onChange(event.target.checked)}
-				/>
-				<span>{label}</span>
-			</label>
+			<Switch
+				className="text-md"
+				label={label}
+				testId={testId}
+				checked={checked}
+				describedBy={hintId}
+				onChange={onChange}
+			/>
 			<p id={hintId} className="pk-muted m-0 text-sm">
 				{hint}
 			</p>
