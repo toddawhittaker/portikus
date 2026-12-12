@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { compile } from "tailwindcss";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
 const themeCss = join(import.meta.dirname, "../../../packages/ui/src/theme.css");
@@ -46,8 +46,13 @@ describe("Tailwind text sizes follow the design type scale (docs/DESIGN.md)", ()
 		["2xl", "24px", "32px"],
 	] as const;
 
-	it.each(steps)("text-%s is %s with a %s line height", async (step, size, leading) => {
-		const css = await generate([`text-${step}`]);
+	// One Tailwind compile serves every step; each step still has its own test.
+	let css = "";
+	beforeAll(async () => {
+		css = await generate(steps.map(([step]) => `text-${step}`));
+	});
+
+	it.each(steps)("text-%s is %s with a %s line height", (step, size, leading) => {
 		const declarations = rule(css, `text-${step}`);
 		expect(declarations).toContain(`font-size: var(--text-${step})`);
 		expect(declarations).toContain(`var(--text-${step}--line-height)`);
