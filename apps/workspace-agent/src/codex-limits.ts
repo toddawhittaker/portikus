@@ -1,6 +1,6 @@
-import { spawn } from "node:child_process";
-import { createInterface } from "node:readline";
+import { homedir } from "node:os";
 import { AgentLimits, type AgentLimitWindow } from "./agent-limits-route.js";
+import { AppServerClient, spawnAppServer } from "./chat/codex/app-server.js";
 import type { CodingAgentBoard } from "./coding-agent-status.js";
 
 /** Longest a single `codex app-server` read may run before it is killed. */
@@ -8,10 +8,7 @@ const CODEX_READ_TIMEOUT_MS = 10_000;
 /** Fewest milliseconds between two reads; each one calls chatgpt.com. */
 export const CODEX_READ_INTERVAL_MS = 3 * 60_000;
 
-const RATE_LIMITS_ID = 2;
-
 export interface ReadCodexOptions {
-	env?: NodeJS.ProcessEnv;
 	timeoutMs?: number;
 	now?: () => Date;
 }
@@ -55,59 +52,38 @@ export function parseCodexRateLimits(result: unknown, now: Date): AgentLimits | 
 }
 
 /**
- * One read through `codex app-server` over stdio. Any failure is null; the
+ * One read through `codex app-server` over stdio, started like the chat's
+ * own app-server with the student environment. Any failure is null; the
  * reply is never logged, and only the window numbers leave this function
  * (ADR 0012). `account/read` is deliberately never called.
  */
-export function readCodexLimitsOnce(
+export async function readCodexLimitsOnce(
 	options: ReadCodexOptions = {},
 ): Promise<AgentLimits | null> {
 	const now = options.now ?? (() => new Date());
-	return new Promise((resolve) => {
-		let settled = false;
-		const child = spawn("codex", ["app-server"], {
-			env: options.env ?? process.env,
-			stdio: ["pipe", "pipe", "ignore"],
-		});
-		const finish = (limits: AgentLimits | null): void => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			lines.close();
-			child.kill("SIGKILL");
-			resolve(limits);
-		};
-		const timer = setTimeout(
-			() => finish(null),
-			options.timeoutMs ?? CODEX_READ_TIMEOUT_MS,
-		);
-		child.on("error", () => finish(null));
-		child.on("exit", () => finish(null));
-		child.stdin.on("error", () => finish(null));
-		const lines = createInterface({ input: child.stdout });
-		lines.on("line", (line) => {
-			let message: unknown;
-			try {
-				message = JSON.parse(line);
-			} catch {
-				return;
-			}
-			if (typeof message !== "object" || message === null) return;
-			const { id, result } = message as Record<string, unknown>;
-			if (id !== RATE_LIMITS_ID) return;
-			finish(result === undefined ? null : parseCodexRateLimits(result, now()));
-		});
-		const send = (message: object): void => {
-			child.stdin.write(`${JSON.stringify(message)}\n`);
-		};
-		send({
-			method: "initialize",
-			id: 1,
-			params: { clientInfo: { name: "portikus", title: "Portikus", version: "0" } },
-		});
-		send({ method: "initialized" });
-		send({ method: "account/rateLimits/read", id: RATE_LIMITS_ID });
+	const child = spawnAppServer("codex", homedir());
+	const client = new AppServerClient(child, {
+		notification: () => {},
+		request: (id) => client.respondError(id, -32601, "Not supported."),
+		exit: () => {},
 	});
+	let timer: NodeJS.Timeout | undefined;
+	const timeout = new Promise<null>((resolve) => {
+		timer = setTimeout(() => resolve(null), options.timeoutMs ?? CODEX_READ_TIMEOUT_MS);
+	});
+	const read = async (): Promise<AgentLimits | null> => {
+		await client.request("initialize", {
+			clientInfo: { name: "portikus", title: "Portikus", version: "0" },
+		});
+		client.notify("initialized");
+		return parseCodexRateLimits(await client.request("account/rateLimits/read"), now());
+	};
+	try {
+		return await Promise.race([read().catch(() => null), timeout]);
+	} finally {
+		clearTimeout(timer);
+		client.stop();
+	}
 }
 
 export interface CodexLimitsOptions {
@@ -152,7 +128,8 @@ export class CodexLimits {
 		this.running = this.readOnce()
 			.catch(() => null)
 			.then((limits) => {
-				this.cached = limits;
+				// A failed read keeps the last good figures on screen.
+				if (limits) this.cached = limits;
 				this.running = null;
 			});
 		return this.running;

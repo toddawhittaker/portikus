@@ -98,6 +98,8 @@ export interface ChatAgent {
 	inProgress(): ChatEventBody[];
 	/** A message, a `!` command, or a steer while working; a thrown error goes to the sender. */
 	send(text: string, attachments: ChatAttachment[]): Promise<void>;
+	/** The text is a command the driver runs itself, such as /mcp, which reaches no model. */
+	runsLocally(text: string, attachments: ChatAttachment[]): boolean;
 	interrupt(): Promise<void>;
 	set(change: ChatSettingsChange): Promise<void>;
 	revokeRule(rule: string): Promise<void>;

@@ -1441,6 +1441,23 @@ describe("context usage", () => {
 		});
 	});
 
+	test("/mcp is not counted as a message in the fresh-chat estimate (SPEC.md 10.8)", async () => {
+		const fake = queries[0] as FakeQuery;
+		const a = await attach();
+		await vi.waitFor(() => expect(ofType(a, "settings")).toHaveLength(1));
+		fake.emit(assistant({ input_tokens: 1000, output_tokens: 15 }));
+		await vi.waitFor(() => expect(ofType(a, "context")).toHaveLength(1));
+		a.send({ type: "send", text: "hi", attachments: [] });
+		await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
+		const lists = ofType(a, "mcp").length;
+		fake.mcpRows = [{ name: "docs", status: "connected" }];
+		a.send({ type: "send", text: "/mcp", attachments: [] });
+		await vi.waitFor(() => expect(ofType(a, "mcp").length).toBeGreaterThan(lists));
+		fake.emit(assistant({ input_tokens: 1100, output_tokens: 15 }));
+		await vi.waitFor(() => expect(ofType(a, "context")).toHaveLength(2));
+		expect(ofType(a, "context")[1]?.growth?.messages).toBe(1);
+	});
+
 	test("the repeats the SDK sends for each content block of one response count once", async () => {
 		const fake = queries[0] as FakeQuery;
 		const a = await attach();

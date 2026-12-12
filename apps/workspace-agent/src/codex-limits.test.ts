@@ -5,7 +5,7 @@
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import type { AgentLimits } from "./agent-limits-route.js";
 import {
 	CODEX_READ_INTERVAL_MS,
@@ -21,6 +21,7 @@ const fs = require("node:fs");
 const mode = process.env.FAKE_CODEX_MODE;
 const log = process.env.FAKE_CODEX_LOG;
 fs.writeFileSync(process.env.FAKE_CODEX_PID, String(process.pid));
+fs.writeFileSync(process.env.FAKE_CODEX_ENV, JSON.stringify(process.env));
 const now = Math.floor(Date.now() / 1000);
 const out = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
 let buf = "";
@@ -54,16 +55,20 @@ process.stdin.on("data", (chunk) => {
 let dir: string;
 let log: string;
 let pidFile: string;
+let envFile: string;
 
-function env(mode: string): NodeJS.ProcessEnv {
-	return {
-		...process.env,
-		PATH: `${dir}:${process.env.PATH}`,
-		FAKE_CODEX_MODE: mode,
-		FAKE_CODEX_LOG: log,
-		FAKE_CODEX_PID: pidFile,
-	};
+/** The fake reads its mode from the agent's environment, as the real child would. */
+function useFake(mode: string): void {
+	vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
+	vi.stubEnv("FAKE_CODEX_MODE", mode);
+	vi.stubEnv("FAKE_CODEX_LOG", log);
+	vi.stubEnv("FAKE_CODEX_PID", pidFile);
+	vi.stubEnv("FAKE_CODEX_ENV", envFile);
 }
+
+afterEach(() => {
+	vi.unstubAllEnvs();
+});
 
 function alive(pid: number): boolean {
 	try {
@@ -84,6 +89,7 @@ beforeAll(() => {
 	dir = mkdtempSync(join(tmpdir(), "fake-codex-"));
 	log = join(dir, "log");
 	pidFile = join(dir, "pid");
+	envFile = join(dir, "env");
 	writeFileSync(join(dir, "codex"), FAKE);
 	chmodSync(join(dir, "codex"), 0o755);
 });
@@ -93,8 +99,9 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 describe("readCodexLimitsOnce", () => {
 	test("keeps the two windows' numbers, labelled, with ISO reset times", async () => {
 		writeFileSync(log, "");
+		useFake("ok");
 		const before = Math.floor(Date.now() / 1000);
-		const limits = await readCodexLimitsOnce({ env: env("ok") });
+		const limits = await readCodexLimitsOnce();
 		expect(limits?.windows.map((w) => [w.name, w.usedPercent])).toEqual([
 			["5h", 12],
 			["7d", 40],
@@ -114,27 +121,41 @@ describe("readCodexLimitsOnce", () => {
 	});
 
 	test("skips a null window and is null when both are", async () => {
-		const one = await readCodexLimitsOnce({ env: env("primary-only") });
+		useFake("primary-only");
+		const one = await readCodexLimitsOnce();
 		expect(one?.windows.map((w) => w.name)).toEqual(["5h"]);
-		expect(await readCodexLimitsOnce({ env: env("null-windows") })).toBeNull();
+		useFake("null-windows");
+		expect(await readCodexLimitsOnce()).toBeNull();
 	});
 
 	test("an error reply is null", async () => {
-		expect(await readCodexLimitsOnce({ env: env("error") })).toBeNull();
+		useFake("error");
+		expect(await readCodexLimitsOnce()).toBeNull();
 	});
 
 	test("a hang times out to null and the child is killed", async () => {
-		const limits = await readCodexLimitsOnce({ env: env("hang"), timeoutMs: 500 });
+		useFake("hang");
+		const limits = await readCodexLimitsOnce({ timeoutMs: 500 });
 		expect(limits).toBeNull();
 		expect(await lastChildGone()).toBe(true);
+	});
+
+	test("the child gets the student environment, not the agent's own (SPEC.md §18.1)", async () => {
+		useFake("ok");
+		vi.stubEnv("RUNTIME_DIRECTORY", "/run/portikus-agent");
+		vi.stubEnv("NODE_ENV", "production");
+		expect(await readCodexLimitsOnce()).not.toBeNull();
+		const seen = JSON.parse(readFileSync(envFile, "utf8")) as Record<string, string>;
+		expect(seen.RUNTIME_DIRECTORY).toBeUndefined();
+		expect(seen.NODE_ENV).toBeUndefined();
+		expect(seen.FAKE_CODEX_MODE).toBe("ok");
 	});
 
 	test("a missing codex binary is null", async () => {
 		const empty = mkdtempSync(join(tmpdir(), "no-codex-"));
 		try {
-			expect(
-				await readCodexLimitsOnce({ env: { ...process.env, PATH: empty } }),
-			).toBeNull();
+			vi.stubEnv("PATH", empty);
+			expect(await readCodexLimitsOnce()).toBeNull();
 		} finally {
 			rmSync(empty, { recursive: true, force: true });
 		}
@@ -200,10 +221,30 @@ describe("CodexLimits", () => {
 		expect(calls).toBe(2);
 	});
 
-	test("a failed read leaves null", async () => {
+	test("a failed read leaves null when nothing was read before", async () => {
 		const limits = new CodexLimits({ readOnce: () => Promise.reject(new Error("x")) });
 		await limits.refresh();
 		expect(await limits.read()).toBeNull();
+	});
+
+	test("a failed read keeps the last good figures", async () => {
+		let now = 0;
+		const results: (() => Promise<AgentLimits | null>)[] = [
+			async () => SAMPLE,
+			async () => null,
+			() => Promise.reject(new Error("x")),
+		];
+		const limits = new CodexLimits({
+			readOnce: () => (results.shift() as () => Promise<AgentLimits | null>)(),
+			now: () => now,
+		});
+		await limits.refresh();
+		now = CODEX_READ_INTERVAL_MS;
+		await limits.refresh();
+		expect(await limits.read()).toBe(SAMPLE);
+		now = CODEX_READ_INTERVAL_MS * 2;
+		await limits.refresh();
+		expect(await limits.read()).toBe(SAMPLE);
 	});
 
 	test("a Codex finished state triggers a read, within the cadence", async () => {

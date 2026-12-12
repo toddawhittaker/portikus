@@ -540,8 +540,8 @@ export class ChatCore {
 	private async sendText(text: string, attachments: ChatAttachment[]): Promise<void> {
 		// Counted from arrival, so a swap cannot start while a turn is still starting.
 		this.sends += 1;
-		// A `!` command reaches no model, so it is not a message to it.
-		if (!isShellCommand(text)) {
+		// A `!` command or a command the driver runs itself reaches no model.
+		if (!isShellCommand(text) && !this.agent.runsLocally(text, attachments)) {
 			this.growth.messages += 1;
 			this.auto.growthChanged();
 		}

@@ -1692,6 +1692,36 @@ describe("orphaned test database sweep", () => {
 		// Two real CREATE DATABASE calls on a shared server.
 		30_000,
 	);
+
+	dbTest(
+		"drops a dead orphan whose base name itself looks like a pid",
+		async () => {
+			const sharedUrl = process.env.TEST_DATABASE_URL as string;
+			// A base such as "ci_p1_db" holds "_p1_", and pid 1 is always alive.
+			const suffix = crypto.randomUUID().slice(0, 8);
+			const base = `ci_p1_${suffix}`;
+			const orphan = `${base}_h${hostId()}_p999999_${suffix}`;
+
+			const client = new pg.Client({ connectionString: sharedUrl });
+			await client.connect();
+			try {
+				await client.query(`DROP DATABASE IF EXISTS "${orphan}" WITH (FORCE)`);
+				await client.query(`CREATE DATABASE "${orphan}"`);
+
+				await dropOrphanedDbs(sharedUrl, base);
+
+				const { rows } = await client.query(
+					"SELECT datname FROM pg_database WHERE datname = $1",
+					[orphan],
+				);
+				expect(rows).toEqual([]);
+			} finally {
+				await client.query(`DROP DATABASE IF EXISTS "${orphan}" WITH (FORCE)`);
+				await client.end();
+			}
+		},
+		30_000,
+	);
 });
 
 // --- migration 0020: resource guard and acceptable use (ADR 0032) ---

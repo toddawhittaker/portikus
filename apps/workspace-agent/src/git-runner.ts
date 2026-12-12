@@ -23,6 +23,18 @@ export interface GitResult {
 	exitCode: number | null;
 }
 
+/**
+ * Git was killed or timed out before it answered, so a failure says nothing
+ * about the repository. A capped read that overflowed is not counted here.
+ */
+export function gitKilled(result: {
+	timedOut: boolean;
+	exitCode: number | null;
+	overflow: boolean;
+}): boolean {
+	return result.timedOut || (result.exitCode === null && !result.overflow);
+}
+
 /** Kill the whole process group, so any helper git spawned dies with it. */
 function killGroup(pid: number | undefined): void {
 	if (pid === undefined) return;
