@@ -132,6 +132,37 @@ test("a reload during a slow clone finds it again and offers the project", async
 	await other.close();
 });
 
+test("checks that keep failing after a reload say the outcome is unknown, not failed", async ({
+	page,
+	context,
+}) => {
+	const student = await createStudent(context);
+	const lab = await createProject(student.workspaceId, { name: "lab" });
+	await page.goto(workspacePath(student.workspaceId, lab.id));
+	const key = randomUUID();
+	await startClone(page, "Unknown Clone", `https://example.com/held-${key}.git`);
+	await waitForStart(page, null);
+
+	try {
+		// The page gives up after 30 seconds of failed checks; a fake clock gets there sooner.
+		await page.clock.install();
+		await page.reload();
+		await expect(toast(page, "Still creating your project…")).toBeVisible();
+		await page.route("**/project-operation", (route) =>
+			route.fulfill({ status: 502, body: "Bad gateway" }),
+		);
+		const unknown = toast(page, "Lost contact while checking on your project");
+		await expect(async () => {
+			await page.clock.fastForward(8_000);
+			await expect(unknown).toBeVisible({ timeout: 500 });
+		}).toPass({ timeout: 30_000 });
+		await expect(unknown).toContainText("could not check on this request");
+		await expect(toast(page, "The project was not created")).toHaveCount(0);
+	} finally {
+		await releaseHeld(key);
+	}
+});
+
 test("closing the dialog during a slow clone still announces how it went", async ({
 	page,
 	context,

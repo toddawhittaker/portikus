@@ -277,6 +277,56 @@ test("hosts and ranges are added, edited and removed, with validation", async ({
 	).toBeFocused();
 });
 
+test("a second Enter while a dialog saves sends nothing more, in both dialogs", async ({
+	page,
+}) => {
+	await reset("open");
+	await open(page);
+	const dialogs = [
+		{ opener: "egress-add", prefix: "egress-entry", path: "/admin/egress/entries" },
+		{
+			opener: "egress-block-add",
+			prefix: "egress-block",
+			path: "/admin/egress/blocked-sites",
+		},
+	];
+	for (const { opener, prefix, path } of dialogs) {
+		// Hold the save, so the second Enter lands while the first is in flight.
+		let posts = 0;
+		let release: () => void = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await page.route(`**${path}`, async (route) => {
+			if (route.request().method() !== "POST") return route.fallback();
+			posts += 1;
+			await held;
+			await route.fallback();
+		});
+		await page.getByTestId(opener).click();
+		const dialog = page.getByTestId(`${prefix}-dialog`);
+		const value = dialog.getByTestId(`${prefix}-value`);
+		await value.fill(`twice-${prefix}.${SUFFIX}`);
+		await value.press("Enter");
+		await expect(dialog.getByTestId(`${prefix}-save`)).toHaveAttribute(
+			"aria-busy",
+			"true",
+		);
+		await value.press("Enter");
+		release();
+		await expect(dialog).toBeHidden();
+		// A second request would have left before the release, so it is counted by now.
+		expect(posts).toBe(1);
+		await page.unroute(`**${path}`);
+	}
+	const [{ count }] = await query<{ count: string }>(
+		`select (select count(*) from egress_entries where value = $1)
+		 + (select count(*) from egress_blocked_entries where value = $2) as count`,
+		[`twice-egress-entry.${SUFFIX}`, `twice-egress-block.${SUFFIX}`],
+	);
+	expect(Number(count)).toBe(2);
+});
+
 test("ports are checked and saved", async ({ page }) => {
 	await reset("allow-list");
 	await open(page);

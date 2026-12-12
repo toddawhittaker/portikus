@@ -103,6 +103,15 @@ test.describe("projects", () => {
 			"A project called todo-api already exists",
 		);
 		await expect(page.getByTestId("dialog-confirm")).toBeDisabled();
+		// Enter in the name field is no way round the disabled button.
+		const posted = page.waitForRequest(
+			(request) => request.method() === "POST" && /\/projects$/.test(request.url()),
+			{ timeout: 1_000 },
+		);
+		await page.getByTestId("field-name").press("Enter");
+		await expect(posted).rejects.toThrow();
+		await expect(page.getByTestId("dialog-create-project")).toBeVisible();
+		await expect(page.getByTestId("name-clash")).toBeVisible();
 
 		await page.getByTestId("field-name").fill("Todo API 2");
 		await expect(page.getByTestId("name-clash")).toHaveCount(0);

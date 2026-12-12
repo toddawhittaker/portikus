@@ -13,6 +13,7 @@ import {
 	isOperationHandled,
 	markOperationHandled,
 	markOperationStarted,
+	RETRY_FOR_MS,
 	useHandOffOnClose,
 } from "./operations.js";
 import { ResumeProjectOperation } from "./ResumeProjectOperation.js";
@@ -228,4 +229,25 @@ test("a stopped workspace is not asked", () => {
 	const fetchMock = serve(null);
 	show(false);
 	expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test("checks that keep failing say the outcome is unknown, not that it failed", async () => {
+	vi.useFakeTimers({ shouldAdvanceTime: true });
+	try {
+		let reads = 0;
+		stubFetch((url) => {
+			if (url !== READ) return json(200, { projects: [] });
+			reads += 1;
+			if (reads === 1) return json(200, { operation: RUNNING });
+			return json(502, { code: "BAD_GATEWAY", message: "Bad gateway" });
+		});
+		show();
+		expect(await screen.findByText("Still duplicating your project…")).toBeDefined();
+		await act(() => vi.advanceTimersByTimeAsync(RETRY_FOR_MS + 20_000));
+		expect(await screen.findByText(/could not check on this request/)).toBeDefined();
+		expect(screen.queryByText("The project was not duplicated")).toBeNull();
+		expect(document.querySelector(".pk-toast--danger")).toBeNull();
+	} finally {
+		vi.useRealTimers();
+	}
 });

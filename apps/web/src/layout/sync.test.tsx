@@ -283,6 +283,17 @@ test("a remote layout waits for a drag to end", () => {
 	expect(store.getState().dirty).toBe(false);
 });
 
+test("an older remote layout read during a drag does not replace a newer one held", () => {
+	const store = createLayoutStore();
+	store.getState().load(oneTab(T1), 0);
+	store.getState().setDragging(true);
+	store.getState().loadRemote(oneTab(T3), 2);
+	store.getState().loadRemote(oneTab(T2), 1);
+	store.getState().setDragging(false);
+	expect(layoutTerminalIds(store.getState().layout)).toEqual([T3]);
+	expect(store.getState().version).toBe(2);
+});
+
 test("a file with unsaved text keeps its pane when another browser closed it", () => {
 	const store = createLayoutStore();
 	store.getState().load(oneTab(T1), 0);

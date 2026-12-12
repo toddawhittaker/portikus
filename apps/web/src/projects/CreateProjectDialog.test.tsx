@@ -303,3 +303,24 @@ test("a second submit while the first is still running sends no second request",
 	await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
 	expect(posts).toBe(1);
 });
+
+test("Enter does not create while Create is off", async () => {
+	let posts = 0;
+	stubFetch((url, init) => {
+		if (url.endsWith("/templates")) return json(200, { templates: [] });
+		if (init?.method === "POST") posts += 1;
+		if (url.includes("state=archived")) return json(200, { projects: [] });
+		return json(200, { projects: [project({ slug: "lab", name: "lab" })] });
+	});
+	open();
+	const name = screen.getByTestId("field-name");
+	const form = name.closest("form") as HTMLFormElement;
+
+	// An empty name, then a name that clashes: Create is off for both.
+	fireEvent.submit(form);
+	fireEvent.change(name, { target: { value: "lab" } });
+	await screen.findByTestId("name-clash");
+	fireEvent.submit(form);
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(posts).toBe(0);
+});

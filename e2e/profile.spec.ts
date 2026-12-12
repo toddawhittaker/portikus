@@ -117,6 +117,47 @@ test("a link still being typed is saved when Escape closes Settings", async ({
 	await expect(dialog.getByLabel("GitHub")).toHaveValue("typed-then-escape");
 });
 
+test("a link changed back while its save is in flight ends as typed", async ({
+	page,
+	context,
+}) => {
+	const student = await createStudent(context);
+	await page.goto(workspacePath(student.workspaceId));
+	await expect(page.getByTestId("app-header")).toBeVisible({ timeout: 15_000 });
+	// Hold the first save until the field has been changed back.
+	let release: () => void = () => {};
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let first = true;
+	await page.route("**/me/profile", async (route) => {
+		if (route.request().method() === "GET" || !first) return route.fallback();
+		first = false;
+		await held;
+		await route.fallback();
+	});
+
+	const dialog = await openProfile(page);
+	const field = dialog.getByLabel("GitHub");
+	await field.fill("changed-then-reverted");
+	await field.blur();
+	await expect(dialog.getByTestId("settings-saved")).toHaveText("Saving…");
+	await field.fill("");
+	await field.blur();
+	release();
+	await expect(dialog.getByTestId("settings-saved")).toHaveText("Saved");
+
+	const saved = async () =>
+		(
+			(await (await page.request.get("/me/profile")).json()) as {
+				github: string | null;
+			}
+		).github;
+	await expect.poll(saved).toBeNull();
+	await expect(field).toHaveValue("");
+	await expect(dialog.getByTestId("profile-github-link")).toHaveCount(0);
+});
+
 test("a picture over the cap is refused, and a saved one shows in the account button", async ({
 	page,
 	context,
