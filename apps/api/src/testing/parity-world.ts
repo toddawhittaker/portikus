@@ -2,7 +2,9 @@ import type { Database } from "@portikus/db";
 import { insertTestLtiMembership, insertTestUser } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import type { Kysely } from "kysely";
+import { vi } from "vitest";
 import { splitKey } from "../route-policy.js";
+import { STOP_POLL_MS, STOP_WAIT_MS } from "../workspaces/process-stop.js";
 import { buildMatrixWorld, type MatrixWorld } from "./test-support.js";
 
 /**
@@ -162,4 +164,27 @@ export function codeOf(body: string): string | undefined {
 
 export function answerOf(status: number, body: string): Answer {
 	return status < 400 ? { status } : { status, code: codeOf(body) };
+}
+
+/**
+ * There is no worker in either parity suite. Keep the actual unanswered
+ * stop, including the poll, timeout and audit, on every channel. Advance
+ * only the clock for this request. Repeat in case admission itself takes
+ * longer than a poll on a busy runner.
+ */
+export async function parityChange(
+	key: string,
+	request: () => Promise<Answer>,
+): Promise<Answer> {
+	if (key !== "POST /admin/workspaces/:id/processes/:pid/stop") return request();
+	const clock = vi.spyOn(Date, "now");
+	const timer = setInterval(() => {
+		clock.mockReturnValue(Date.now() + STOP_WAIT_MS + 1);
+	}, 2 * STOP_POLL_MS);
+	try {
+		return await request();
+	} finally {
+		clearInterval(timer);
+		clock.mockRestore();
+	}
 }
