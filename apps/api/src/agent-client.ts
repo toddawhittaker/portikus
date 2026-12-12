@@ -3,6 +3,7 @@ import {
 	AgentStreamError,
 	agentErrorFrom,
 	callAgent,
+	readCapped,
 	readJson as readCappedJson,
 	throwOnRedirect,
 	unreachable,
@@ -43,8 +44,7 @@ import type { Database } from "@portikus/db";
 import type { Selectable } from "kysely";
 import { z } from "zod";
 
-export { readCapped } from "@portikus/agent-client";
-export { AgentCallError, AgentStreamError };
+export { AgentCallError, AgentStreamError, readCapped };
 
 /**
  * Read an agent JSON body under the byte cap (SPEC.md §24.6). In the API a
@@ -641,88 +641,38 @@ function stripControlCharacters(value: unknown): unknown {
 export const AGENT_ERROR_BODY_LIMIT_BYTES = 16 * 1024;
 export const AGENT_ERROR_BODY_TIMEOUT_MS = 10_000;
 
-/**
- * Read a whole body under a byte cap and a time budget, so a stalled or
- * endless agent reply cannot hold the connection (SPEC.md §24.2). Null once
- * it passes `limitBytes`; an AgentStreamError when it breaks or runs past
- * `timeoutMs`. Either way the rest is cancelled, which drops the connection.
- */
-export async function readBounded(
+/** A capped, time-bounded body read for the routes that relay agent bytes. */
+export const readBounded: (
 	response: Response,
 	limitBytes: number,
 	timeoutMs: number,
-): Promise<Buffer | null> {
-	const body = response.body;
-	if (!body) return Buffer.alloc(0);
-	const reader = body.getReader();
-	let timedOut = false;
-	const timer = setTimeout(() => {
-		timedOut = true;
-		reader.cancel().catch(() => {});
-	}, timeoutMs);
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	try {
-		while (true) {
-			const { done, value } = await reader.read();
-			if (timedOut) throw new AgentStreamError();
-			if (done) break;
-			total += value.byteLength;
-			if (total > limitBytes) {
-				reader.cancel().catch(() => {});
-				return null;
-			}
-			chunks.push(value);
-		}
-	} catch {
-		reader.cancel().catch(() => {});
-		throw new AgentStreamError();
-	} finally {
-		clearTimeout(timer);
-	}
-	return Buffer.concat(chunks);
-}
+) => Promise<Buffer | null> = readCapped;
 
-/** A JSON body read by {@link readBounded}; undefined for anything it cannot use. */
+/** A JSON body read under a cap and a time budget; undefined for anything it cannot use. */
 export async function readBoundedJson(
 	response: Response,
 	limitBytes: number,
 	timeoutMs: number,
 ): Promise<unknown> {
-	try {
-		const body = await readBounded(response, limitBytes, timeoutMs);
-		return body === null ? undefined : JSON.parse(body.toString("utf8"));
-	} catch {
-		return undefined;
-	}
+	return readCappedJson(response, limitBytes, timeoutMs).catch(() => undefined);
 }
 
 /** The failure an unsuccessful agent response stands for, read from its error body. */
 export async function readAgentError(response: Response): Promise<AgentCallError> {
-	let body: Buffer | null;
 	try {
-		body = await readBounded(
+		const payload = await readCappedJson(
 			response,
 			AGENT_ERROR_BODY_LIMIT_BYTES,
 			AGENT_ERROR_BODY_TIMEOUT_MS,
 		);
-	} catch {
+		return agentErrorFrom(payload, response.status);
+	} catch (error) {
+		// A body past the cap keeps its own message; anything else that broke the read is a failed agent.
+		if (error instanceof AgentCallError && !(error instanceof AgentStreamError)) {
+			return new AgentCallError(error.code, error.message, response.status);
+		}
 		return agentErrorFrom(undefined, response.status);
 	}
-	if (body === null) {
-		return new AgentCallError(
-			"AGENT_UNAVAILABLE",
-			"agent response too large",
-			response.status,
-		);
-	}
-	let payload: unknown;
-	try {
-		payload = JSON.parse(body.toString("utf8"));
-	} catch {
-		payload = undefined;
-	}
-	return agentErrorFrom(payload, response.status);
 }
 
 /** Build a client for a workspace row, or null when it has no agent yet. */

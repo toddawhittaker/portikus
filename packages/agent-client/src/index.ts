@@ -109,15 +109,17 @@ export function throwOnRedirect(response: Response): void {
 }
 
 /**
- * Read a JSON body with a hard byte cap. A body past the cap, or one that
- * breaks mid-stream, throws. An empty body or one that is not JSON reads as
+ * Read a JSON body with a hard byte cap, and a time budget when `timeoutMs`
+ * is given. A body past the cap, or one that breaks mid-stream or runs past
+ * the budget, throws. An empty body or one that is not JSON reads as
  * undefined.
  */
 export async function readJson(
 	response: Response,
 	limitBytes = AGENT_JSON_LIMIT_BYTES,
+	timeoutMs?: number,
 ): Promise<unknown> {
-	const body = await readCapped(response, limitBytes);
+	const body = await readCapped(response, limitBytes, timeoutMs);
 	if (body === null) {
 		throw new AgentCallError("AGENT_UNAVAILABLE", "agent response too large");
 	}
@@ -130,21 +132,34 @@ export async function readJson(
 }
 
 /**
- * Read a whole body, or null once it passes `limitBytes`; the rest is
- * cancelled unread. A body that breaks mid-stream throws.
+ * Read a whole body, or null once it passes `limitBytes`, so an endless
+ * agent reply cannot fill memory (SPEC.md §24.2). With `timeoutMs`, a reply
+ * that stalls cannot hold the connection either. A body that breaks
+ * mid-stream or runs past the budget throws an AgentStreamError. Whatever is
+ * left is cancelled unread, which drops the connection.
  */
 export async function readCapped(
 	response: Response,
 	limitBytes: number,
+	timeoutMs?: number,
 ): Promise<Buffer | null> {
 	const body = response.body;
 	if (!body) return Buffer.alloc(0);
 	const reader = body.getReader();
+	let timedOut = false;
+	const timer =
+		timeoutMs === undefined
+			? undefined
+			: setTimeout(() => {
+					timedOut = true;
+					reader.cancel().catch(() => {});
+				}, timeoutMs);
 	const chunks: Uint8Array[] = [];
 	let total = 0;
 	try {
 		while (true) {
 			const { done, value } = await reader.read();
+			if (timedOut) throw new AgentStreamError();
 			if (done) break;
 			total += value.byteLength;
 			if (total > limitBytes) {
@@ -154,7 +169,10 @@ export async function readCapped(
 			chunks.push(value);
 		}
 	} catch {
+		reader.cancel().catch(() => {});
 		throw new AgentStreamError();
+	} finally {
+		clearTimeout(timer);
 	}
 	return Buffer.concat(chunks);
 }
