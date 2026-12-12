@@ -46,7 +46,7 @@ test("is switched on and off from Settings, by keyboard, with a proof each time"
 	await page.goto("/admin/settings");
 	await expect(page.getByTestId("settings-incident")).toBeVisible({ timeout: 15_000 });
 	const staff = staffSwitch(page);
-	await expect(staff).toHaveAttribute("aria-checked", "false");
+	await expect(staff).not.toBeChecked();
 	await shot(page.getByTestId("settings-incident"), "staff-only-off-dark");
 
 	// Space asks; nothing has changed, and Escape gives focus back to the switch.
@@ -66,7 +66,7 @@ test("is switched on and off from Settings, by keyboard, with a proof each time"
 	await page.keyboard.press("Escape");
 	await expect(dialog).toBeHidden();
 	await expect(staff).toBeFocused();
-	await expect(staff).toHaveAttribute("aria-checked", "false");
+	await expect(staff).not.toBeChecked();
 	expect(stand.refusals).toBe(0);
 
 	// Confirm; the proof is asked for this action, and cancelling it changes nothing.
@@ -94,7 +94,7 @@ test("is switched on and off from Settings, by keyboard, with a proof each time"
 	await expect(page.getByText("Staff only is on", { exact: true })).toBeVisible();
 	await expect(dialog).toBeHidden();
 	await expect(staff).toBeFocused();
-	await expect(staff).toHaveAttribute("aria-checked", "true");
+	await expect(staff).toBeChecked();
 	await expect(page.getByTestId("incident-staff-only-active")).toContainText(
 		"students see a message and Sign out",
 	);
@@ -119,7 +119,7 @@ test("is switched on and off from Settings, by keyboard, with a proof each time"
 	await expect(proof).toBeVisible();
 	await proveStepUp(page, app);
 	await expect(page.getByText("Staff only is off", { exact: true })).toBeVisible();
-	await expect(staff).toHaveAttribute("aria-checked", "false");
+	await expect(staff).not.toBeChecked();
 	await expect(staff).toBeFocused();
 	expect(stand.puts).toEqual([true, false]);
 });
@@ -143,7 +143,7 @@ test("a refusal is read in the dialog and the switch stays where it was", async 
 	});
 	await dialog.getByRole("button", { name: "Turn on staff only" }).click();
 	await expect(dialog.getByRole("alert")).toHaveText("Settings are not ready yet.");
-	await expect(staff).toHaveAttribute("aria-checked", "false");
+	await expect(staff).not.toBeChecked();
 	await shot(dialog, "staff-only-error-dark");
 	await expectNoViolations(page, '[role="alertdialog"]');
 	await dialog.getByRole("button", { name: "Cancel" }).click();

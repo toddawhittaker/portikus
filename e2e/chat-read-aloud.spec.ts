@@ -277,14 +277,14 @@ for (const colorScheme of ["light", "dark"] as const) {
 		const toggle = view.getByRole("switch", { name: "Read replies aloud" });
 		// "On" and "Off" are drawn beside the switch, inside its label.
 		const row = toggle.locator("xpath=ancestor::label");
-		await expect(toggle).toHaveAttribute("aria-checked", "false");
+		await expect(toggle).not.toBeChecked();
 		await expect(row).toContainText("Off");
 		await expectNoViolations(page, `[data-testid^="chat-view-"]`);
 
 		// Keyboard: Space flips it.
 		await toggle.focus();
 		await page.keyboard.press("Space");
-		await expect(toggle).toHaveAttribute("aria-checked", "true");
+		await expect(toggle).toBeChecked();
 		await expect(row).toContainText("On");
 		await expect.poll(() => savedReadAloud(project.id)).toBe(true);
 		await expectNoViolations(page, `[data-testid^="chat-view-"]`);
@@ -320,7 +320,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 			page.getByTestId(`chat-view-${id}`).getByRole("switch", {
 				name: "Read replies aloud",
 			}),
-		).toHaveAttribute("aria-checked", "true");
+		).toBeChecked();
 
 		// And off again.
 		await page.getByRole("switch", { name: "Read replies aloud" }).click();

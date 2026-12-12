@@ -3,11 +3,20 @@ import { describe, expect, it, vi } from "vitest";
 import { Switch } from "./Switch.js";
 
 describe("Switch", () => {
-	it("is a switch named by its label, with its state in aria-checked", () => {
-		render(<Switch label="Light terminal" checked={false} onChange={() => {}} />);
+	it("is a switch named by its label, with its state in the checkbox itself", () => {
+		const { rerender } = render(
+			<Switch label="Light terminal" checked={false} onChange={() => {}} />,
+		);
 		const toggle = screen.getByRole("switch", { name: "Light terminal" });
-		expect(toggle.getAttribute("aria-checked")).toBe("false");
+		expect(toggle.getAttribute("aria-checked")).toBeNull();
 		expect((toggle as HTMLInputElement).checked).toBe(false);
+		expect(
+			screen.queryByRole("switch", { name: "Light terminal", checked: true }),
+		).toBeNull();
+		rerender(<Switch label="Light terminal" checked onChange={() => {}} />);
+		expect(
+			screen.getByRole("switch", { name: "Light terminal", checked: true }),
+		).toBeTruthy();
 	});
 
 	it("reports the new state on a click anywhere on its label", () => {
@@ -22,6 +31,16 @@ describe("Switch", () => {
 		render(<Switch label="Cache images" checked={true} onChange={onChange} />);
 		fireEvent.keyDown(screen.getByRole("switch"), { key: "Enter" });
 		expect(onChange).toHaveBeenCalledWith(false);
+	});
+
+	it("ignores a held Enter's repeated keydowns", () => {
+		const onChange = vi.fn();
+		render(<Switch label="Cache images" checked={true} onChange={onChange} />);
+		const toggle = screen.getByRole("switch");
+		fireEvent.keyDown(toggle, { key: "Enter" });
+		fireEvent.keyDown(toggle, { key: "Enter", repeat: true });
+		fireEvent.keyDown(toggle, { key: "Enter", repeat: true });
+		expect(onChange).toHaveBeenCalledTimes(1);
 	});
 
 	it("is described by the caller's text", () => {

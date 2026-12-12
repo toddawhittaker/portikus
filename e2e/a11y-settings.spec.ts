@@ -216,6 +216,38 @@ test("the switch's thumb slides, but not under reduced motion, and its focus rin
 	}
 });
 
+test("the switch shows its state in forced-colors mode (WCAG 1.4.11, 1.4.1)", async ({
+	page,
+	context,
+}) => {
+	const student = await createStudent(context);
+	await page.goto(workspacePath(student.workspaceId));
+	await expect(page.getByTestId("app-header")).toBeVisible({ timeout: 15_000 });
+	const dialog = await openSettings(page);
+	await page.emulateMedia({ forcedColors: "active" });
+	const toggle = dialog.getByRole("switch", { name: "Light terminal" });
+	const thumb = toggle.locator("xpath=following-sibling::span[1]");
+	const colours = async () => ({
+		track: await toggle.evaluate((node) => {
+			const css = getComputedStyle(node);
+			return { fill: css.backgroundColor, border: css.borderTopColor };
+		}),
+		thumb: await thumb.evaluate((node) => getComputedStyle(node).backgroundColor),
+	});
+
+	await expect(toggle).not.toBeChecked();
+	const off = await colours();
+	await toggle.check();
+	const on = await colours();
+	// The fill of the track and the colour of the thumb each change with the state.
+	expect(on.track.fill).not.toBe(off.track.fill);
+	expect(on.thumb).not.toBe(off.thumb);
+	// The thumb always differs from the track it sits on, and the track has an outline.
+	expect(off.thumb).not.toBe(off.track.fill);
+	expect(on.thumb).not.toBe(on.track.fill);
+	expect(off.track.border).not.toBe(off.track.fill);
+});
+
 /** The keys and the library limits are on the Help page. */
 test("Accessibility points to the keys on the Help page in a new tab", async ({
 	page,

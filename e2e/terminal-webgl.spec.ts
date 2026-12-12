@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { course } from "./course-profile-helpers";
 import {
 	createProject,
 	createSignedInUser,
@@ -492,29 +493,22 @@ test("the live-help helper view draws the student's box on a canvas", async ({
 	const instructorContext = await browser.newContext({ baseURL: WEB_ORIGIN });
 	try {
 		const instructor = await createSignedInUser(instructorContext, "student");
-		const [course] = await query<{ id: string }>(
-			`insert into lti_contexts (platform_issuer, context_id, title, platform_name)
-			 values ('e2e-live-help', $1, $2, 'E2E LMS') returning id`,
-			[`box-${instructor.userId.slice(0, 8)}`, "Box course"],
-		);
-		if (!course) throw new Error("could not create the course");
-		await query(
-			`insert into lti_memberships (context_id, user_id, role, last_launch_at)
-			 values ($1, $2, 'instructor', now()), ($1, $3, 'student', now())`,
-			[course.id, instructor.userId, student.userId],
-		);
+		const liveCourse = await course({
+			instructors: [instructor.userId],
+			students: [student.userId],
+		});
 		const started = await page.request.post(
 			`/workspaces/${student.workspaceId}/projects/${project.id}/live-help`,
 			{
 				headers: { origin: WEB_ORIGIN },
-				data: { helperUserId: instructor.userId, courseId: course.id },
+				data: { helperUserId: instructor.userId, courseId: liveCourse.id },
 			},
 		);
 		expect(started.status()).toBe(200);
 
 		const helperPage = await instructorContext.newPage();
 		await helperPage.setViewportSize({ width: 1280, height: 800 });
-		await helperPage.goto(`/course/${course.id}`);
+		await helperPage.goto(`/course/${liveCourse.id}`);
 		await helperPage.getByTestId("course-live-help").click();
 		await helperPage
 			.getByRole("link", { name: "Open live help with Ada Student on Live Box" })

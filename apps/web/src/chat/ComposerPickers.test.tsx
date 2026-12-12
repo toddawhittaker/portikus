@@ -555,7 +555,7 @@ test("the Read replies aloud switch shows its state and flips on a click or Spac
 	try {
 		draw();
 		const toggle = readAloudSwitch();
-		expect(toggle.getAttribute("aria-checked")).toBe("false");
+		expect((toggle as HTMLInputElement).checked).toBe(false);
 		expect(toggle.closest("label")?.textContent).toContain("Off");
 		fireEvent.click(toggle);
 		expect(switched).toEqual([true]);
@@ -569,7 +569,7 @@ test("the switch reads On when the project reads aloud", () => {
 	try {
 		readingAloud = true;
 		draw();
-		expect(readAloudSwitch().getAttribute("aria-checked")).toBe("true");
+		expect((readAloudSwitch() as HTMLInputElement).checked).toBe(true);
 		expect(readAloudSwitch().closest("label")?.textContent).toContain("On");
 		fireEvent.click(readAloudSwitch());
 		expect(switched).toEqual([false]);

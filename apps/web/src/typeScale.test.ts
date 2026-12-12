@@ -61,6 +61,7 @@ describe("the admin pages' levels are tokens beside the scale (docs/DESIGN.md se
 	const levels = [
 		["admin-title", "28px", "36px"],
 		["admin-heading", "18px", "26px"],
+		["stat-value", "28px", "36px"],
 		["overline", "11px", "var(--leading-xs)"],
 	] as const;
 
