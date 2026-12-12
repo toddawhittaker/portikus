@@ -6,11 +6,9 @@ import { onStepUpProof, promptStepUp, setStepUpPrompt } from "../api/stepUpPromp
 import {
 	ANOTHER_SIGN_IN_TEXT,
 	assistantSession,
-	isAnotherSignInRefusal,
 	isNotEnabled,
-	isSnapshot,
-	isStepUpRefusal,
 	notEnabledText,
+	readSocketFrame,
 	useAssistantConversation,
 } from "./useAssistant.js";
 
@@ -58,46 +56,27 @@ test("every reason has its own browser line", () => {
 	for (const line of lines) expect(line).toMatch(/assistant/i);
 });
 
-test("only an error frame with STEP_UP_REQUIRED is a step-up refusal", () => {
-	const frame = (body: object) => JSON.stringify({ sessionId: "s", seq: 3, ...body });
-	expect(
-		isStepUpRefusal(frame({ type: "error", message: "x", code: "STEP_UP_REQUIRED" })),
-	).toBe(true);
-	expect(isStepUpRefusal(frame({ type: "error", message: "STEP_UP_REQUIRED" }))).toBe(
-		false,
-	);
-	expect(isStepUpRefusal(frame({ type: "text", code: "STEP_UP_REQUIRED" }))).toBe(
-		false,
-	);
-	expect(isStepUpRefusal("STEP_UP_REQUIRED {")).toBe(false);
-	expect(isStepUpRefusal(new ArrayBuffer(2))).toBe(false);
-});
-
-test("only the error frame about another sign-in is that refusal", () => {
-	const frame = (body: object) => JSON.stringify({ sessionId: "s", seq: 3, ...body });
+test("the other-sign-in refusal's words are fixed", () => {
 	expect(ANOTHER_SIGN_IN_TEXT).toBe(
 		"This card was shown in another sign-in. Ask again here.",
 	);
-	expect(
-		isAnotherSignInRefusal(frame({ type: "error", message: ANOTHER_SIGN_IN_TEXT })),
-	).toBe(true);
-	expect(
-		isAnotherSignInRefusal(frame({ type: "error", message: "Something else." })),
-	).toBe(false);
-	expect(
-		isAnotherSignInRefusal(frame({ type: "message", message: ANOTHER_SIGN_IN_TEXT })),
-	).toBe(false);
-	expect(isAnotherSignInRefusal(`${ANOTHER_SIGN_IN_TEXT} {`)).toBe(false);
-	expect(isAnotherSignInRefusal(new ArrayBuffer(2))).toBe(false);
 });
 
-test("only a snapshot frame is a snapshot", () => {
-	expect(isSnapshot(JSON.stringify({ type: "snapshot", seq: 0, cards: [] }))).toBe(
-		true,
-	);
-	expect(isSnapshot(JSON.stringify({ type: "text", text: "snapshot" }))).toBe(false);
-	expect(isSnapshot('"snapshot" {')).toBe(false);
-	expect(isSnapshot(new ArrayBuffer(2))).toBe(false);
+test("only a snapshot or an error frame is read, and only its type and error fields", () => {
+	const frame = (body: object) => JSON.stringify({ sessionId: "s", seq: 3, ...body });
+	expect(readSocketFrame(frame({ type: "snapshot" }))).toEqual({ type: "snapshot" });
+	expect(
+		readSocketFrame(frame({ type: "error", message: "x", code: "STEP_UP_REQUIRED" })),
+	).toEqual({ type: "error", message: "x", code: "STEP_UP_REQUIRED" });
+	expect(
+		readSocketFrame(frame({ type: "error", message: ANOTHER_SIGN_IN_TEXT })),
+	).toEqual({ type: "error", message: ANOTHER_SIGN_IN_TEXT });
+	expect(readSocketFrame(frame({ type: "text", text: "plain" }))).toBeNull();
+	expect(readSocketFrame(frame({ type: 7, note: "snapshot" }))).toBeNull();
+	expect(readSocketFrame('"snapshot" {')).toBeNull();
+	expect(readSocketFrame('"error" {')).toBeNull();
+	expect(readSocketFrame("null")).toBeNull();
+	expect(readSocketFrame(new ArrayBuffer(2))).toBeNull();
 });
 
 describe("a refused approval (SPEC.md section 5.3)", () => {
