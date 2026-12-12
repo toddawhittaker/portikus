@@ -463,6 +463,10 @@ const Row = memo(function Row({
 						onCloseAutoFocus={(event) => {
 							// Back to the row, the tree's one Tab stop, not the hidden button.
 							event.preventDefault();
+							// Not when an item opened a dialog: this runs a task after the
+							// close, and the dialog's focus trap would take focus back and
+							// select its field, so the next key replaces what was typed.
+							if (document.activeElement?.closest('[role="dialog"]')) return;
 							rowRef.current?.focus();
 						}}
 					>

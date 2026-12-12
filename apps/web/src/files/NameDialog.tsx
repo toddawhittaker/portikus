@@ -31,12 +31,16 @@ export function NameDialog({
 	const [name, setName] = useState(initial);
 	const [touched, setTouched] = useState(false);
 	const field = useRef<HTMLInputElement | null>(null);
+	const typed = useRef(false);
 	const error = nameError(name);
 	// The dialog focuses itself when it opens, which lands after the input's
 	// own autoFocus; taking focus back on the next frame wins the race, so the
-	// student can type the name straight away.
+	// student can type the name straight away. A frame that lands after the
+	// student has typed (a busy machine) leaves the field alone, or the next
+	// key would replace what was typed.
 	useEffect(() => {
 		const frame = requestAnimationFrame(() => {
+			if (typed.current) return;
 			field.current?.focus();
 			field.current?.select();
 		});
@@ -89,7 +93,10 @@ export function NameDialog({
 						autoComplete="off"
 						spellCheck={false}
 						mono
-						onChange={(event) => setName(event.target.value)}
+						onChange={(event) => {
+							typed.current = true;
+							setName(event.target.value);
+						}}
 						error={touched && error ? error : undefined}
 					/>
 					<button type="submit" className="hidden" tabIndex={-1} aria-hidden="true" />
