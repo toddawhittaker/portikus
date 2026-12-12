@@ -1,5 +1,4 @@
-import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { type LtiPlatform, loadPlatformsFile } from "@portikus/auth";
 import type { AdminLtiPlatform, OperatorLtiPlatform } from "@portikus/contracts";
 import { z } from "zod";
@@ -22,6 +21,10 @@ function noteWrongFile(log: PageFileLog, path: string): void {
 	log.warn({ path }, "a site file could not be read and is shown as empty");
 }
 
+function isMissing(error: unknown): boolean {
+	return (error as NodeJS.ErrnoException).code === "ENOENT";
+}
+
 const ProxyHostsFile = z.object({ version: z.literal(1), hosts: z.array(z.string()) });
 
 /**
@@ -32,11 +35,10 @@ export async function readProxyHostsFile(
 	path: string,
 	log: PageFileLog,
 ): Promise<string[]> {
-	if (!existsSync(path)) return [];
 	try {
 		return ProxyHostsFile.parse(JSON.parse(await readFile(path, "utf8"))).hosts;
-	} catch {
-		noteWrongFile(log, path);
+	} catch (error) {
+		if (!isMissing(error)) noteWrongFile(log, path);
 		return [];
 	}
 }
@@ -62,12 +64,17 @@ export async function readOperatorPlatforms(
 	path: string | undefined,
 	log: PageFileLog,
 ): Promise<OperatorLtiPlatform[]> {
-	if (!path || !existsSync(path)) return [];
+	if (!path) return [];
 	let platforms: LtiPlatform[];
 	try {
 		platforms = await loadPlatformsFile(path, { allowRepeatedIssuers: true });
 	} catch {
-		noteWrongFile(log, path);
+		// The loader's error does not carry the read's code, so look again.
+		const missing = await stat(path).then(
+			() => false,
+			(error: unknown) => isMissing(error),
+		);
+		if (!missing) noteWrongFile(log, path);
 		return [];
 	}
 	return platforms;
