@@ -2,6 +2,7 @@ import { ToastProvider } from "@portikus/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { stubFetch } from "../test-utils.js";
 import { useLayoutPersistence } from "./persist";
 import { createLayoutStore, type LayoutStore } from "./store";
 
@@ -24,14 +25,12 @@ function Harness({ store }: { store: LayoutStore }) {
 	);
 }
 
-function stubFetch(get: () => Response) {
-	const fetchMock = vi.fn(async (_input: string, init?: RequestInit) => {
+function stubLayoutApi(get: () => Response) {
+	return stubFetch((_url, init) => {
 		if (init?.method === "PUT")
 			return new Response(null, { status: 204, headers: { etag: '"1"' } });
 		return get();
 	});
-	vi.stubGlobal("fetch", fetchMock);
-	return fetchMock;
 }
 
 function noContent(): Response {
@@ -53,7 +52,7 @@ test("a saved layout is loaded into the store", async () => {
 			},
 		],
 	};
-	stubFetch(() => new Response(JSON.stringify(saved), { status: 200 }));
+	stubLayoutApi(() => new Response(JSON.stringify(saved), { status: 200 }));
 	const store = createLayoutStore();
 	render(<Harness store={store} />);
 	await waitFor(() => expect(store.getState().layout.tabs).toHaveLength(1));
@@ -62,7 +61,7 @@ test("a saved layout is loaded into the store", async () => {
 
 test("several changes are saved once, a second after the last one", async () => {
 	vi.useFakeTimers({ shouldAdvanceTime: true });
-	const fetchMock = stubFetch(noContent);
+	const fetchMock = stubLayoutApi(noContent);
 	const store = createLayoutStore();
 	render(<Harness store={store} />);
 	await waitFor(() => expect(fetchMock).toHaveBeenCalled());
@@ -89,7 +88,7 @@ test("several changes are saved once, a second after the last one", async () => 
 
 test("unmounting flushes a pending save", async () => {
 	vi.useFakeTimers({ shouldAdvanceTime: true });
-	const fetchMock = stubFetch(noContent);
+	const fetchMock = stubLayoutApi(noContent);
 	const store = createLayoutStore();
 	const view = render(<Harness store={store} />);
 	await waitFor(() => expect(fetchMock).toHaveBeenCalled());
@@ -104,7 +103,7 @@ test("unmounting flushes a pending save", async () => {
 
 test("leaving the page sends a pending save with keepalive, so a reload cannot cancel it", async () => {
 	vi.useFakeTimers({ shouldAdvanceTime: true });
-	const fetchMock = stubFetch(noContent);
+	const fetchMock = stubLayoutApi(noContent);
 	const store = createLayoutStore();
 	render(<Harness store={store} />);
 	await waitFor(() => expect(fetchMock).toHaveBeenCalled());
@@ -180,7 +179,7 @@ test("leaving the page while a save is in flight sends the latest layout at once
 
 test("a layout too big for keepalive is sent as an ordinary request", async () => {
 	vi.useFakeTimers({ shouldAdvanceTime: true });
-	const fetchMock = stubFetch(noContent);
+	const fetchMock = stubLayoutApi(noContent);
 	const store = createLayoutStore();
 	render(<Harness store={store} />);
 	await waitFor(() => expect(fetchMock).toHaveBeenCalled());
@@ -220,7 +219,7 @@ test("a refused keepalive save leaves the layout unsaved", async () => {
 
 test("an active tab change is never saved", async () => {
 	vi.useFakeTimers({ shouldAdvanceTime: true });
-	const fetchMock = stubFetch(noContent);
+	const fetchMock = stubLayoutApi(noContent);
 	const store = createLayoutStore();
 	render(<Harness store={store} />);
 	await waitFor(() => expect(fetchMock).toHaveBeenCalled());
@@ -243,7 +242,7 @@ function isPut(call: [string, RequestInit?]): boolean {
 
 test("the selected tab and the editor view states are kept in this browser", async () => {
 	vi.useFakeTimers();
-	stubFetch(noContent);
+	stubLayoutApi(noContent);
 	localStorage.clear();
 	const store = createLayoutStore();
 	render(<Harness store={store} />);
@@ -268,7 +267,7 @@ test("the selected tab and the editor view states are kept in this browser", asy
 });
 
 test("the selected tab and the view states come back on the next mount", async () => {
-	stubFetch(
+	stubLayoutApi(
 		() =>
 			new Response(
 				JSON.stringify({

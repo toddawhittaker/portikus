@@ -1,4 +1,4 @@
-import type { AdminUser } from "@portikus/contracts";
+import type { AdminUser, AuditEvent } from "@portikus/contracts";
 import {
 	createMemoryHistory,
 	createRootRoute,
@@ -81,7 +81,7 @@ function auditCalls(fetch: ReturnType<typeof stubFetch>): string[] {
 		.filter((url) => url.startsWith("/admin/audit"));
 }
 
-function event(id: number, overrides: Record<string, unknown> = {}) {
+function event(id: number, overrides: Partial<AuditEvent> = {}) {
 	return {
 		id,
 		at: "2026-09-22T10:00:00.000Z",

@@ -3,7 +3,7 @@
  * diffed, and what a live refresh does to the reader's place (SPEC.md §12.6).
  * Monaco is replaced by a fake, so these tests are about the states.
  */
-import { EDITOR_SETTINGS_DEFAULTS } from "@portikus/contracts";
+import { EDITOR_SETTINGS_DEFAULTS, type GitDiff } from "@portikus/contracts";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { editorSettingsKey } from "../editor/settingsQueries.js";
@@ -124,7 +124,7 @@ function stubServer() {
 	);
 }
 
-function diff(overrides: Record<string, unknown> = {}) {
+function diff(overrides: Partial<GitDiff> = {}) {
 	return {
 		status: "M",
 		before: "one\n",

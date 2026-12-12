@@ -18,6 +18,7 @@ import { useAgentDropTargets } from "../agents/agentDropTargets";
 import { editorSettingsKey } from "../editor/settingsQueries";
 import { setDraggedTreeNodes } from "../files/treeDrag";
 import { TREE_DRAG_TYPE } from "../files/useTreeDragAndDrop";
+import { json } from "../test-utils.js";
 import { shortenPath, TerminalLeaf } from "./TerminalLeaf";
 
 /** What the mocked terminal was asked to type, in order. */
@@ -602,15 +603,9 @@ function stubUpload(answer: (url: string, init: RequestInit) => Response) {
 	return calls;
 }
 
-const json = (body: unknown, status = 200) =>
-	new Response(JSON.stringify(body), {
-		status,
-		headers: { "content-type": "application/json" },
-	});
-
 test("desktop files are saved under a dated folder and their paths typed", async () => {
 	const calls = stubUpload((url) =>
-		url.includes("/mkdir") ? json({}) : json({ etag: "e", size: 1 }),
+		url.includes("/mkdir") ? json(200, {}) : json(200, { etag: "e", size: 1 }),
 	);
 	renderLeaf();
 	sizePane();
@@ -639,11 +634,11 @@ test("desktop files are saved under a dated folder and their paths typed", async
 test("a name already taken moves on to the next folder", async () => {
 	let puts = 0;
 	stubUpload((url) => {
-		if (url.includes("/mkdir")) return json({});
+		if (url.includes("/mkdir")) return json(200, {});
 		puts += 1;
 		return puts === 1
-			? json({ code: "FILE_EXISTS", message: "exists" }, 409)
-			: json({ etag: "e", size: 1 });
+			? json(409, { code: "FILE_EXISTS", message: "exists" })
+			: json(200, { etag: "e", size: 1 });
 	});
 	renderLeaf();
 	const dataTransfer = dragData(["Files"], {}, [new File(["x"], "a.png")]);
@@ -653,7 +648,7 @@ test("a name already taken moves on to the next folder", async () => {
 });
 
 test("a name with a control character is refused and nothing is saved or typed", async () => {
-	const calls = stubUpload(() => json({}));
+	const calls = stubUpload(() => json(200, {}));
 	renderLeaf();
 	const dataTransfer = dragData(["Files"], {}, [
 		new File(["x"], "fine.png"),
@@ -666,7 +661,7 @@ test("a name with a control character is refused and nothing is saved or typed",
 });
 
 test("a file over the upload limit is refused and nothing is saved or typed", async () => {
-	const calls = stubUpload(() => json({}));
+	const calls = stubUpload(() => json(200, {}));
 	renderLeaf();
 	const big = new File(["x"], "big.bin");
 	Object.defineProperty(big, "size", { value: 50 * 1024 * 1024 + 1 });
@@ -681,8 +676,8 @@ test("a file over the upload limit is refused and nothing is saved or typed", as
 test("a failed upload shows a toast and types nothing", async () => {
 	stubUpload((url) =>
 		url.includes("/mkdir")
-			? json({})
-			: json({ code: "STORAGE_FULL", message: "full" }, 507),
+			? json(200, {})
+			: json(507, { code: "STORAGE_FULL", message: "full" }),
 	);
 	renderLeaf();
 	drag("drop", screen.getByTestId(PANE_ID), {
@@ -756,7 +751,7 @@ test("a Claude Code terminal's pane reads TUI", () => {
 
 test("a live agent terminal is a drop target that saves files and types their quoted paths with no Enter", async () => {
 	const calls = stubUpload((url) =>
-		url.includes("/mkdir") ? json({}) : json({ etag: "e", size: 1 }),
+		url.includes("/mkdir") ? json(200, {}) : json(200, { etag: "e", size: 1 }),
 	);
 	const targets = renderHook(() => useAgentDropTargets());
 	renderLeaf({ agent: "claude", name: "Terminal 3" });

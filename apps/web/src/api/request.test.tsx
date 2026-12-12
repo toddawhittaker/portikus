@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
+import { json, stubFetch } from "../test-utils.js";
 import {
 	ApiError,
 	errorText,
@@ -13,25 +14,12 @@ import { setStepUpPrompt } from "./stepUpPrompt.js";
 
 const schema = z.object({ ok: z.boolean() });
 
-function stubFetch(response: Response) {
-	const fetchStub = vi.fn().mockResolvedValue(response);
-	vi.stubGlobal("fetch", fetchStub);
-	return fetchStub;
-}
-
-function json(body: unknown, status: number): Response {
-	return new Response(JSON.stringify(body), {
-		status,
-		headers: { "content-type": "application/json" },
-	});
-}
-
 afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
 test("parses a 200 body through the schema and sends the session cookie", async () => {
-	const fetchStub = stubFetch(json({ ok: true }, 200));
+	const fetchStub = stubFetch(() => json(200, { ok: true }));
 
 	await expect(request(schema, "/workspaces/1/projects")).resolves.toEqual({
 		ok: true,
@@ -42,7 +30,7 @@ test("parses a 200 body through the schema and sends the session cookie", async 
 });
 
 test("passes init through and keeps same-origin credentials", async () => {
-	const fetchStub = stubFetch(json({ ok: true }, 200));
+	const fetchStub = stubFetch(() => json(200, { ok: true }));
 
 	await request(schema, "/x", { method: "POST", body: "{}" });
 
@@ -54,19 +42,21 @@ test("passes init through and keeps same-origin credentials", async () => {
 });
 
 test("a 204 resolves to undefined without touching the schema", async () => {
-	stubFetch(new Response(null, { status: 204 }));
+	stubFetch(() => new Response(null, { status: 204 }));
 
 	await expect(request(schema, "/x", { method: "DELETE" })).resolves.toBeUndefined();
 });
 
 test("a 401 throws SessionEndedError", async () => {
-	stubFetch(json({ code: "UNAUTHORIZED", message: "no session" }, 401));
+	stubFetch(() => json(401, { code: "UNAUTHORIZED", message: "no session" }));
 
 	await expect(request(schema, "/x")).rejects.toBeInstanceOf(SessionEndedError);
 });
 
 test("another error carries the status, code and message", async () => {
-	stubFetch(json({ code: "WORKSPACE_NOT_FOUND", message: "Workspace not found" }, 404));
+	stubFetch(() =>
+		json(404, { code: "WORKSPACE_NOT_FOUND", message: "Workspace not found" }),
+	);
 
 	await expect(request(schema, "/x")).rejects.toMatchObject({
 		name: "ApiError",
@@ -77,7 +67,7 @@ test("another error carries the status, code and message", async () => {
 });
 
 test("an error body that is not the API shape still throws ApiError", async () => {
-	stubFetch(new Response("<html>gateway</html>", { status: 502 }));
+	stubFetch(() => new Response("<html>gateway</html>", { status: 502 }));
 
 	const error = await request(schema, "/x").catch((caught) => caught);
 	expect(error).toBeInstanceOf(ApiError);
@@ -86,13 +76,13 @@ test("an error body that is not the API shape still throws ApiError", async () =
 });
 
 test("a 200 body that does not match the schema rejects", async () => {
-	stubFetch(json({ ok: "yes" }, 200));
+	stubFetch(() => json(200, { ok: "yes" }));
 
 	await expect(request(schema, "/x")).rejects.toThrow();
 });
 
 test("sendJson sends the body as JSON, by POST unless told otherwise", async () => {
-	const fetchStub = stubFetch(json({ ok: true }, 200));
+	const fetchStub = stubFetch(() => json(200, { ok: true }));
 	await expect(sendJson(schema, "/things", { a: 1 })).resolves.toEqual({ ok: true });
 	expect(fetchStub).toHaveBeenCalledWith("/things", {
 		credentials: "same-origin",
@@ -101,13 +91,13 @@ test("sendJson sends the body as JSON, by POST unless told otherwise", async () 
 		body: '{"a":1}',
 	});
 
-	const patchStub = stubFetch(json({ ok: true }, 200));
+	const patchStub = stubFetch(() => json(200, { ok: true }));
 	await sendJson(schema, "/things/1", { a: 2 }, "PATCH");
 	expect(patchStub.mock.calls[0]?.[1]?.method).toBe("PATCH");
 });
 
 test("sendJson passes keepalive through only when asked", async () => {
-	const fetchStub = stubFetch(json({ ok: true }, 200));
+	const fetchStub = stubFetch(() => json(200, { ok: true }));
 	await sendJson(schema, "/things", { a: 1 }, "PUT", { keepalive: true });
 	expect(fetchStub).toHaveBeenCalledWith("/things", {
 		credentials: "same-origin",
@@ -135,7 +125,7 @@ test("errorText never shows a raw exception message, only the caller's fallback"
 
 describe("a refusal for want of a step-up proof (SPEC.md section 5.3)", () => {
 	const refusal = (stepUp: unknown) =>
-		json({ code: "STEP_UP_REQUIRED", message: "Confirm it's you first.", stepUp }, 403);
+		json(403, { code: "STEP_UP_REQUIRED", message: "Confirm it's you first.", stepUp });
 
 	afterEach(() => setStepUpPrompt(null));
 
@@ -145,7 +135,7 @@ describe("a refusal for want of a step-up proof (SPEC.md section 5.3)", () => {
 		const fetchStub = vi
 			.fn()
 			.mockResolvedValueOnce(refusal({ kind: "window" }))
-			.mockResolvedValueOnce(json({ ok: true }, 200));
+			.mockResolvedValueOnce(json(200, { ok: true }));
 		vi.stubGlobal("fetch", fetchStub);
 
 		await expect(
@@ -172,7 +162,7 @@ describe("a refusal for want of a step-up proof (SPEC.md section 5.3)", () => {
 
 	test("Cancel sends nothing more and says nothing changed", async () => {
 		setStepUpPrompt(async () => false);
-		const fetchStub = stubFetch(
+		const fetchStub = stubFetch(() =>
 			refusal({ kind: "every_time", purpose: "backup_key_export" }),
 		);
 
@@ -183,7 +173,7 @@ describe("a refusal for want of a step-up proof (SPEC.md section 5.3)", () => {
 	});
 
 	test("with nothing to ask, the refusal is thrown as it came, with its need", async () => {
-		stubFetch(refusal({ kind: "every_time", purpose: "root_shell" }));
+		stubFetch(() => refusal({ kind: "every_time", purpose: "root_shell" }));
 
 		const error = await request(schema, "/x").catch((e) => e);
 		expect(error).toBeInstanceOf(ApiError);
@@ -194,7 +184,7 @@ describe("a refusal for want of a step-up proof (SPEC.md section 5.3)", () => {
 	test("other 403s never ask", async () => {
 		const prompt = vi.fn(async () => true);
 		setStepUpPrompt(prompt);
-		stubFetch(json({ code: "FORBIDDEN", message: "No." }, 403));
+		stubFetch(() => json(403, { code: "FORBIDDEN", message: "No." }));
 
 		await expect(request(schema, "/x")).rejects.toThrow("No.");
 		expect(prompt).not.toHaveBeenCalled();
@@ -202,8 +192,8 @@ describe("a refusal for want of a step-up proof (SPEC.md section 5.3)", () => {
 });
 
 describe("a request still carrying the cookie a step-up proof replaced (SPEC.md section 5.3)", () => {
-	const ended = () => json({ code: "UNAUTHORIZED", message: "no session" }, 401);
-	const proved = () => json({ ok: true }, 200);
+	const ended = () => json(401, { code: "UNAUTHORIZED", message: "no session" });
+	const proved = () => json(200, { ok: true });
 
 	test("refused while the proof is out, it is sent once more after the proof answers", async () => {
 		let answerProof: (response: Response) => void = () => {};
@@ -215,7 +205,7 @@ describe("a request still carrying the cookie a step-up proof replaced (SPEC.md 
 			}
 			return fetchStub.mock.calls.filter(([url]) => url === "/poll").length === 1
 				? ended()
-				: json({ ok: true }, 200);
+				: json(200, { ok: true });
 		});
 		vi.stubGlobal("fetch", fetchStub);
 
@@ -247,7 +237,7 @@ describe("a request still carrying the cookie a step-up proof replaced (SPEC.md 
 					}),
 			)
 			.mockResolvedValueOnce(proved())
-			.mockResolvedValueOnce(json({ ok: true }, 200));
+			.mockResolvedValueOnce(json(200, { ok: true }));
 		vi.stubGlobal("fetch", fetchStub);
 
 		const poll = request(schema, "/poll");
@@ -259,7 +249,7 @@ describe("a request still carrying the cookie a step-up proof replaced (SPEC.md 
 	});
 
 	test("with no proof under way, a 401 ends the session at once", async () => {
-		const fetchStub = stubFetch(ended());
+		const fetchStub = stubFetch(() => ended());
 
 		await expect(request(schema, "/poll")).rejects.toBeInstanceOf(SessionEndedError);
 		expect(fetchStub).toHaveBeenCalledTimes(1);
@@ -281,7 +271,7 @@ describe("a request still carrying the cookie a step-up proof replaced (SPEC.md 
 	});
 
 	test("the proof's own 401 is not sent again", async () => {
-		const fetchStub = stubFetch(ended());
+		const fetchStub = stubFetch(() => ended());
 
 		await expect(
 			sendJson(schema, "/me/step-up", {}, "POST", { changesSession: true }),

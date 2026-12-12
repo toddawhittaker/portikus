@@ -1,6 +1,7 @@
 import { CloseCode, type CourseLiveHelpDetail } from "@portikus/contracts";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { FakeWebSocket } from "../../test-socket.js";
 import { json, renderApp, stubFetch, USER } from "../../test-utils.js";
 
 const COURSE = "55555555-5555-4555-8555-555555555555";
@@ -8,25 +9,9 @@ const SESSION = "66666666-6666-4666-8666-666666666666";
 const TERMINAL = "77777777-7777-4777-8777-777777777777";
 const BASE = `/courses/${COURSE}/live-help/${SESSION}`;
 
-const sockets: FakeSocket[] = [];
-
-class FakeSocket {
-	static readonly OPEN = 1;
-	readonly url: string;
-	readyState = 1;
-	binaryType = "blob";
-	closed = false;
-	onopen: (() => void) | null = null;
-	onmessage: ((event: { data: unknown }) => void) | null = null;
-	onclose: ((event: { code: number }) => void) | null = null;
-	constructor(url: string) {
-		this.url = url;
-		sockets.push(this);
-	}
-	send() {}
-	close() {
-		this.closed = true;
-	}
+/** Open from the start, as a terminal socket the page has already reached. */
+class OpenSocket extends FakeWebSocket {
+	override readyState = FakeWebSocket.OPEN;
 }
 
 function detail(typing: boolean): CourseLiveHelpDetail {
@@ -53,7 +38,7 @@ let left = false;
 beforeEach(() => {
 	typing = false;
 	left = false;
-	sockets.length = 0;
+	FakeWebSocket.reset();
 	vi.stubGlobal(
 		"matchMedia",
 		vi.fn(() => ({
@@ -72,7 +57,7 @@ beforeEach(() => {
 			disconnect() {}
 		},
 	);
-	vi.stubGlobal("WebSocket", FakeSocket);
+	vi.stubGlobal("WebSocket", OpenSocket);
 	stubFetch((url, init) => {
 		if (url === "/auth/me") return json(200, USER);
 		if (url === BASE) return json(200, detail(typing));
@@ -88,8 +73,10 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function terminalSockets(): FakeSocket[] {
-	return sockets.filter((socket) => socket.url.includes(`/terminals/${TERMINAL}/ws`));
+function terminalSockets(): FakeWebSocket[] {
+	return FakeWebSocket.all.filter((socket) =>
+		socket.url.includes(`/terminals/${TERMINAL}/ws`),
+	);
 }
 
 async function openPage() {
@@ -103,7 +90,7 @@ async function openPage() {
 	return textarea;
 }
 
-function closeWith(socket: FakeSocket | undefined, code: number) {
+function closeWith(socket: FakeWebSocket | undefined, code: number) {
 	act(() => socket?.onclose?.({ code }));
 }
 

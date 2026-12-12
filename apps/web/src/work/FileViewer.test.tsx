@@ -4,6 +4,7 @@
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { stubFetch } from "../test-utils.js";
 import {
 	ImageView,
 	MAX_MEDIA_VIEW_BYTES,
@@ -61,19 +62,13 @@ test("a new address is a new image: an old failure does not stick", () => {
 	expect(screen.getByRole("img", { name: "a.png" })).not.toBeNull();
 });
 
-function stubFetch(response: Response) {
-	vi.stubGlobal(
-		"fetch",
-		vi.fn(async () => response),
-	);
-}
-
 test("a PDF larger than the viewer's limit is offered as a download", async () => {
 	stubFetch(
-		new Response("x", {
-			status: 200,
-			headers: { "content-length": String(MAX_PDF_VIEW_BYTES + 1) },
-		}),
+		() =>
+			new Response("x", {
+				status: 200,
+				headers: { "content-length": String(MAX_PDF_VIEW_BYTES + 1) },
+			}),
 	);
 	render(<PdfView url="/b.pdf" path="b.pdf" download={null} fallback={fallback} />);
 	expect(await screen.findByText("This PDF is too large to show here")).not.toBeNull();
@@ -82,7 +77,7 @@ test("a PDF larger than the viewer's limit is offered as a download", async () =
 test("a PDF with no stated size is not copied into the page", async () => {
 	const response = new Response("x", { status: 200 });
 	response.headers.delete("content-length");
-	stubFetch(response);
+	stubFetch(() => response);
 	render(<PdfView url="/b.pdf" path="b.pdf" download={null} fallback={fallback} />);
 	expect(
 		await screen.findByText("This PDF's size is unknown, so it is not shown here"),
@@ -92,13 +87,15 @@ test("a PDF with no stated size is not copied into the page", async () => {
 test("a PDF within the limit opens in the page's viewer", async () => {
 	vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:pdf");
 	vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
-	stubFetch(new Response("%PDF", { status: 200, headers: { "content-length": "4" } }));
+	stubFetch(
+		() => new Response("%PDF", { status: 200, headers: { "content-length": "4" } }),
+	);
 	render(<PdfView url="/b.pdf" path="b.pdf" download={null} fallback={fallback} />);
 	expect((await screen.findByTitle("b.pdf, PDF")).getAttribute("src")).toBe("blob:pdf");
 });
 
 test("a PDF the server refuses falls back to the download panel", async () => {
-	stubFetch(new Response("{}", { status: 404 }));
+	stubFetch(() => new Response("{}", { status: 404 }));
 	render(<PdfView url="/b.pdf" path="b.pdf" download={null} fallback={fallback} />);
 	expect(await screen.findByText("This PDF could not be shown")).not.toBeNull();
 });
@@ -217,7 +214,7 @@ test.each([
 	vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:pdf");
 	vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
 	const { response, seen } = streamedPdf(total);
-	stubFetch(response);
+	stubFetch(() => response);
 	render(<PdfView url="/b.pdf" path="b.pdf" download={null} fallback={fallback} />);
 	expect((await screen.findByTitle("b.pdf, PDF")).getAttribute("src")).toBe("blob:pdf");
 	expect(seen.pulled).toBe(total);
@@ -227,7 +224,7 @@ test.each([
 test("a streamed PDF one byte over the limit shows the fallback and no frame", async () => {
 	const create = vi.spyOn(URL, "createObjectURL");
 	const { response } = streamedPdf(MAX_PDF_VIEW_BYTES + 1);
-	stubFetch(response);
+	stubFetch(() => response);
 	render(<PdfView url="/b.pdf" path="b.pdf" download={null} fallback={fallback} />);
 	expect(await screen.findByText("This PDF is too large to show here")).not.toBeNull();
 	expect(create).not.toHaveBeenCalled();
@@ -236,7 +233,7 @@ test("a streamed PDF one byte over the limit shows the fallback and no frame", a
 
 test("a far larger stream is cut off at the limit, not read to its end", async () => {
 	const { response, seen } = streamedPdf(MAX_PDF_VIEW_BYTES * 3);
-	stubFetch(response);
+	stubFetch(() => response);
 	render(<PdfView url="/b.pdf" path="b.pdf" download={null} fallback={fallback} />);
 	await screen.findByText("This PDF is too large to show here");
 	expect(seen.pulled).toBeLessThanOrEqual(MAX_PDF_VIEW_BYTES + 2 * MIB);

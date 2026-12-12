@@ -621,7 +621,7 @@ test("a slow sign-in check does not use up the wait for the section", async () =
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
 			if (String(input) === "/auth/me") await gate;
-			return answer?.(input, init);
+			return answer?.(String(input), init);
 		}),
 	);
 	vi.useFakeTimers({
