@@ -369,21 +369,29 @@ export function registerTerminalRoutes(
 		if (!filter) return reply;
 		const projectId = filter.projectId;
 
-		let openQuery = listTerminalRows(db, params.id).where("ended_at", "is", null);
-		if (projectId) openQuery = openQuery.where("project_id", "=", projectId);
-		const open = await openQuery.execute();
+		// One snapshot for both reads, so a terminal that ends between them is
+		// not listed once open and once ended.
+		const { open, ended } = await db
+			.transaction()
+			.setIsolationLevel("repeatable read")
+			.execute(async (trx) => {
+				let openQuery = listTerminalRows(trx, params.id).where("ended_at", "is", null);
+				if (projectId) openQuery = openQuery.where("project_id", "=", projectId);
+				const open = await openQuery.execute();
 
-		// Old terminals are history, not a list that grows without bound.
-		let endedQuery = db
-			.selectFrom("terminals")
-			.selectAll()
-			.where("workspace_id", "=", params.id)
-			.where("ended_at", "is not", null);
-		if (projectId) endedQuery = endedQuery.where("project_id", "=", projectId);
-		const ended = await endedQuery
-			.orderBy("ended_at", "desc")
-			.limit(MAX_ENDED_LISTED)
-			.execute();
+				// Old terminals are history, not a list that grows without bound.
+				let endedQuery = trx
+					.selectFrom("terminals")
+					.selectAll()
+					.where("workspace_id", "=", params.id)
+					.where("ended_at", "is not", null);
+				if (projectId) endedQuery = endedQuery.where("project_id", "=", projectId);
+				const ended = await endedQuery
+					.orderBy("ended_at", "desc")
+					.limit(MAX_ENDED_LISTED)
+					.execute();
+				return { open, ended };
+			});
 
 		const rows = [...open, ...ended].sort(
 			(a, b) =>
