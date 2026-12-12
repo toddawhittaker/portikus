@@ -1,5 +1,5 @@
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 const workspaceAliases = [
 	"agent-client",
@@ -40,6 +40,15 @@ workspaceAliases.unshift(
 		replacement: new URL("./packages/db/src/testing.ts", import.meta.url).pathname,
 	},
 );
+
+// These files reuse one seeded database, session and workspace set for every
+// case (apps/api/src/testing/matrix-fixture.ts). They run in random order on
+// every run, so a case that depends on an earlier one fails somewhere soon.
+const shuffledFiles = [
+	"apps/api/src/security/authz-matrix.test.ts",
+	"apps/api/src/security/catalog-parity.test.ts",
+	"apps/api/src/assistant/authorization.test.ts",
+];
 
 export default defineConfig({
 	// Tests import workspace packages from source so `pnpm test` works on a
@@ -107,6 +116,16 @@ export default defineConfig({
 						"apps/workspace-controller/src/**/*.test.ts",
 						"scripts/**/*.test.ts",
 					],
+					exclude: [...configDefaults.exclude, ...shuffledFiles],
+				},
+			},
+			{
+				extends: true,
+				test: {
+					name: "node-shuffled",
+					environment: "node",
+					include: shuffledFiles,
+					sequence: { shuffle: { tests: true } },
 				},
 			},
 			{

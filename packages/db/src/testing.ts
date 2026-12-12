@@ -272,6 +272,40 @@ async function deletionOrder(db: Kysely<Database>): Promise<string[]> {
 }
 
 /**
+ * Save the rows of a seeded, fixed-schema test database. Restore between
+ * serial cases, including between two callers in the same case. Use real
+ * tables in a separate schema so all pool connections see the same seed
+ * and the application's own transactions still commit and roll back.
+ * Like truncate(), this leaves sequences alone. Dropping the file's
+ * database drops the seed too.
+ */
+export async function snapshotRows(db: Kysely<Database>): Promise<() => Promise<void>> {
+	const tables = await deletionOrder(db);
+	const save = tables.map(
+		(name) => `create table fixture."${name}" as table "${name}"`,
+	);
+	await sql.raw(["create schema fixture", ...save].join(";")).execute(db);
+	const clear = tables.map((name) => `delete from "${name}"`);
+	const refill = tables
+		.reverse()
+		.map((name) => `insert into "${name}" table fixture."${name}"`);
+	// The test_accept_use insert trigger supplies a default even for a user
+	// deliberately marked as not having accepted. Restore that gate exactly.
+	const restore = sql.raw(
+		[
+			...clear,
+			...refill,
+			`update users u set acceptable_use_version = null,
+			acceptable_use_accepted_at = f.acceptable_use_accepted_at
+			from fixture.users f where u.id = f.id and f.acceptable_use_version is null`,
+		].join(";"),
+	);
+	return async () => {
+		await restore.execute(db);
+	};
+}
+
+/**
  * The rows a migrated, empty database holds: the two single-row tables the
  * migrations insert (a worker or host job would fill them in production)
  * and the mock people's invitations. `truncate` puts these back, so a test
