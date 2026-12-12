@@ -168,23 +168,27 @@ export function answerOf(status: number, body: string): Answer {
 
 /**
  * There is no worker in either parity suite. Keep the actual unanswered
- * stop, including the poll, timeout and audit, on every channel. Advance
- * only the clock for this request. Repeat in case admission itself takes
- * longer than a poll on a busy runner.
+ * stop, including the poll, timeout and audit, on every channel. Move the
+ * clock forward past the stop deadline once, a poll after the request
+ * starts; it keeps running from there, so the shift never grows. If
+ * admission ever takes longer than that, the stop simply waits out its real
+ * deadline.
  */
 export async function parityChange(
 	key: string,
 	request: () => Promise<Answer>,
 ): Promise<Answer> {
 	if (key !== "POST /admin/workspaces/:id/processes/:pid/stop") return request();
+	// Taken before the spy replaces it, so the shifted clock reads real time.
+	const realNow = Date.now.bind(Date);
 	const clock = vi.spyOn(Date, "now");
-	const timer = setInterval(() => {
-		clock.mockReturnValue(Date.now() + STOP_WAIT_MS + 1);
+	const timer = setTimeout(() => {
+		clock.mockImplementation(() => realNow() + STOP_WAIT_MS + 1);
 	}, 2 * STOP_POLL_MS);
 	try {
 		return await request();
 	} finally {
-		clearInterval(timer);
+		clearTimeout(timer);
 		clock.mockRestore();
 	}
 }
