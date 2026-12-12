@@ -90,11 +90,15 @@ class FakeQuery {
 		this.calls.push("interrupt");
 		return undefined;
 	}
+	modelFailure: Error | null = null;
 	async setModel(model?: string) {
 		this.calls.push(`model:${model}`);
+		if (this.modelFailure) throw this.modelFailure;
 	}
+	modeFailure: Error | null = null;
 	async setPermissionMode(mode: string) {
 		this.calls.push(`mode:${mode}`);
+		if (this.modeFailure) throw this.modeFailure;
 	}
 	/** The flag layer as the SDK documents it: top-level keys shallow-merge. */
 	readonly flags: Record<string, unknown> = {};
@@ -2152,6 +2156,246 @@ describe("models", () => {
 					effort: "high",
 				}),
 			);
+		});
+	});
+
+	describe("each kind of settings change, field by field", () => {
+		const models = () => [
+			row("opus", { supportedEffortLevels: ["low", "medium", "max"] }),
+			row("sonnet", { supportedEffortLevels: ["low", "medium", "high"] }),
+			row("haiku", {
+				supportedEffortLevels: ["low", "medium"],
+				supportsAutoMode: false,
+			}),
+		];
+
+		/** A chat at Opus, Medium and Auto with the model list read, and its SDK calls cleared. */
+		const ready = async () => {
+			const fake = await startWith(models());
+			const a = await attach();
+			await vi.waitFor(() => expect(ofType(a, "models")).toHaveLength(1));
+			await vi.waitFor(() => expect(ofType(a, "settings")).toHaveLength(1));
+			fake.calls.length = 0;
+			return { fake, a };
+		};
+
+		/** Sends a change and waits for its broadcast; returns the SDK calls it made. */
+		const change = async (fake: FakeQuery, a: Client, set: Record<string, string>) => {
+			const before = fake.calls.length;
+			const count = ofType(a, "settings").length;
+			a.send({ type: "set", ...set });
+			await vi.waitFor(() => expect(ofType(a, "settings")).toHaveLength(count + 1));
+			return {
+				calls: fake.calls.slice(before),
+				settings: ofType(a, "settings").at(-1),
+			};
+		};
+
+		/** Sends a change that fails; returns the SDK calls it made. Nothing is broadcast. */
+		const failing = async (
+			fake: FakeQuery,
+			a: Client,
+			set: Record<string, string>,
+			message: string,
+		) => {
+			const before = fake.calls.length;
+			const count = ofType(a, "settings").length;
+			const errors = ofType(a, "error").length;
+			a.send({ type: "set", ...set });
+			await vi.waitFor(() => expect(ofType(a, "error")).toHaveLength(errors + 1));
+			expect(ofType(a, "error").at(-1)?.message).toBe(message);
+			expect(ofType(a, "settings")).toHaveLength(count);
+			return fake.calls.slice(before);
+		};
+
+		/** What the agent holds now, as the next successful change broadcasts it. */
+		const stored = async (fake: FakeQuery, a: Client) => {
+			fake.modelFailure = null;
+			fake.flagFailure = null;
+			fake.modeFailure = null;
+			return (await change(fake, a, {})).settings;
+		};
+
+		test("the model alone keeps an effort it offers, and an Auto chat re-sends Auto", async () => {
+			const { fake, a } = await ready();
+			const result = await change(fake, a, { model: "sonnet" });
+			expect(result.calls).toEqual(["model:sonnet", "mode:auto"]);
+			expect(result.settings).toMatchObject({
+				agent: "claude",
+				model: "sonnet",
+				effort: "medium",
+				mode: "auto",
+			});
+		});
+
+		test("the model alone moves an effort it lacks to its default", async () => {
+			const { fake, a } = await ready();
+			await change(fake, a, { effort: "max" });
+			const result = await change(fake, a, { model: "sonnet" });
+			expect(result.calls).toEqual(["model:sonnet", "effort:medium", "mode:auto"]);
+			expect(result.settings).toMatchObject({ model: "sonnet", effort: "medium" });
+		});
+
+		test("a model without Auto takes an Auto chat to Ask", async () => {
+			const { fake, a } = await ready();
+			const result = await change(fake, a, { model: "haiku" });
+			expect(result.calls).toEqual(["model:haiku", "mode:default"]);
+			expect(result.settings).toMatchObject({
+				model: "haiku",
+				effort: "medium",
+				mode: "default",
+			});
+		});
+
+		test("a model without Auto leaves a chat not at Auto where it is", async () => {
+			const { fake, a } = await ready();
+			await change(fake, a, { mode: "plan" });
+			const result = await change(fake, a, { model: "haiku" });
+			expect(result.calls).toEqual(["model:haiku"]);
+			expect(result.settings).toMatchObject({ model: "haiku", mode: "plan" });
+		});
+
+		test("the effort alone", async () => {
+			const { fake, a } = await ready();
+			const result = await change(fake, a, { effort: "low" });
+			expect(result.calls).toEqual(["effort:low"]);
+			expect(result.settings).toMatchObject({
+				model: "opus",
+				effort: "low",
+				mode: "auto",
+			});
+		});
+
+		test("the same effort again still goes to the SDK", async () => {
+			const { fake, a } = await ready();
+			const result = await change(fake, a, { effort: "medium" });
+			expect(result.calls).toEqual(["effort:medium"]);
+			expect(result.settings).toMatchObject({ effort: "medium" });
+		});
+
+		test("the mode alone", async () => {
+			const { fake, a } = await ready();
+			const result = await change(fake, a, { mode: "acceptEdits" });
+			expect(result.calls).toEqual(["mode:acceptEdits"]);
+			expect(result.settings).toMatchObject({
+				model: "opus",
+				effort: "medium",
+				mode: "acceptEdits",
+			});
+		});
+
+		test("a named mode wins over the move to Ask", async () => {
+			const { fake, a } = await ready();
+			const result = await change(fake, a, { model: "haiku", mode: "plan" });
+			expect(result.calls).toEqual(["model:haiku", "mode:plan"]);
+			expect(result.settings).toMatchObject({ model: "haiku", mode: "plan" });
+		});
+
+		test("all three at once go to the SDK as model, effort, mode", async () => {
+			const { fake, a } = await ready();
+			const result = await change(fake, a, {
+				model: "sonnet",
+				effort: "high",
+				mode: "plan",
+			});
+			expect(result.calls).toEqual(["model:sonnet", "effort:high", "mode:plan"]);
+			expect(result.settings).toMatchObject({
+				model: "sonnet",
+				effort: "high",
+				mode: "plan",
+			});
+		});
+
+		test("an empty change calls nothing and broadcasts the settings unchanged", async () => {
+			const { fake, a } = await ready();
+			const result = await change(fake, a, {});
+			expect(result.calls).toEqual([]);
+			expect(result.settings).toMatchObject({
+				model: "opus",
+				effort: "medium",
+				mode: "auto",
+			});
+		});
+
+		test("an invalid value calls nothing, stores nothing and broadcasts nothing", async () => {
+			const { fake, a } = await ready();
+			const calls = await failing(
+				fake,
+				a,
+				{ model: "haiku", effort: "max" },
+				"This model does not offer that effort.",
+			);
+			expect(calls).toEqual([]);
+			expect(await stored(fake, a)).toMatchObject({
+				model: "opus",
+				effort: "medium",
+				mode: "auto",
+			});
+		});
+
+		test("setModel failing stores nothing and broadcasts nothing", async () => {
+			const { fake, a } = await ready();
+			fake.modelFailure = new Error("model_refused");
+			const calls = await failing(
+				fake,
+				a,
+				{ model: "sonnet", effort: "high", mode: "plan" },
+				"model_refused",
+			);
+			expect(calls).toEqual(["model:sonnet"]);
+			expect(await stored(fake, a)).toMatchObject({
+				model: "opus",
+				effort: "medium",
+				mode: "auto",
+			});
+		});
+
+		test("applyFlagSettings failing after setModel keeps the model, unbroadcast", async () => {
+			const { fake, a } = await ready();
+			fake.flagFailure = new Error("settings_not_applied");
+			const calls = await failing(
+				fake,
+				a,
+				{ model: "sonnet", effort: "high", mode: "plan" },
+				"settings_not_applied",
+			);
+			expect(calls).toEqual(["model:sonnet", "effort:high"]);
+			expect(await stored(fake, a)).toMatchObject({
+				model: "sonnet",
+				effort: "medium",
+				mode: "auto",
+			});
+		});
+
+		test("an implied effort move failing keeps the model and the old effort", async () => {
+			const { fake, a } = await ready();
+			await change(fake, a, { effort: "max" });
+			fake.flagFailure = new Error("settings_not_applied");
+			const calls = await failing(fake, a, { model: "haiku" }, "settings_not_applied");
+			// The mode step is never reached, so the chat stays at Auto on a model without it.
+			expect(calls).toEqual(["model:haiku", "effort:medium"]);
+			expect(await stored(fake, a)).toMatchObject({
+				model: "haiku",
+				effort: "max",
+				mode: "auto",
+			});
+		});
+
+		test("setPermissionMode failing keeps the model and effort, unbroadcast", async () => {
+			const { fake, a } = await ready();
+			fake.modeFailure = new Error("mode_refused");
+			const calls = await failing(
+				fake,
+				a,
+				{ model: "sonnet", effort: "high", mode: "plan" },
+				"mode_refused",
+			);
+			expect(calls).toEqual(["model:sonnet", "effort:high", "mode:plan"]);
+			expect(await stored(fake, a)).toMatchObject({
+				model: "sonnet",
+				effort: "high",
+				mode: "auto",
+			});
 		});
 	});
 
