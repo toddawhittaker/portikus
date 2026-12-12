@@ -6,14 +6,18 @@
  */
 import { expect, type Page, test } from "@playwright/test";
 import {
+	createProject,
 	createStudent,
 	expectConnected,
 	expectNoViolations,
 	newTerminal,
 	openFileTab,
+	query,
 	readSeededFile,
+	seedFile,
 	type TestStudent,
 	terminalIds,
+	workspacePath,
 	workTabs,
 } from "./helpers";
 import { WEB_ORIGIN } from "./ports";
@@ -21,6 +25,8 @@ import { WEB_ORIGIN } from "./ports";
 const PATH = "src/app.ts";
 const FILE_PANE = `file:${PATH}`;
 const CONTENT = "const answer = 42;\n";
+const OTHER = "src/other.ts";
+const OTHER_CONTENT = "export {};\n";
 
 test.describe("closing a file with edits not on disk", () => {
 	// Monaco is a large chunk the dev server transforms on first use.
@@ -108,6 +114,16 @@ test.describe("closing a file with edits not on disk", () => {
 		await expect(page.getByTestId(`file-frame-${PATH}`)).toBeVisible();
 		await expect(lines(page)).toContainText("// unsaved");
 		await expect(page.getByTestId(`tab-${tabId}-dirty`)).toBeVisible();
+		// Cancel puts the keyboard back on the pane's actions button (SPEC.md §25.8).
+		await expect(page.getByTestId(`file-frame-actions-${PATH}`)).toBeFocused();
+
+		// Escape is the same as Cancel.
+		await closeFromMenu(page);
+		await expect(dialog).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(dialog).toHaveCount(0);
+		await expect(lines(page)).toContainText("// unsaved");
+		await expect(page.getByTestId(`file-frame-actions-${PATH}`)).toBeFocused();
 
 		await closeFromMenu(page);
 		await dialog.getByRole("button", { name: "Close file" }).click();
@@ -119,6 +135,88 @@ test.describe("closing a file with edits not on disk", () => {
 			page.getByTestId(`terminal-pane-${tabId}`).locator(".xterm-helper-textarea"),
 		).toBeFocused();
 		expect(await readSeededFile(student.workspaceId, slug, PATH)).toBe(CONTENT);
+	});
+
+	/** Two files side by side in one tab, auto-save off, the first one active. */
+	async function twoFiles(page: Page, student: TestStudent, name: string) {
+		const res = await page.request.put("/me/settings", {
+			data: { autoSave: false },
+			headers: { origin: WEB_ORIGIN },
+		});
+		expect(res.status()).toBe(200);
+		const project = await createProject(student.workspaceId, { name });
+		await seedFile(student.workspaceId, project.slug, PATH, CONTENT);
+		await seedFile(student.workspaceId, project.slug, OTHER, OTHER_CONTENT);
+		await query("update projects set layout = $2 where id = $1", [
+			project.id,
+			JSON.stringify({
+				tabs: [
+					{
+						id: "files",
+						root: {
+							type: "split",
+							direction: "row",
+							sizes: [50, 50],
+							children: [
+								{ type: "file", path: PATH },
+								{ type: "file", path: OTHER },
+							],
+						},
+					},
+				],
+			}),
+		]);
+		await page.goto(workspacePath(student.workspaceId, project.id));
+		await expect(lines(page)).toContainText("const answer = 42;", { timeout: 60_000 });
+		await expect(
+			page.getByTestId(`editor-${OTHER}`).locator(".view-lines"),
+		).toContainText("export {};", { timeout: 60_000 });
+	}
+
+	test("closing an unsaved file beside another file puts the keyboard in that file's editor", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		await twoFiles(page, student, "Beside a file");
+		await typeEdit(page, " // unsaved");
+
+		await closeFromMenu(page);
+		await page
+			.getByRole("alertdialog", { name: "Close this file?" })
+			.getByRole("button", { name: "Close file" })
+			.click();
+		await expect(page.getByTestId(`file-frame-${PATH}`)).toHaveCount(0);
+		await expect(
+			page
+				.getByTestId(`file-frame-${OTHER}`)
+				.locator(
+					".monaco-editor .native-edit-context, .monaco-editor textarea.inputarea",
+				),
+		).toBeFocused();
+	});
+
+	test("closing an unsaved file that is alone puts the keyboard on the New tab button", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		await page.request.put("/me/settings", {
+			data: { autoSave: false },
+			headers: { origin: WEB_ORIGIN },
+		});
+		await openFileTab(page, student, "Alone", PATH, CONTENT);
+		await expect(lines(page)).toContainText("const answer = 42;", { timeout: 60_000 });
+		await typeEdit(page, " // unsaved");
+
+		await closeFromMenu(page);
+		await page
+			.getByRole("alertdialog", { name: "Close this file?" })
+			.getByRole("button", { name: "Close file" })
+			.click();
+		await expect(page.getByTestId(`file-frame-${PATH}`)).toHaveCount(0);
+		// No pane is left to take the keyboard, so it is not lost to the page body.
+		await expect(page.getByTestId("launcher")).toBeFocused();
 	});
 
 	test("a saved file closes from its menu without asking", async ({

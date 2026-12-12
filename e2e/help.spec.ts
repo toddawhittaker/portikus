@@ -315,6 +315,31 @@ for (const colorScheme of ["light", "dark"] as const) {
 	});
 }
 
+/** The instructor tools topics: each anchor lands on its topic, which passes axe. */
+const INSTRUCTOR_TOOL_TOPICS = [
+	["instructor-starters", "Starter projects and checks"],
+	["instructor-assistant", "Who is stuck? and the assistant"],
+	["instructor-api-keys", "API keys and the MCP server"],
+] as const;
+
+for (const colorScheme of ["light", "dark"] as const) {
+	test(`an instructor's anchors land on the starter, assistant and API key topics, which pass axe (${colorScheme})`, async ({
+		browser,
+	}) => {
+		const page = await pageAs(browser, "instructor");
+		await page.emulateMedia({ colorScheme });
+		for (const [anchor, title] of INSTRUCTOR_TOOL_TOPICS) {
+			await page.goto(`/help#${anchor}`);
+			const heading = page.getByRole("heading", { level: 3, name: title });
+			await expect(heading).toBeInViewport({ timeout: 15_000 });
+			await expect(heading).toBeFocused();
+			const result = await (await settledAxe(page)).withTags(WCAG_TAGS).analyze();
+			expect(result.violations.map((v) => `${anchor} ${v.id}: ${v.help}`)).toEqual([]);
+		}
+		await page.context().close();
+	});
+}
+
 /** The phone-layout topic has its own anchor, for every role with a workspace. */
 test("a student lands on the phone topic from its anchor, for instructors too", async ({
 	browser,
