@@ -26,12 +26,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { allJobs, changeSummary, channelsLeaving, queuedView } from "../alerts/jobs.js";
 import type { ServerDeps } from "../deps.js";
 import { parseFieldsOr400, parseOr400, sendError, sendNoStoreError } from "../http.js";
-import {
-	currentJob,
-	removeStaleRequests,
-	sweepTempRequests,
-	writeRequestFile,
-} from "../job-files.js";
+import { currentJob, submitRootJob, type WriteLock } from "../job-files.js";
 import { testAlertLimit, testSiteAlertLimit } from "../rate-limit.js";
 
 const adminOnly = { preHandler: requireRole("administrator") };
@@ -68,8 +63,7 @@ export function registerAdminAlertRoutes(
 	const jobsDir = config.ALERTS_JOBS_DIR;
 	const testLimit = testAlertLimit();
 	const siteTestLimit = testSiteAlertLimit();
-	// One API process: this closes the gap between checking and writing.
-	let writing = false;
+	const lock: WriteLock = { held: false };
 
 	/** The file now, or null after answering 500; the error names only the path. */
 	async function readSettings(reply: FastifyReply) {
@@ -111,42 +105,64 @@ export function registerAdminAlertRoutes(
 			reply,
 		);
 		if (!update) return reply;
-		if (writing) return sendError(reply, 409, "NOTIFY_JOB_BUSY", BUSY_MESSAGE);
-		writing = true;
-		try {
-			const jobs = await allJobs(jobsDir);
-			if (jobs.some((j) => isJobActive(j, NOTIFY_JOB_STALE_MS))) {
-				return sendError(reply, 409, "NOTIFY_JOB_BUSY", BUSY_MESSAGE);
-			}
-			await removeStaleRequests(jobsDir, jobs, NOTIFY_JOB_STALE_MS);
-			// A broken file must not block the save that repairs it.
-			const current = await readNotifyFile(config.NOTIFY_FILE).catch((e) => {
-				logger.error(
-					{ error: errorMessage(e) },
-					"notification settings unreadable; saving over them",
-				);
-				return NOTIFY_FILE_OFF;
-			});
-			const id = randomUUID();
-			const requestedAt = new Date().toISOString();
-			const summary = changeSummary(notificationSettingsView(current), update);
-			const audit = {
-				actor: `user:${admin.id}`,
-				target: id,
-				action: "settings.notifications_updated",
-				metadata: { job: id, ...summary },
-			};
-			// The row comes first: no change is ever applied without one. The job's status says how it ended.
-			await recordAudit(db, { ...audit, result: "requested" });
-			const notice = {
-				title: `Notification settings change requested by ${admin.displayName} (job ${id.slice(0, 8)})`,
-				text: `Changed: ${summary.changed.join(", ") || "nothing"}. Alert hosts: ${summary.hosts.join(", ") || "none"}. Root-shell alert: ${summary.rootShellOpenedAlert ? "on" : "off"}.`,
-			};
+		const busy = () => sendError(reply, 409, "NOTIFY_JOB_BUSY", BUSY_MESSAGE);
+		return submitRootJob({
+			db,
+			dir: jobsDir,
+			lock,
+			locked: busy,
+			queue: {
+				jobs: () => allJobs(jobsDir),
+				staleMs: NOTIFY_JOB_STALE_MS,
+				busy: (jobs) =>
+					jobs.some((j) => isJobActive(j, NOTIFY_JOB_STALE_MS))
+						? { stop: busy() }
+						: null,
+			},
+			prepare: async () => {
+				// A broken file must not block the save that repairs it.
+				const current = await readNotifyFile(config.NOTIFY_FILE).catch((e) => {
+					logger.error(
+						{ error: errorMessage(e) },
+						"notification settings unreadable; saving over them",
+					);
+					return NOTIFY_FILE_OFF;
+				});
+				const file: NotifyJobRequestFile = {
+					id: randomUUID(),
+					requestedAt: new Date().toISOString(),
+					requestedBy: admin.id,
+					settings: update,
+				};
+				const summary = changeSummary(notificationSettingsView(current), update);
+				const metadata = { job: file.id, ...summary };
+				return {
+					file,
+					// Owner-only, because it may hold secrets.
+					mode: 0o600,
+					// The job's status says how it ended.
+					audit: {
+						actor: `user:${admin.id}`,
+						target: file.id,
+						action: "settings.notifications_updated",
+						result: "requested",
+						metadata,
+					},
+					failedMetadata: metadata,
+					current,
+					summary,
+					notice: {
+						title: `Notification settings change requested by ${admin.displayName} (job ${file.id.slice(0, 8)})`,
+						text: `Changed: ${summary.changed.join(", ") || "nothing"}. Alert hosts: ${summary.hosts.join(", ") || "none"}. Root-shell alert: ${summary.rootShellOpenedAlert ? "on" : "off"}.`,
+					},
+				};
+			},
 			// Straight to the old target of each channel this change turns off or
 			// re-targets, so it still hears of the change; the worker reaches every
 			// channel on afterwards (ADR 0052). Best effort: it never holds up the save.
-			const leaving = channelsLeaving(summary);
-			if (leaving.length > 0) {
+			afterAudit: ({ current, summary, notice }) => {
+				const leaving = channelsLeaving(summary);
+				if (leaving.length === 0) return;
 				void sendAlert(
 					onlyChannels(
 						alertChannelsFromNotifyFile(current, config.OUTBOUND_PROXY_URL),
@@ -165,31 +181,17 @@ export function registerAdminAlertRoutes(
 					.catch((e) =>
 						logger.warn({ error: errorMessage(e) }, "change alert could not be sent"),
 					);
-			}
-			const file: NotifyJobRequestFile = {
-				id,
-				requestedAt,
-				requestedBy: admin.id,
-				settings: update,
-			};
-			try {
-				await sweepTempRequests(jobsDir);
-				// Owner-only, because it may hold secrets.
-				await writeRequestFile(jobsDir, file, 0o600);
-			} catch (e) {
-				await recordAudit(db, { ...audit, result: "failed" });
-				throw e;
-			}
-			// The job id in the title keeps the worker's flood control from hiding a second change.
-			await notifyAdministrators(db, {
-				tone: "warning",
-				title: notice.title,
-				body: notice.text,
-			});
-			return reply.status(202).send(queuedView(id, requestedAt));
-		} finally {
-			writing = false;
-		}
+			},
+			done: async ({ file, notice }) => {
+				// The job id in the title keeps the worker's flood control from hiding a second change.
+				await notifyAdministrators(db, {
+					tone: "warning",
+					title: notice.title,
+					body: notice.text,
+				});
+				return reply.status(202).send(queuedView(file.id, file.requestedAt));
+			},
+		});
 	});
 
 	/**
