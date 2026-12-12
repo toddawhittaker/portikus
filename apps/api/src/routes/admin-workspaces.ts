@@ -4,11 +4,9 @@ import {
 	type AgentLogResponse,
 	type AuditEvent,
 	allowanceFor,
-	type CpuThrottle,
 	effectiveGuard,
 	type GuardConfig,
 	isQuotaGrowOnly,
-	type MemoryFlag,
 	QUOTA_SHRINK_MESSAGE,
 	type QuotaConfig,
 	type StorageFigure,
@@ -37,11 +35,7 @@ import {
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError, sendWorkspaceNotFound, UuidParam } from "../http.js";
 import type { ListeningRegistry } from "../preview/registry.js";
-import {
-	fromJson,
-	type WorkspaceRow,
-	workspaceView,
-} from "../workspaces/workspace-view.js";
+import { type WorkspaceRow, workspaceView } from "../workspaces/workspace-view.js";
 
 const adminOnly = { preHandler: requireRole("administrator") };
 
@@ -240,7 +234,7 @@ export function registerAdminWorkspaceRoutes(
 				preferredUsername: owner.preferred_username,
 				disabledAt: iso(owner.disabled_at),
 			},
-			quotaApplied: fromJson<QuotaConfig>(row.quota_applied),
+			quotaApplied: row.quota_applied,
 			image: toImageVersion(row.incus_instance_name, row.image_version, facts),
 			agent,
 			usage,
@@ -261,12 +255,12 @@ export function registerAdminWorkspaceRoutes(
 				rebuild: app.hasRoute({ method: "POST", url: REBUILD_ROUTE }),
 				resetDocker: app.hasRoute({ method: "POST", url: RESET_DOCKER_ROUTE }),
 			},
-			guardConfig: fromJson<GuardConfig>(row.guard_config),
-			effectiveGuard: effectiveGuard(settings, fromJson<GuardConfig>(row.guard_config)),
-			cpuThrottle: fromJson<CpuThrottle>(row.cpu_throttle),
-			memoryFlag: fromJson<MemoryFlag>(row.memory_flag),
-			limitsConfig: fromJson<WorkspaceLimits>(row.limits_config),
-			limitsApplied: fromJson<WorkspaceLimits>(row.limits_applied),
+			guardConfig: row.guard_config,
+			effectiveGuard: effectiveGuard(settings, row.guard_config),
+			cpuThrottle: row.cpu_throttle,
+			memoryFlag: row.memory_flag,
+			limitsConfig: row.limits_config,
+			limitsApplied: row.limits_applied,
 		};
 		return body;
 	});
@@ -339,7 +333,7 @@ export function registerAdminWorkspaceRoutes(
 				"This workspace is still being created. Try again in a moment.",
 			);
 		}
-		const stored = fromJson<QuotaConfig>(row.quota_config);
+		const stored = row.quota_config;
 		const from = stored
 			? { homeGiB: stored.homeGiB, dockerGiB: stored.dockerGiB }
 			: defaults;
@@ -404,7 +398,7 @@ export function registerAdminWorkspaceRoutes(
 				.forUpdate()
 				.executeTakeFirst();
 			if (!row) return false;
-			const from: GuardConfig = fromJson<GuardConfig>(row.guard_config) ?? {};
+			const from: GuardConfig = row.guard_config ?? {};
 			const to: GuardConfig = { ...from };
 			for (const [key, value] of Object.entries(body)) {
 				if (value === undefined) continue;
@@ -540,7 +534,7 @@ export function registerAdminWorkspaceRoutes(
 				.forUpdate()
 				.executeTakeFirst();
 			if (!row) return false;
-			const from: WorkspaceLimits = fromJson<WorkspaceLimits>(row.limits_config) ?? {};
+			const from: WorkspaceLimits = row.limits_config ?? {};
 			// A body without the network cap keeps the stored one (SPEC.md section 19.4).
 			if (body.networkMbit === undefined && from.networkMbit !== undefined) {
 				to.networkMbit = from.networkMbit;
@@ -555,7 +549,7 @@ export function registerAdminWorkspaceRoutes(
 				updated_at: new Date().toISOString(),
 			};
 			// A throttle's slice is a share of the CPU count, so it follows the new count.
-			const throttle = fromJson<CpuThrottle>(row.cpu_throttle);
+			const throttle = row.cpu_throttle;
 			const cpu = to.cpu ?? host?.profileCpu ?? null;
 			if (throttle && from.cpu !== to.cpu && cpu !== null) {
 				changes.cpu_throttle = JSON.stringify({

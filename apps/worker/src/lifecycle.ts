@@ -6,6 +6,7 @@ import {
 	type DesiredState,
 	isSystemTimezone,
 	type PendingOperation,
+	type QuotaConfig,
 	STOP_FAILED_ERROR_CODE,
 	type StartInstanceResponse,
 	type StopInstanceResponse,
@@ -220,7 +221,7 @@ type ProvisioningWorkspace = {
 	id: string;
 	incus_instance_name: string;
 	error_code: string | null;
-	quota_config: { homeGiB: number; dockerGiB: number; recoveryGiB?: number } | null;
+	quota_config: QuotaConfig | null;
 };
 
 /**
@@ -415,7 +416,7 @@ export async function startInstance(
 		id: string;
 		incus_instance_name: string;
 		label: string;
-		quota_config: { dockerGiB?: number; recoveryGiB?: number } | null;
+		quota_config: QuotaConfig | null;
 	},
 	log: Logger,
 	/** True when this is the last automatic retry (SPEC.md §6.3). */
