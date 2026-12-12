@@ -376,18 +376,19 @@ describe("one window at a time", () => {
 });
 
 describe("a slow lookup", () => {
-	test("an older window whose lookup ends last does not close the newer one", async () => {
+	/** A host whose first python lookup waits for `release`; the older socket is sent initialize. */
+	async function olderWaiting() {
 		const base = fakeEntry("python", true, env);
 		let release: () => void = () => {};
 		const slow = new Promise<void>((resolve) => {
 			release = resolve;
 		});
-		let lookups = 0;
+		const counted = { lookups: 0 };
 		const python: LanguageServerEntry = {
 			...base,
 			resolve: async (projectPath) => {
-				lookups += 1;
-				if (lookups === 1) await slow;
+				counted.lookups += 1;
+				if (counted.lookups === 1) await slow;
 				return base.resolve(projectPath);
 			},
 		};
@@ -400,12 +401,31 @@ describe("a slow lookup", () => {
 		});
 		const older = await open("alpha", "python");
 		older.send(initializeRequest());
-		await vi.waitFor(() => expect(lookups).toBe(1));
+		await vi.waitFor(() => expect(counted.lookups).toBe(1));
+		return { older, counted, release: () => release() };
+	}
+
+	test("an older window whose lookup ends last does not close the newer one", async () => {
+		const { older, release } = await olderWaiting();
 		const newer = await ready("alpha", "python");
 		release();
 		expect((await older.closed).code).toBe(CloseCode.LANGUAGE_SERVER_REPLACED);
 		await new Promise((resolve) => setTimeout(resolve, 200));
 		expect(await serverPid(newer.socket, 2)).toBeGreaterThan(0);
+	});
+
+	test("an older window whose lookup ends after the newer one closed is served, not REPLACED", async () => {
+		const { older, counted, release } = await olderWaiting();
+		const newer = await open("alpha", "python");
+		await vi.waitFor(() => expect(counted.lookups).toBe(2));
+		newer.ws.close();
+		await newer.closed;
+		release();
+		const outcome = await Promise.race([
+			older.response(1).then(() => "served"),
+			older.closed.then((closed) => closed.code),
+		]);
+		expect(outcome).toBe("served");
 	});
 });
 

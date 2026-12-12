@@ -82,6 +82,15 @@ export function codexCommands(skills: SkillsList | null): ChatCommand[] {
 	].slice(0, MAX_CHAT_COMMANDS);
 }
 
+/** The commands that start a Codex turn; every other one the chat runs itself. */
+export function startsTurn(command: { name: string; rest: string }): boolean {
+	return (
+		command.name === "compact" ||
+		command.name === "review" ||
+		(command.name === "plan" && command.rest !== "")
+	);
+}
+
 /** A typed `/name rest` the chat runs itself, or null for anything else. */
 export function slashCommand(text: string): { name: string; rest: string } | null {
 	const match = /^\/([a-z]+)(?:\s+([\s\S]*))?$/.exec(text.trim());

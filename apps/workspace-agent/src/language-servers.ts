@@ -309,8 +309,8 @@ export class LanguageServerHost {
 			return;
 		}
 		if (socketClosed) return;
-		// A newer socket for the same pair arrived during the lookup; it wins.
-		if (this.newest.get(key) !== arrival) {
+		// A newer socket for the same pair arrived during the lookup and is still open; it wins.
+		if ((this.newest.get(key) ?? arrival) > arrival) {
 			close(socket, CloseCode.LANGUAGE_SERVER_REPLACED, REASON.replaced);
 			return;
 		}
