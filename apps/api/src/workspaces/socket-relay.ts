@@ -8,7 +8,7 @@ import WebSocketClient, { type RawData } from "ws";
 import { loadOpenSession } from "../sessions/rotate.js";
 
 /** How often an attached socket re-checks that its session still exists (SPEC.md §5.3). */
-export const SESSION_CHECK_INTERVAL_MS = 1000;
+const SESSION_CHECK_INTERVAL_MS = 1000;
 
 /** Pause the agent socket once this much output is waiting on the browser socket. */
 const HIGH_WATER_BYTES = 1024 * 1024;
@@ -23,13 +23,13 @@ const DRAIN_POLL_MS = 50;
  * Frames a browser may queue before the agent socket is open, so a flood of
  * tiny frames is capped as well as their bytes (SPEC.md §24.1).
  */
-export const MAX_QUEUED_FRAMES = 256;
+const MAX_QUEUED_FRAMES = 256;
 
 /** How long an agent socket may take to answer the upgrade. */
-export const AGENT_HANDSHAKE_TIMEOUT_MS = 5000;
+const AGENT_HANDSHAKE_TIMEOUT_MS = 5000;
 
 /** Close codes a WebSocket peer is allowed to send on. */
-export function safeCloseCode(code: number): number {
+function safeCloseCode(code: number): number {
 	if (code === 1000 || (code >= 1001 && code <= 1003)) return code;
 	if (code >= 1007 && code <= 1011) return code;
 	if (code >= 3000 && code <= 4999) return code;
