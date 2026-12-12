@@ -2,6 +2,7 @@ import {
 	CloseCode,
 	type CodingAgentTerminal,
 	type ListeningService,
+	PRESENCE_HEARTBEAT_MS,
 	ServerMessage,
 	type Workspace,
 } from "@portikus/contracts";
@@ -10,7 +11,6 @@ import { sessionEnded } from "./api/sessionEnded.js";
 import { wsUrl } from "./api/ws.js";
 import { announceLayout } from "./layout/announcements.js";
 
-const HEARTBEAT_MS = 15_000;
 /** Activity is reported at most this often (ADR 0032). */
 export const ACTIVITY_MS = 60_000;
 /** What counts as the student doing something on purpose (ADR 0032). */
@@ -128,7 +128,7 @@ export function useWorkspaceSocket(
 					if (next.readyState === WebSocket.OPEN) {
 						next.send(JSON.stringify({ type: "heartbeat" }));
 					}
-				}, HEARTBEAT_MS);
+				}, PRESENCE_HEARTBEAT_MS);
 			};
 
 			next.onmessage = (event: MessageEvent) => {

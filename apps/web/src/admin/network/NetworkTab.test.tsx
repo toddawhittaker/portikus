@@ -869,3 +869,38 @@ test.each([
 		await waitFor(() => expect(screen.queryByTestId(`${prefix}-dialog`)).toBeNull());
 	},
 );
+
+test.each([
+	["egress-add", "egress-entry", "Adding…", "Add"],
+	["egress-block-add", "egress-block", "Blocking…", "Block"],
+])(
+	"%s's dialog button changes its words while it saves",
+	async (opener, prefix, busy, idle) => {
+		const view = egressView({
+			mode: prefix === "egress-block" ? "open" : "allow-list",
+		});
+		let answer: (response: Response) => void = () => {};
+		stubFetch((url, init) => {
+			if (url === "/admin/proxy-hosts") {
+				return json(404, { code: "NOT_FOUND", message: "Not found." });
+			}
+			if ((init?.method ?? "GET") === "GET") return json(200, view);
+			return new Promise<Response>((resolve) => {
+				answer = resolve;
+			});
+		});
+		renderWithQuery(<NetworkTab />);
+		await shown();
+		fireEvent.click(screen.getByTestId(opener));
+		const dialog = await screen.findByTestId(`${prefix}-dialog`);
+		const save = within(dialog).getByTestId(`${prefix}-save`);
+		expect(save.textContent).toBe(idle);
+		fireEvent.change(within(dialog).getByTestId(`${prefix}-value`), {
+			target: { value: "example.org" },
+		});
+		fireEvent.click(save);
+		await waitFor(() => expect(save.textContent).toBe(busy));
+		answer(json(200, { ...view, version: view.version + 1 }));
+		await waitFor(() => expect(screen.queryByTestId(`${prefix}-dialog`)).toBeNull());
+	},
+);
