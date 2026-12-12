@@ -416,7 +416,13 @@ dbDescribe("PUT /admin/docker/settings", () => {
 			.executeTakeFirstOrThrow();
 		expect(row.docker_ghcr_enabled).toBe(true);
 		// The row came first, so a failed row under the same action says it did not run.
-		expect((await dockerAudits()).map((a) => a.result)).toEqual(["ok", "failed"]);
+		const audits = await dockerAudits();
+		expect(audits.map((a) => a.result)).toEqual(["ok", "failed"]);
+		// Both rows carry the request's ID, so an auditor can pair them (SPEC.md 24.11).
+		const requestId = (audits[0]?.metadata as { requestId?: string }).requestId;
+		expect(requestId).toEqual(expect.any(String));
+		expect(audits[1]?.metadata).toEqual({ requestId });
+		expect(audits[0]?.metadata).toMatchObject({ to: { ghcrEnabled: false } });
 	});
 
 	test("a field left out keeps its saved value", async () => {
@@ -1317,6 +1323,10 @@ dbDescribe("the audit row comes before the helper's request file", () => {
 			["docker.hub_credential", "ok"],
 			["docker.hub_credential", "failed"],
 		]);
+		const requestId = (rows[0]?.metadata as { requestId?: string }).requestId;
+		expect(requestId).toEqual(expect.any(String));
+		expect(rows[0]?.metadata).toEqual({ change: "set", requestId });
+		expect(rows[1]?.metadata).toEqual({ requestId });
 		expect(JSON.stringify(rows)).not.toContain(TOKEN);
 	});
 

@@ -33,7 +33,9 @@ import {
 	TestSiteAlertResponse,
 } from "@portikus/contracts";
 import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { silentLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
+import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { TEST_ALERTS_PER_MINUTE, TEST_SITE_ALERTS_PER_HOUR } from "../rate-limit.js";
 import { failAuditFor } from "../testing/fail-audit.js";
@@ -746,6 +748,45 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 			await app.close();
 		}
 	});
+
+	// Root writes through the mode, so the failure cannot be staged as root.
+	test.skipIf(process.getuid?.() === 0)(
+		"a request file that cannot be written and a failed row that cannot be written either: the save fails, and the audit error is only logged (SPEC.md 24.11)",
+		async () => {
+			await writeFile(notifyFile, JSON.stringify(NOTIFY_FILE_OFF));
+			await sql`create function refuse_failed() returns trigger language plpgsql as $$
+				begin raise exception 'audit refused'; end $$`.execute(testDb.db);
+			await sql`create trigger refuse_failed before insert on audit_events
+				for each row when (new.result = 'failed')
+				execute function refuse_failed()`.execute(testDb.db);
+			await chmod(jobsDir, 0o500);
+			const log = silentLogger();
+			const logged = vi.spyOn(log, "error");
+			const app = buildTestServer(
+				testDb.db,
+				mock.issuer,
+				{ NOTIFY_FILE: notifyFile, ALERTS_JOBS_DIR: jobsDir, OUTBOUND_PROXY_URL: proxyUrl },
+				log,
+			);
+			await app.ready();
+			try {
+				const call = await as(app, "carol");
+				expect(
+					(await call("PUT", "/admin/notifications", webhookOnly)).statusCode,
+				).toBe(500);
+				// The write error is what the save throws; the lost row is a log line.
+				expect(logged).toHaveBeenCalledWith(
+					expect.anything(),
+					"could not audit a failed notification settings request",
+				);
+			} finally {
+				await chmod(jobsDir, 0o700);
+				await sql`drop trigger refuse_failed on audit_events`.execute(testDb.db);
+				await sql`drop function refuse_failed()`.execute(testDb.db);
+				await app.close();
+			}
+		},
+	);
 
 	test("test alerts are limited per administrator and each one is audited", async () => {
 		const app = server();
