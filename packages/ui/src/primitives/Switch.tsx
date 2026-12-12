@@ -21,7 +21,10 @@ export interface SwitchProps {
  * An on/off setting that applies at once: a native checkbox with the switch
  * role inside its label, so the whole label is the hit target. The checkbox
  * is the visible track, which keeps it clickable in the browser tests; the
- * thumb is a sibling that follows its checked state.
+ * thumb is a sibling that follows its checked state. In forced-colors mode
+ * the author backgrounds become Canvas, so the system colours below keep the
+ * state visible: a Highlight track under a HighlightText thumb when on, an
+ * outlined track with a ButtonText thumb when off.
  */
 export function Switch({
 	label,
@@ -50,9 +53,8 @@ export function Switch({
 				<input
 					type="checkbox"
 					role="switch"
-					className="pk-focus-ring peer m-0 h-5 w-9 cursor-[inherit] appearance-none rounded-full border border-line-strong bg-surface-sunken checked:border-accent checked:bg-accent"
+					className="pk-focus-ring peer m-0 h-5 w-9 cursor-[inherit] appearance-none rounded-full border border-line-strong bg-surface-sunken checked:border-accent checked:bg-accent forced-colors:border-[ButtonText] forced-colors:checked:border-[ButtonText] forced-colors:checked:bg-[Highlight]"
 					checked={checked}
-					aria-checked={checked}
 					aria-labelledby={labelId}
 					aria-describedby={describedBy}
 					aria-disabled={ariaDisabled || undefined}
@@ -66,11 +68,12 @@ export function Switch({
 						// A switch turns on Enter as well as Space (WAI-ARIA switch pattern).
 						if (event.key !== "Enter") return;
 						event.preventDefault();
-						if (!ariaDisabled) event.currentTarget.click();
+						// Holding Enter repeats keydown; one press is one change.
+						if (!ariaDisabled && !event.repeat) event.currentTarget.click();
 					}}
 				/>
 				<span
-					className="pointer-events-none absolute start-1 top-1 size-3 rounded-full bg-ink-muted transition-transform duration-[var(--duration-fast)] ease-[var(--ease-standard)] peer-checked:translate-x-4 peer-checked:bg-on-accent"
+					className="pointer-events-none absolute start-1 top-1 size-3 rounded-full bg-ink-muted transition-transform duration-[var(--duration-fast)] ease-[var(--ease-standard)] peer-checked:translate-x-4 peer-checked:bg-on-accent forced-colors:bg-[ButtonText] forced-colors:peer-checked:bg-[HighlightText]"
 					aria-hidden={true}
 				/>
 			</span>
