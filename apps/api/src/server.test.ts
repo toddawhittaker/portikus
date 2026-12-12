@@ -1,24 +1,18 @@
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import { createOidcClient, type OidcClient, OidcError } from "@portikus/auth";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import { HealthResponse } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
-import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { dbTest } from "@portikus/db/testing";
 import { type LogLevel, silentLogger } from "@portikus/observability";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { Kysely } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { toAuthOptions } from "./auth-options.js";
 import { ROUTE_POLICY } from "./route-policy.js";
 import { buildServer } from "./server.js";
-import { PUBLIC_URL, testConfig } from "./testing/test-support.js";
+import { PUBLIC_URL, testConfig, useApiWorld } from "./testing/test-support.js";
 
 /** Minimal stub: the health route does not touch the database. */
 function makeApp(oidc?: OidcClient) {
@@ -320,34 +314,13 @@ test("a health poll writes no line at info and one at debug", async () => {
 
 // --- Naming the signed-in user needs a real session ---
 
-const skip = !hasTestDb();
-let testDb: TestDb;
-let mock: MockOidcProvider;
-
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-});
-
-beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-});
+const world = useApiWorld({ server: false });
 
 dbTest("a request with a session names the user on its line", async () => {
 	const { logger, lines } = collectingLogger();
-	const config = testConfig(mock.issuer);
+	const config = testConfig(world.mock.issuer);
 	const app = buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger,
 		oidc: createOidcClient(toAuthOptions(config)),
