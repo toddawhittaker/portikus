@@ -63,14 +63,30 @@ export function decideAgentsAutoUpdate(input: {
 	return "start";
 }
 
-/** When the system last asked for an agents update, from the audit log. */
+/**
+ * When the system last asked for an agents update, from the audit log. The
+ * row comes before the request file, so a request whose file could not be
+ * written (a failed row for the same job) is not an attempt (SPEC.md 24.11).
+ */
 async function lastAttemptAt(db: Kysely<Database>): Promise<Date | null> {
 	const row = await db
-		.selectFrom("audit_events")
-		.select("at")
-		.where("action", "=", "image.job_requested")
-		.where("actor", "=", IMAGE_JOB_SYSTEM_REQUESTER)
-		.orderBy("at", "desc")
+		.selectFrom("audit_events as asked")
+		.select("asked.at")
+		.where("asked.action", "=", "image.job_requested")
+		.where("asked.actor", "=", IMAGE_JOB_SYSTEM_REQUESTER)
+		.where("asked.result", "=", "ok")
+		.where(({ not, exists, selectFrom }) =>
+			not(
+				exists(
+					selectFrom("audit_events as failed")
+						.select("failed.id")
+						.whereRef("failed.target", "=", "asked.target")
+						.where("failed.action", "=", "image.job_requested")
+						.where("failed.result", "=", "failed"),
+				),
+			),
+		)
+		.orderBy("asked.at", "desc")
 		.limit(1)
 		.executeTakeFirst();
 	return row ? new Date(row.at) : null;

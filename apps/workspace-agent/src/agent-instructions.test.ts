@@ -232,6 +232,13 @@ describe("returnHomeInstructions", () => {
 			}
 		});
 
+		test("an import-only file swapped for a pipe before its removal is skipped and not listed as changed", async () => {
+			await writeFile(claude(), "@~/.codex/AGENTS.md\n");
+			swap.after = swapInPipe;
+			expect(await withinTime(returnHomeInstructions(home))).toEqual([]);
+			expect((await lstat(claude())).isFIFO()).toBe(true);
+		});
+
 		test("a symbolic link is skipped and its target is left alone", async () => {
 			const target = join(root, "elsewhere.md");
 			await writeFile(target, "keep\n");

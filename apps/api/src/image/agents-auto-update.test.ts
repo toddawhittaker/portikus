@@ -262,6 +262,31 @@ dbDescribe("runAgentsAutoUpdate", () => {
 		},
 	);
 
+	// Root writes through the mode, so the failure cannot be staged as root.
+	test.skipIf(process.getuid?.() === 0)(
+		"a request that was never written does not spend the night: the next tick retries (SPEC.md 22.6, 24.11)",
+		async () => {
+			await setting(true);
+			await chmod(jobsDir, 0o500);
+			try {
+				await expect(
+					runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT),
+				).rejects.toThrow(/EACCES/);
+			} finally {
+				await chmod(jobsDir, 0o700);
+			}
+			const later = new Date(TONIGHT.getTime() + 15 * 60_000);
+			expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, later)).toBe(
+				"start",
+			);
+			expect(await requestFiles()).toHaveLength(1);
+			// The retry's request was written, so tonight's attempt is now spent.
+			expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, later)).toBe(
+				"tried-tonight",
+			);
+		},
+	);
+
 	test("leaves a running job alone", async () => {
 		await setting(true);
 		const id = "22222222-2222-4222-8222-222222222222";
