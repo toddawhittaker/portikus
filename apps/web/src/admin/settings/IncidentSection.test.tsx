@@ -87,8 +87,8 @@ test("the section lists both switches with what each does, off by default", asyn
 	const staff = within(await row("staff-only")).getByRole("switch", {
 		name: "Open Portikus to staff only",
 	});
-	expect(hold.getAttribute("aria-checked")).toBe("false");
-	expect(staff.getAttribute("aria-checked")).toBe("false");
+	expect((hold as HTMLInputElement).checked).toBe(false);
+	expect((staff as HTMLInputElement).checked).toBe(false);
 	expect(hold.getAttribute("aria-describedby")).toBeTruthy();
 	expect(screen.queryByTestId("incident-staff-only-active")).toBeNull();
 });
@@ -97,7 +97,7 @@ test("a switch that is on is read as on, with the state said in words", async ()
 	state = { auditRetentionHold: true, staffOnly: true };
 	renderWithQuery(<IncidentSection />);
 	const staff = within(await row("staff-only")).getByRole("switch");
-	expect(staff.getAttribute("aria-checked")).toBe("true");
+	expect((staff as HTMLInputElement).checked).toBe(true);
 	expect(
 		(await screen.findByTestId("incident-staff-only-active")).textContent,
 	).toContain("students see a message and Sign out");
@@ -115,7 +115,7 @@ test("flipping a switch only asks; nothing is sent and the switch has not moved"
 	expect(dialog.textContent).toContain(
 		"Workspaces keep running and nothing is deleted",
 	);
-	expect(sw("staff-only").getAttribute("aria-checked")).toBe("false");
+	expect((sw("staff-only") as HTMLInputElement).checked).toBe(false);
 	expect(puts).toEqual([]);
 	expect(needs).toEqual([]);
 });
@@ -132,7 +132,7 @@ test("confirming staff only asks for its proof, then saves and moves the switch"
 		expect(screen.queryByTestId("incident-staff-only-dialog")).toBeNull(),
 	);
 	await waitFor(() =>
-		expect(sw("staff-only").getAttribute("aria-checked")).toBe("true"),
+		expect((sw("staff-only") as HTMLInputElement).checked).toBe(true),
 	);
 });
 
@@ -171,7 +171,7 @@ test("cancelling the dialog changes nothing and asks for no proof", async () => 
 	);
 	expect(puts).toEqual([]);
 	expect(needs).toEqual([]);
-	expect(sw("audit-hold").getAttribute("aria-checked")).toBe("false");
+	expect((sw("audit-hold") as HTMLInputElement).checked).toBe(false);
 });
 
 test("cancelling the proof saves nothing, leaves the dialog, and asks again next time", async () => {
@@ -197,7 +197,7 @@ test("a refusal is read in the dialog and the switch stays where it was", async 
 	expect((await within(dialog).findByRole("alert")).textContent).toBe(
 		"Settings are not ready yet.",
 	);
-	expect(sw("audit-hold").getAttribute("aria-checked")).toBe("false");
+	expect((sw("audit-hold") as HTMLInputElement).checked).toBe(false);
 });
 
 test("a section that cannot be read says so and offers to try again", async () => {

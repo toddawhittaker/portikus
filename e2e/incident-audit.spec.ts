@@ -295,7 +295,7 @@ test.describe("the audit retention hold on the Settings tab", () => {
 		await open(page);
 		await shot(page, "incident-controls-dark");
 		const hold = holdSwitch(page);
-		await expect(hold).toHaveAttribute("aria-checked", "false");
+		await expect(hold).not.toBeChecked();
 		await expectNoViolations(page, '[data-testid="settings-incident"]');
 
 		// Space asks; nothing has changed, and Escape puts focus back on the switch.
@@ -303,7 +303,7 @@ test.describe("the audit retention hold on the Settings tab", () => {
 		await page.keyboard.press("Space");
 		const dialog = page.getByRole("alertdialog", { name: "Pause audit deletion?" });
 		await expect(dialog).toBeVisible();
-		await expect(hold).toHaveAttribute("aria-checked", "false");
+		await expect(hold).not.toBeChecked();
 		await shot(dialog, "incident-hold-confirm-dark");
 		await page.keyboard.press("Escape");
 		await expect(dialog).toBeHidden();
@@ -325,7 +325,7 @@ test.describe("the audit retention hold on the Settings tab", () => {
 		).toBeVisible();
 		await expect(dialog).toBeHidden();
 		await expect(hold).toBeFocused();
-		await expect(hold).toHaveAttribute("aria-checked", "true");
+		await expect(hold).toBeChecked();
 		await expect(page.getByTestId("incident-audit-hold-active")).toContainText(
 			"no audit record is being deleted",
 		);
@@ -356,7 +356,7 @@ test.describe("the audit retention hold on the Settings tab", () => {
 		await expect(
 			page.getByText("Audit retention hold is off", { exact: true }),
 		).toBeVisible();
-		await expect(hold).toHaveAttribute("aria-checked", "false");
+		await expect(hold).not.toBeChecked();
 		expect(await holdOnDatabase()).toBe(false);
 	});
 
@@ -377,7 +377,7 @@ test.describe("the audit retention hold on the Settings tab", () => {
 		await expect(dialog.getByRole("alert")).toHaveCount(0);
 		await dialog.getByRole("button", { name: "Cancel" }).click();
 		await expect(hold).toBeFocused();
-		await expect(hold).toHaveAttribute("aria-checked", "false");
+		await expect(hold).not.toBeChecked();
 		expect(await holdOnDatabase()).toBe(false);
 
 		// A failure from the server stays in the dialog and the switch does not move.
@@ -394,7 +394,7 @@ test.describe("the audit retention hold on the Settings tab", () => {
 		await hold.click();
 		await dialog.getByRole("button", { name: "Turn on hold" }).click();
 		await expect(dialog.getByRole("alert")).toHaveText("Settings are not ready yet.");
-		await expect(hold).toHaveAttribute("aria-checked", "false");
+		await expect(hold).not.toBeChecked();
 		await shot(dialog, "incident-hold-error-dark");
 	});
 

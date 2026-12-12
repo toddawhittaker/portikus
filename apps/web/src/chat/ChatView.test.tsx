@@ -707,11 +707,15 @@ test("a finished turn is read aloud when the project's switch is on, and its too
 			await vi.advanceTimersByTimeAsync(0);
 		});
 		expect(
-			screen
-				// In the closed options panel.
-				.getByRole("switch", { name: "Read replies aloud", hidden: true })
-				.getAttribute("aria-checked"),
-		).toBe("true");
+			(
+				screen
+					// In the closed options panel.
+					.getByRole("switch", {
+						name: "Read replies aloud",
+						hidden: true,
+					}) as HTMLInputElement
+			).checked,
+		).toBe(true);
 		emit("turn.started", { at: 1 });
 		emit("message", { id: "a1", role: "assistant", markdown: "On it." });
 		emit("tool.started", { id: "t1", name: "Bash", title: "ls", input: {} });
