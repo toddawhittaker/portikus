@@ -32,6 +32,13 @@ function step(slider: HTMLInputElement, value: string) {
 	fireEvent.change(slider, { target: { value } });
 }
 
+// The Trends range control owns pk-range; a slider that shared it would pick up its box rules.
+test("the slider has its own class, not the Trends range control's", () => {
+	const slider = setup(vi.fn());
+	expect(slider.classList.contains("pk-slider")).toBe(true);
+	expect(slider.classList.contains("pk-range")).toBe(false);
+});
+
 test("a run of key steps is saved once, with the last value", () => {
 	const onCommit = vi.fn();
 	const slider = setup(onCommit);
