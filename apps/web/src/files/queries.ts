@@ -250,12 +250,10 @@ export function useFileMutations(
 		});
 	}
 
-	// A moved or deleted file may be open in an editor tab, so its query is
-	// refetched: the tab then sees the new content, or that the file is gone
-	// (SPEC.md §13.3).
-	function invalidateOpenFiles(path: string) {
-		void client.invalidateQueries({
-			predicate: (query) => {
+	/** The reads of the file at `path` and of every file under it. */
+	function filesUnder(path: string) {
+		return {
+			predicate: (query: { queryKey: readonly unknown[] }) => {
 				const key = query.queryKey;
 				if (key[0] !== "file" || key[1] !== workspaceId || key[2] !== projectId) {
 					return false;
@@ -265,7 +263,14 @@ export function useFileMutations(
 					typeof cached === "string" && (cached === path || isDescendant(cached, path))
 				);
 			},
-		});
+		};
+	}
+
+	// A moved or deleted file may be open in an editor tab, so its query is
+	// refetched: the tab then sees the new content, or that the file is gone
+	// (SPEC.md §13.3).
+	function invalidateOpenFiles(path: string) {
+		void client.invalidateQueries(filesUnder(path));
 	}
 
 	// A create must not overwrite what is already there, so it is conditional
@@ -313,7 +318,11 @@ export function useFileMutations(
 			forgetSubtree(from);
 			invalidateOpenFiles(from);
 			// A replaced file may be open too; its tab must show the new content.
-			if (replace) invalidateOpenFiles(to);
+			// Its cached read is of the file the move overwrote, and the tab that
+			// moved onto it remounts before a refetch lands (its unmount cancels
+			// one already in flight), so that read is dropped rather than kept to
+			// be taken for a change on disk (SPEC.md §13.3).
+			if (replace) void client.resetQueries(filesUnder(to));
 			invalidate(parentOf(from), parentOf(to));
 		},
 	});

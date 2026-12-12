@@ -13,6 +13,7 @@ import {
 	selectionDownloadUrl,
 	useExtractProgress,
 	useFile,
+	useFileMutations,
 	useSaveFile,
 } from "./queries.js";
 
@@ -73,6 +74,37 @@ test("a successful save invalidates the diff of the same file", async () => {
 	expect(invalidate).toHaveBeenCalledWith({
 		queryKey: fileKeys.diff(WORKSPACE, PROJECT, PATH),
 	});
+});
+
+test("a move that replaces an open file forgets the overwritten file's read", async () => {
+	// The tab moved onto b.txt remounts with its unsaved text. The cached read
+	// of the b.txt it replaced must not reach it, or it opens as a conflict
+	// with text no longer on disk (SPEC.md §13.3).
+	const fetch = vi.fn(async (input: string, init?: RequestInit) => {
+		if (init?.method === "POST") return new Response(null, { status: 204 });
+		if (input.includes("b.txt")) {
+			// The read after the move never answers: what the cache holds until
+			// then is what a pane mounting at b.txt sees.
+			return new Promise<Response>(() => {});
+		}
+		return textFile();
+	});
+	vi.stubGlobal("fetch", fetch);
+	const queryClient = createQueryClient();
+	const key = fileKeys.file(WORKSPACE, PROJECT, "b.txt");
+	queryClient.setQueryData(key, { text: "from b\n", etag: "old-b", size: 7 });
+	const wrapper = ({ children }: { children: React.ReactNode }) => (
+		<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+	);
+
+	const { result } = renderHook(() => useFileMutations(WORKSPACE, PROJECT), {
+		wrapper,
+	});
+	await act(() =>
+		result.current.move.mutateAsync({ from: "a.txt", to: "b.txt", replace: true }),
+	);
+
+	expect(queryClient.getQueryData(key)).toBeUndefined();
 });
 
 test("a selection download names every path once each, escaped", () => {
