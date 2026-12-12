@@ -16,13 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOidcClient } from "@portikus/auth";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	AddressPlan,
 	AdminAddress,
@@ -32,17 +26,15 @@ import {
 	type SiteJobStatusFile,
 	type SiteView,
 } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { silentLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import type { PreflightNet } from "../certificate/preflight.js";
 import { buildServer } from "../server.js";
-import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import { PUBLIC_URL, testConfig, useApiWorld } from "../testing/test-support.js";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let dir = "";
 let jobsDir = "";
 let viewFile = "";
@@ -68,18 +60,9 @@ const VIEW: SiteView = {
 const NEW = { host: "code.example.edu", port: 443 };
 const THIS_SERVER = "192.0.2.10";
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	dir = await mkdtemp(join(tmpdir(), "admin-address-"));
 	jobsDir = join(dir, "site-jobs");
 	viewFile = join(dir, "site-view.json");
@@ -109,14 +92,14 @@ function server(
 	overrides: Record<string, unknown> = {},
 	net: PreflightNet = fakeNet(() => true),
 ): FastifyInstance {
-	const config = testConfig(mock.issuer, {
+	const config = testConfig(world.mock.issuer, {
 		SITE_JOBS_DIR: jobsDir,
 		SITE_VIEW_FILE: viewFile,
 		CERTIFICATE_JOBS_DIR: certJobsDir,
 		...overrides,
 	});
 	return buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: silentLogger(),
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -280,7 +263,7 @@ dbDescribe("admin address routes", () => {
 			["ola", "running"],
 			["pat", "stopped"],
 		] as const) {
-			const owner = await testDb.db
+			const owner = await world.db
 				.insertInto("users")
 				.values({
 					oidc_issuer: "https://test.invalid",
@@ -290,7 +273,7 @@ dbDescribe("admin address routes", () => {
 				})
 				.returning("id")
 				.executeTakeFirstOrThrow();
-			await testDb.db
+			await world.db
 				.insertInto("workspaces")
 				.values({ owner_user_id: owner.id, label, state })
 				.execute();
@@ -392,7 +375,7 @@ dbDescribe("admin address routes", () => {
 			kind: "address",
 			...NEW,
 		});
-		const audit = await testDb.db
+		const audit = await world.db
 			.selectFrom("audit_events")
 			.select(["action", "metadata"])
 			.where("action", "=", "site.job_requested")

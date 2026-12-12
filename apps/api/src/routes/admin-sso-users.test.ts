@@ -10,58 +10,34 @@ import {
 	dexSubject,
 	LOCAL_ADMIN_USER_ID,
 } from "@portikus/auth";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import type { AdminUser, AdminUserList, Role } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
+import { dbDescribe } from "@portikus/db/testing";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { REMOVED_NAMESPACE } from "../site/removed-namespace.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
-
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let app: FastifyInstance;
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 const LDAP_NS = "ldap:ad.example.edu:636/ou=people,dc=example,dc=edu";
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
-
-beforeEach(async () => {
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer);
-	await app.ready();
-	return async () => {
-		await app.close();
-	};
-});
+const world = useApiWorld();
 
 async function adminJar(who = "carol"): Promise<CookieJar> {
 	const jar = new CookieJar();
-	await loginAs(app, who, jar);
+	await loginAs(world.app, who, jar);
 	return jar;
 }
 
 function post(jar: CookieJar, url: string) {
-	return app.inject({ method: "POST", url, headers: csrfHeaders(jar, PUBLIC_URL) });
+	return world.app.inject({
+		method: "POST",
+		url,
+		headers: csrfHeaders(jar, PUBLIC_URL),
+	});
 }
 
 async function idOf(subject: string): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("users")
 		.select("id")
 		.where("oidc_subject", "=", subject)
@@ -77,7 +53,7 @@ async function account(
 	const name = `p${randomBytes(4).toString("hex")}`;
 	const issuer = options.issuer ?? DEX_ACCOUNT_ISSUER;
 	const subject = issuer === DEX_ACCOUNT_ISSUER ? dexSubject(name, connector) : name;
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("users")
 		.values({
 			oidc_issuer: issuer,
@@ -90,7 +66,7 @@ async function account(
 		.returning("id")
 		.executeTakeFirstOrThrow();
 	const id = row.id;
-	await testDb.db
+	await world.db
 		.insertInto("workspaces")
 		.values({
 			owner_user_id: id,
@@ -100,7 +76,7 @@ async function account(
 			desired_state: "running",
 		})
 		.execute();
-	await testDb.db
+	await world.db
 		.insertInto("sessions")
 		.values({
 			id: randomBytes(16).toString("hex"),
@@ -108,7 +84,7 @@ async function account(
 			expires_at: new Date(Date.now() + 3600_000).toISOString(),
 		})
 		.execute();
-	await testDb.db
+	await world.db
 		.insertInto("api_keys")
 		.values({
 			user_id: id,
@@ -121,7 +97,7 @@ async function account(
 }
 
 async function user(id: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("users")
 		.select(["disabled_at", "upstream_issuer"])
 		.where("id", "=", id)
@@ -129,7 +105,7 @@ async function user(id: string) {
 }
 
 async function auditRows(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.select(["actor", "target", "result", "metadata"])
 		.where("action", "=", action)
@@ -143,7 +119,7 @@ async function waitForLockWaiter(): Promise<void> {
 		const { rows } = await sql<{ n: number }>`
 			select count(*)::int as n from pg_stat_activity
 			where datname = current_database() and wait_event_type = 'Lock'`.execute(
-			testDb.db,
+			world.db,
 		);
 		if ((rows[0]?.n ?? 0) > 0) return;
 		await new Promise((resolve) => setTimeout(resolve, 20));
@@ -152,7 +128,7 @@ async function waitForLockWaiter(): Promise<void> {
 }
 
 async function listed(jar: CookieJar, id: string): Promise<AdminUser | undefined> {
-	const res = await app.inject({
+	const res = await world.app.inject({
 		method: "GET",
 		url: "/admin/users",
 		headers: csrfHeaders(jar, PUBLIC_URL),
@@ -172,20 +148,20 @@ dbDescribe("Remove for a single sign-on or LDAP account", () => {
 		expect((res.json() as AdminUser).disabledAt).not.toBeNull();
 		expect(await user(id)).toMatchObject({ upstream_issuer: REMOVED_NAMESPACE });
 
-		const sessions = await testDb.db
+		const sessions = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", id)
 			.execute();
 		expect(sessions).toEqual([]);
-		const keys = await testDb.db
+		const keys = await world.db
 			.selectFrom("api_keys")
 			.select("revoked_at")
 			.where("user_id", "=", id)
 			.execute();
 		expect(keys).toEqual([{ revoked_at: expect.any(Date) }]);
 		// The workspace stops and stays for an administrator to archive.
-		const workspaces = await testDb.db
+		const workspaces = await world.db
 			.selectFrom("workspaces")
 			.select(["archived_at", "desired_state"])
 			.where("owner_user_id", "=", id)
@@ -227,7 +203,7 @@ dbDescribe("Remove for a single sign-on or LDAP account", () => {
 		// Not yet bound to a namespace, and disabled before.
 		const disabled = await account("ldap", { upstream: null });
 		const at = new Date("2026-01-01T00:00:00Z");
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ disabled_at: at.toISOString() })
 			.where("id", "=", disabled)
@@ -275,7 +251,7 @@ dbDescribe("Remove for a single sign-on or LDAP account", () => {
 		const carol = await adminJar();
 		const id = await account("ldap", { role: "student" });
 		let enable: ReturnType<typeof post> | undefined;
-		await testDb.db.transaction().execute(async (trx) => {
+		await world.db.transaction().execute(async (trx) => {
 			await trx
 				.selectFrom("users")
 				.select("id")
@@ -321,7 +297,7 @@ dbDescribe("Remove for a single sign-on or LDAP account", () => {
 	test("an administrator cannot remove their own account", async () => {
 		const carol = await adminJar();
 		const carolId = await idOf("carol");
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({
 				oidc_issuer: DEX_ACCOUNT_ISSUER,
@@ -343,7 +319,7 @@ dbDescribe("Remove for a single sign-on or LDAP account", () => {
 		const carol = await adminJar();
 		const other = await account("ldap", { role: "administrator" });
 		// Carol is disabled in the database, so the other is the last one standing.
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ disabled_at: new Date().toISOString() })
 			.where("role", "=", "administrator")
@@ -359,7 +335,7 @@ dbDescribe("Remove for a single sign-on or LDAP account", () => {
 
 	test("the install administrator is refused and audited", async () => {
 		const carol = await adminJar();
-		const install = await testDb.db
+		const install = await world.db
 			.insertInto("users")
 			.values({
 				oidc_issuer: DEX_ACCOUNT_ISSUER,
@@ -382,7 +358,7 @@ dbDescribe("Remove for a single sign-on or LDAP account", () => {
 		const alice = await adminJar("alice");
 		expect((await post(alice, `/admin/users/${id}/remove`)).statusCode).toBe(403);
 		const carol = await adminJar();
-		const crossSite = await app.inject({
+		const crossSite = await world.app.inject({
 			method: "POST",
 			url: `/admin/users/${id}/remove`,
 			headers: { cookie: carol.cookieHeader() },

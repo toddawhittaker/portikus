@@ -3,28 +3,16 @@
  * stop at a time, rate limited, the
  * agent's refusals passed on, and an audit row with no name or command line.
  */
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
+import { dbTest } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { beforeEach, expect } from "vitest";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { PROCESS_STOPS_PER_MINUTE } from "../workspaces/process-stop.js";
 
 const AGENT_TOKEN = "fake-agent-token";
 const SECRET_LINE = "node server.js --token=zzsecret";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let lines: Record<string, unknown>[];
 let alice: CookieJar;
 let bob: CookieJar;
@@ -33,13 +21,13 @@ let workspaceId: string;
 
 async function makeWorkspace(jar: CookieJar, running: boolean): Promise<string> {
 	const id = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(jar, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: running ? "running" : "stopped",
@@ -58,7 +46,7 @@ function stop(
 	payload: unknown = { startTicks: 100 },
 	id = workspaceId,
 ) {
-	return app.inject({
+	return world.app.inject({
 		method: "POST",
 		url: `/workspaces/${id}/processes/${pid}/stop`,
 		headers: csrfHeaders(jar, PUBLIC_URL),
@@ -67,28 +55,24 @@ function stop(
 }
 
 async function audits() {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", "workspace.process_stopped")
 		.execute();
 }
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
+const world = useApiWorld({
+	agent: AGENT_TOKEN,
+	logger: () => {
+		const collected = collectingLogger("debug");
+		lines = collected.lines;
+		return collected.logger;
+	},
 });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	agent.processes.set("", [
+	world.agent.processes.set("", [
 		{
 			pid: 1,
 			command: "systemd",
@@ -118,25 +102,14 @@ beforeEach(async () => {
 			ignoresTerm: true,
 		},
 	]);
-	const collected = collectingLogger("debug");
-	lines = collected.lines;
-	app = buildTestServer(
-		testDb.db,
-		mock.issuer,
-		{ AGENT_PORT: agent.port },
-		collected.logger,
-	);
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	bob = new CookieJar();
 	carol = new CookieJar();
-	await loginAs(app, "alice", alice);
-	await loginAs(app, "bob", bob);
-	await loginAs(app, "carol", carol);
+	await loginAs(world.app, "alice", alice);
+	await loginAs(world.app, "bob", bob);
+	await loginAs(world.app, "carol", carol);
 	workspaceId = await makeWorkspace(alice, true);
-	return async () => {
-		await app.close();
-	};
 });
 
 dbTest("the owner stops a process and one audit row records it", async () => {
@@ -215,7 +188,7 @@ dbTest("a bad pid or body is refused before the agent", async () => {
 });
 
 dbTest("one stop at a time per workspace", async () => {
-	const hold = agent.holdNextStop();
+	const hold = world.agent.holdNextStop();
 	const first = stop(alice, 7);
 	await hold.reached;
 	const second = await stop(alice, 8, { startTicks: 200 });
@@ -239,7 +212,7 @@ function treeAction(
 	payload: Record<string, unknown>,
 	id = workspaceId,
 ) {
-	return app.inject({
+	return world.app.inject({
 		method: "POST",
 		url: `/workspaces/${id}/processes/${pid}/${action}`,
 		headers: csrfHeaders(jar, PUBLIC_URL),
@@ -250,7 +223,7 @@ function treeAction(
 /** zzname (7) runs a child (9), which runs the protected 10 and the stubborn 11. */
 function seedTree() {
 	const one = { cpuPercent: 1, residentBytes: 1, commandLine: SECRET_LINE };
-	agent.processes.set("", [
+	world.agent.processes.set("", [
 		{ ...one, pid: 7, command: "zzname", startTicks: 100, stoppable: true },
 		{ ...one, pid: 9, command: "child", startTicks: 300, stoppable: true, ppid: 7 },
 		{ ...one, pid: 10, command: "guarded", startTicks: 310, stoppable: false, ppid: 9 },
@@ -302,7 +275,7 @@ dbTest("the owner lowers a process tree's priority, audited", async () => {
 	const first = await treeAction(alice, "lower-priority", 7, { startTicks: 100 });
 	expect(first.statusCode).toBe(200);
 	expect(first.json()).toEqual({ pid: 7, lowered: 3, refused: 1 });
-	const rows = await testDb.db
+	const rows = await world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", "workspace.process_priority_lowered")

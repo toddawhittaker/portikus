@@ -11,28 +11,29 @@ import {
 	CookieJar,
 	csrfHeaders,
 	loginAs,
-	type MockOidcProvider,
 	SoftPasskey,
-	startMockOidcProvider,
 	totpCode,
 	totpStep,
 } from "@portikus/auth/testing";
 import {
-	createTestDb,
 	dbDescribe,
 	insertTestLtiMembership,
 	insertTestLtiUser,
-	type TestDb,
 } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { toAuthOptions } from "../auth-options.js";
 import type { Operation } from "../catalog/index.js";
 import { buildServer } from "../server.js";
 import { stubDex } from "../testing/stub-dex.js";
-import { MATRIX_MOCK_USERS, PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import {
+	MATRIX_MOCK_USERS,
+	PUBLIC_URL,
+	testConfig,
+	useApiWorld,
+} from "../testing/test-support.js";
 
 /**
  * API key management (SPEC.md sections 24.8, 24.11 and 24.13): staff make,
@@ -60,30 +61,16 @@ vi.mock("../catalog/index.js", async (importOriginal) => {
 	};
 });
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let app: FastifyInstance;
 let stub: ReturnType<typeof stubDex>;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		users: MATRIX_MOCK_USERS,
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ users: MATRIX_MOCK_USERS, server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	stub = stubDex();
-	const config = testConfig(mock.issuer);
+	const config = testConfig(world.mock.issuer);
 	app = buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: collectingLogger("debug").logger,
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -134,7 +121,7 @@ async function keyStatus(secret: string): Promise<number> {
 }
 
 async function makeKey(userId: string, name = "Laptop") {
-	const made = await createApiKey(testDb.db, userId, {
+	const made = await createApiKey(world.db, userId, {
 		name,
 		scope: "read",
 		periodDays: 30,
@@ -144,7 +131,7 @@ async function makeKey(userId: string, name = "Laptop") {
 }
 
 async function auditRows(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.select(["actor", "target", "metadata"])
 		.where("action", "=", action)
@@ -153,7 +140,7 @@ async function auditRows(action: string) {
 }
 
 async function notices(userId: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("notifications")
 		.select(["title", "body"])
 		.where("user_id", "=", userId)
@@ -179,7 +166,7 @@ dbDescribe("who may hold a key", () => {
 					: await post(alice.jar, url as string, { name: "Mine" });
 			expect(res.statusCode, `${method} ${url}`).toBe(403);
 		}
-		expect(await testDb.db.selectFrom("api_keys").selectAll().execute()).toEqual([]);
+		expect(await world.db.selectFrom("api_keys").selectAll().execute()).toEqual([]);
 	});
 
 	test("an instructor from SSO makes a key with no extra check, 30 days only", async () => {
@@ -244,7 +231,7 @@ dbDescribe("a Dex local-password account proves its second factor", () => {
 			label: "Phone",
 		});
 		expect(done.statusCode).toBe(200);
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ role: "administrator", granted_role: "administrator" })
 			.where("id", "=", id)
@@ -254,7 +241,7 @@ dbDescribe("a Dex local-password account proves its second factor", () => {
 
 	/** Age the sessions' last proof past the 30-minute step-up window (SPEC.md section 5.3). */
 	async function lapseWindow(userId: string) {
-		await testDb.db
+		await world.db
 			.updateTable("sessions")
 			.set({ second_factor_at: new Date(Date.now() - 31 * 60_000).toISOString() })
 			.where("user_id", "=", userId)
@@ -303,7 +290,7 @@ dbDescribe("a Dex local-password account proves its second factor", () => {
 			expect(refused.statusCode, String(periodDays)).toBe(400);
 			expect(refused.json().code).toBe("VALIDATION_FAILED");
 		}
-		expect(await testDb.db.selectFrom("api_keys").selectAll().execute()).toEqual([]);
+		expect(await world.db.selectFrom("api_keys").selectAll().execute()).toEqual([]);
 		const made = await post(jar, "/me/api-keys", {
 			name: "Robot",
 			scope: "destructive",
@@ -485,7 +472,7 @@ dbDescribe("renewal and revocation by the owner", () => {
 	test("an owner who is no longer staff cannot renew", async () => {
 		const ivy = await signIn("ivy");
 		const key = await makeKey(ivy.id);
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ role: "student" })
 			.where("id", "=", ivy.id)
@@ -559,7 +546,7 @@ dbDescribe("administrators", () => {
 		expect((await post(carol.jar, `/admin/users/${ivy.id}/disable`)).statusCode).toBe(
 			200,
 		);
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ disabled_at: null })
 			.where("id", "=", ivy.id)
@@ -581,7 +568,7 @@ dbDescribe("administrators", () => {
 		["remove", "user_disabled"],
 	])("an administrator's %s revokes the person's keys", async (action, reason) => {
 		const carol = await signIn("carol");
-		const id = await precreateDexAccount(testDb.db, {
+		const id = await precreateDexAccount(world.db, {
 			userId: "dex-dana",
 			email: "dana@example.edu",
 			username: "dana",
@@ -597,7 +584,7 @@ dbDescribe("administrators", () => {
 		const key = await makeKey(id);
 		const res = await post(carol.jar, `/admin/dex-users/${id}/${action}`);
 		expect(res.statusCode, res.body).toBe(200);
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("api_keys")
 			.select("revoked_at")
 			.where("id", "=", key.id)
@@ -615,8 +602,8 @@ dbDescribe(
 		const DAY_SECONDS = 24 * 3600;
 
 		async function lmsInstructor() {
-			const id = await insertTestLtiUser(testDb.db, undefined, { role: "instructor" });
-			const courseId = await insertTestLtiMembership(testDb.db, id, {
+			const id = await insertTestLtiUser(world.db, undefined, { role: "instructor" });
+			const courseId = await insertTestLtiMembership(world.db, id, {
 				role: "instructor",
 			});
 			return { id, courseId };
@@ -624,11 +611,11 @@ dbDescribe(
 
 		/** A launch session under a 24-hour lifetime, started `ageSeconds` ago. */
 		async function launchCookie(userId: string, ageSeconds: number): Promise<string> {
-			const { token } = await createSession(testDb.db, userId, DAY_SECONDS, {
+			const { token } = await createSession(world.db, userId, DAY_SECONDS, {
 				method: "lti",
 				courseUserId: null,
 			});
-			await testDb.db
+			await world.db
 				.updateTable("sessions")
 				.set({
 					created_at: new Date(Date.now() - ageSeconds * 1000).toISOString(),
@@ -676,7 +663,7 @@ dbDescribe(
 			const key = await makeKey(id);
 			const cookie = await launchCookie(id, 60);
 			expect(await keyStatus(key.secret)).toBe(200);
-			await testDb.db
+			await world.db
 				.updateTable("lti_memberships")
 				.set({ role: "student" })
 				.where("user_id", "=", id)

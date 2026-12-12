@@ -7,13 +7,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	AI_NOTICE_VERSION,
 	AiSettingsView,
@@ -22,11 +16,11 @@ import {
 	SiteJobRequest,
 	TestAiResult,
 } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { createLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createFakeModelClient, type FakeStep } from "../ai/fake-model.js";
 import type {
 	ModelClient,
@@ -35,7 +29,7 @@ import type {
 	StepRequest,
 } from "../ai/model.js";
 import { recordUsage } from "../ai/usage.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 const model = vi.hoisted(() => ({
 	client: null as unknown,
@@ -50,8 +44,6 @@ vi.mock("../ai/model.js", async (importOriginal) => ({
 	},
 }));
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let dir = "";
 let jobsDir = "";
 let hostsFile = "";
@@ -61,18 +53,9 @@ let logLines: string[] = [];
 const KEY = "fake-provider-key-for-tests-WXYZ";
 const BASE = "https://api.openai.com/v1";
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	dir = await mkdtemp(join(tmpdir(), "admin-ai-"));
 	jobsDir = join(dir, "site-jobs");
 	hostsFile = join(dir, "proxy-hosts.json");
@@ -89,8 +72,8 @@ afterEach(async () => {
 
 function server(overrides: Record<string, unknown> = {}): FastifyInstance {
 	return buildTestServer(
-		testDb.db,
-		mock.issuer,
+		world.db,
+		world.mock.issuer,
 		{
 			SITE_JOBS_DIR: jobsDir,
 			PROXY_HOSTS_FILE: hostsFile,
@@ -142,7 +125,7 @@ async function requests(): Promise<string[]> {
 }
 
 async function auditRows(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", action)
@@ -175,7 +158,7 @@ dbDescribe("who may use the AI settings routes", () => {
 		try {
 			const alice = await as(app, "alice");
 			const bob = await as(app, "bob");
-			await testDb.db
+			await world.db
 				.updateTable("users")
 				.set({ granted_role: "instructor", role: "instructor" })
 				.where("oidc_subject", "=", "bob")
@@ -244,8 +227,8 @@ dbDescribe("GET /admin/ai", () => {
 				hosts: ["api.openai.com", "other.example.com:8443"],
 			}),
 		);
-		await testDb.db.updateTable("ai_settings").set({ base_url: BASE }).execute();
-		await testDb.db
+		await world.db.updateTable("ai_settings").set({ base_url: BASE }).execute();
+		await world.db
 			.insertInto("ai_usage_days")
 			.values({
 				day: new Date().toISOString().slice(0, 10),
@@ -259,7 +242,7 @@ dbDescribe("GET /admin/ai", () => {
 			const view = AiSettingsView.parse((await call("GET", "/admin/ai")).json());
 			expect(view.usedThisMonth).toBe(750);
 			expect(view.hostListed).toBe(true);
-			await testDb.db
+			await world.db
 				.updateTable("ai_settings")
 				.set({ base_url: "https://other.example.com/v1" })
 				.execute();
@@ -294,7 +277,7 @@ dbDescribe("PUT /admin/ai", () => {
 				priceSources: ["https://openai.com/api/pricing"],
 			});
 			expect(res.body).not.toContain(KEY);
-			const row = await testDb.db
+			const row = await world.db
 				.selectFrom("ai_settings")
 				.selectAll()
 				.executeTakeFirstOrThrow();
@@ -346,7 +329,7 @@ dbDescribe("PUT /admin/ai", () => {
 				keySet: false,
 				keyHint: null,
 			});
-			const row = await testDb.db
+			const row = await world.db
 				.selectFrom("ai_settings")
 				.selectAll()
 				.executeTakeFirstOrThrow();
@@ -389,7 +372,7 @@ dbDescribe("PUT /admin/ai", () => {
 	});
 
 	test("a notice accepted at an older version does not count", async () => {
-		await testDb.db
+		await world.db
 			.updateTable("ai_settings")
 			.set({ notice_version: AI_NOTICE_VERSION - 1 })
 			.execute();
@@ -434,7 +417,7 @@ dbDescribe("PUT /admin/ai", () => {
 			{ baseUrl: "https://api.openai.com/v2" },
 			{ providerKind: "anthropic" },
 		]) {
-			await testDb.truncate();
+			await world.testDb.truncate();
 			await withApp(async (call) => {
 				await call("POST", "/admin/ai/notice", { noticeVersion: AI_NOTICE_VERSION });
 				await call("PUT", "/admin/ai", { ...FULL, enabled: true });
@@ -528,7 +511,7 @@ dbDescribe("PUT /admin/ai", () => {
 			const { rows } = await sql<{ n: number }>`
 				select count(*)::int as n from pg_stat_activity
 				where datname = current_database() and wait_event_type = 'Lock'`.execute(
-				testDb.db,
+				world.db,
 			);
 			return rows[0]?.n ?? 0;
 		};
@@ -545,7 +528,7 @@ dbDescribe("PUT /admin/ai", () => {
 			const holding = new Promise<void>((resolve) => {
 				held = resolve;
 			});
-			const holder = testDb.db.transaction().execute(async (trx) => {
+			const holder = world.db.transaction().execute(async (trx) => {
 				await trx
 					.selectFrom("ai_settings")
 					.select("id")
@@ -832,7 +815,7 @@ dbDescribe("POST /admin/ai/test", () => {
 		expect((await call("PUT", "/admin/ai", { monthlyTokenCap: cap })).statusCode).toBe(
 			200,
 		);
-		await recordUsage(testDb.db, {
+		await recordUsage(world.db, {
 			userId: null,
 			purpose: "triage",
 			model: "m",
@@ -907,12 +890,12 @@ dbDescribe("POST /admin/ai/test", () => {
 		await withApp(async (call) => {
 			await saved(call);
 			await call("POST", "/admin/ai/test");
-			const admin = await testDb.db
+			const admin = await world.db
 				.selectFrom("users")
 				.select("id")
 				.where("oidc_subject", "=", "carol")
 				.executeTakeFirstOrThrow();
-			const rows = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+			const rows = await world.db.selectFrom("ai_usage_days").selectAll().execute();
 			expect(rows).toHaveLength(1);
 			expect(rows[0]).toMatchObject({
 				user_id: admin.id,
@@ -947,7 +930,7 @@ dbDescribe("POST /admin/ai/test", () => {
 					errorCode: code,
 					usage: null,
 				});
-				const rows = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+				const rows = await world.db.selectFrom("ai_usage_days").selectAll().execute();
 				// A call that never reached the provider is charged nothing; any
 				// other without usage figures is charged its maximum (SPEC.md 20.5).
 				if (code === "auth" || code === "unreachable") {
@@ -1029,7 +1012,7 @@ dbDescribe("POST /admin/ai/test", () => {
 				stage: "connect",
 				errorCode: "bad-response",
 			});
-			const rows = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+			const rows = await world.db.selectFrom("ai_usage_days").selectAll().execute();
 			expect(Number(rows[0]?.input_tokens)).toBe(maxInput(fake.requests[0]));
 			expect(Number(rows[0]?.output_tokens)).toBe(300);
 		});
@@ -1179,7 +1162,7 @@ dbDescribe("the key stays secret", () => {
 				bodies.push((await call(method, url, payload)).body);
 			}
 		});
-		const audit = await testDb.db
+		const audit = await world.db
 			.selectFrom("audit_events")
 			.select("metadata")
 			.execute();

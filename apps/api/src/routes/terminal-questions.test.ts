@@ -1,20 +1,16 @@
-import {
-	csrfHeaders,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { csrfHeaders } from "@portikus/auth/testing";
 import type { AgentCodingAgentStatus } from "@portikus/contracts";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { dbTest } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
+import { beforeEach, expect } from "vitest";
 import {
 	buildMatrixWorld,
 	buildTestServer,
 	MATRIX_MOCK_USERS,
 	type MatrixWorld,
 	PUBLIC_URL,
+	useApiWorld,
 } from "../testing/test-support.js";
 
 /**
@@ -30,36 +26,26 @@ const QUESTION_ID = "toolu_01Q";
 const QUESTION_TEXT = "Which secret database?";
 const ANSWER_TEXT = "Postgres-under-the-floorboards";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
 let app: FastifyInstance;
 let world: MatrixWorld;
 const logs = collectingLogger("debug");
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ users: MATRIX_MOCK_USERS });
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
+const apiWorld = useApiWorld({
+	agent: AGENT_TOKEN,
+	users: MATRIX_MOCK_USERS,
+	server: false,
 });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	logs.lines.length = 0;
 	app = buildTestServer(
-		testDb.db,
-		mock.issuer,
-		{ AGENT_PORT: agent.port },
+		apiWorld.db,
+		apiWorld.mock.issuer,
+		{ AGENT_PORT: apiWorld.agent.port },
 		logs.logger,
 	);
 	await app.listen({ port: 0, host: "127.0.0.1" });
-	world = await buildMatrixWorld(app, testDb.db, AGENT_TOKEN);
+	world = await buildMatrixWorld(app, apiWorld.db, AGENT_TOKEN);
 	return async () => {
 		await app.close();
 	};
@@ -86,17 +72,20 @@ async function ask(terminalId = world.a.terminalId, id = QUESTION_ID): Promise<v
 			],
 		},
 	};
-	const response = await fetch(`http://127.0.0.1:${agent.port}/__test/coding-agents`, {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ key: fakeKey(), terminals: [terminal] }),
-	});
+	const response = await fetch(
+		`http://127.0.0.1:${apiWorld.agent.port}/__test/coding-agents`,
+		{
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ key: fakeKey(), terminals: [terminal] }),
+		},
+	);
 	expect(response.status).toBe(204);
 }
 
 async function forwarded(): Promise<unknown[]> {
 	const response = await fetch(
-		`http://127.0.0.1:${agent.port}/__test/terminal-questions?key=${fakeKey()}`,
+		`http://127.0.0.1:${apiWorld.agent.port}/__test/terminal-questions?key=${fakeKey()}`,
 	);
 	return ((await response.json()) as { answers: unknown[] }).answers;
 }
@@ -133,7 +122,7 @@ dbTest('"answer in the terminal" is forwarded too', async () => {
 
 dbTest("nobody but the owner may answer", async () => {
 	await ask();
-	await testDb.db
+	await apiWorld.db
 		.insertInto("project_shares")
 		.values({
 			project_id: world.a.projectId,
@@ -141,12 +130,12 @@ dbTest("nobody but the owner may answer", async () => {
 			ends_at: new Date(Date.now() + 3_600_000).toISOString(),
 		})
 		.execute();
-	const helper = await testDb.db
+	const helper = await apiWorld.db
 		.selectFrom("users")
 		.select("id")
 		.where("oidc_subject", "=", "ivy")
 		.executeTakeFirstOrThrow();
-	await testDb.db
+	await apiWorld.db
 		.insertInto("live_help_sessions")
 		.values({
 			workspace_id: world.a.workspaceId,
@@ -198,7 +187,7 @@ dbTest("an unknown, foreign or closed terminal is a 404", async () => {
 	expect((await answer(world.a.jar, ANSWER, unknown)).statusCode).toBe(404);
 	expect((await answer(world.a.jar, ANSWER, world.b.terminalId)).statusCode).toBe(404);
 
-	await testDb.db
+	await apiWorld.db
 		.updateTable("terminals")
 		.set({ ended_at: new Date().toISOString() })
 		.where("id", "=", world.a.terminalId)
@@ -267,7 +256,7 @@ dbTest("a bad answer's error quotes none of what was sent", async () => {
 });
 
 dbTest("a stopped workspace has no agent to answer to", async () => {
-	await testDb.db
+	await apiWorld.db
 		.updateTable("workspaces")
 		.set({ state: "stopped" })
 		.where("id", "=", world.a.workspaceId)
@@ -283,7 +272,7 @@ dbTest("the question, options and answer are never logged or stored", async () =
 	expect(logged).not.toContain(ANSWER_TEXT);
 	expect(logged).not.toContain(QUESTION_TEXT);
 
-	const audit = await testDb.db.selectFrom("audit_events").selectAll().execute();
+	const audit = await apiWorld.db.selectFrom("audit_events").selectAll().execute();
 	expect(JSON.stringify(audit)).not.toContain(ANSWER_TEXT);
 	expect(audit.some((row) => String(row.action).includes("question"))).toBe(false);
 });

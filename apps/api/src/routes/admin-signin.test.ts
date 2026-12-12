@@ -14,18 +14,15 @@ import {
 	csrfHeaders,
 	loginAs,
 	MOCK_USERS,
-	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import { ACCOUNT_CONFLICT_PATH, AdminSignin, type SiteView } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let dir = "";
 let jobsDir = "";
 let viewFile = "";
@@ -97,18 +94,9 @@ const ENTRA_GROUPS = {
 	},
 };
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	dir = await mkdtemp(join(tmpdir(), "admin-signin-"));
 	jobsDir = join(dir, "site-jobs");
 	viewFile = join(dir, "site-view.json");
@@ -120,7 +108,7 @@ afterEach(async () => {
 });
 
 function server(overrides: Record<string, unknown> = {}): FastifyInstance {
-	return buildTestServer(testDb.db, mock.issuer, {
+	return buildTestServer(world.db, world.mock.issuer, {
 		SITE_JOBS_DIR: jobsDir,
 		SITE_VIEW_FILE: viewFile,
 		...overrides,
@@ -201,7 +189,7 @@ async function counts() {
 	const n = async (table: "users" | "sessions") =>
 		Number(
 			(
-				await testDb.db
+				await world.db
 					.selectFrom(table)
 					.select((eb) => eb.fn.countAll().as("n"))
 					.executeTakeFirstOrThrow()
@@ -211,7 +199,7 @@ async function counts() {
 }
 
 async function testRows() {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", "settings.signin_tested")
@@ -304,7 +292,7 @@ dbDescribe("POST /admin/signin", () => {
 		expect(res.json()).toMatchObject({ state: "queued" });
 		const [request] = await requests();
 		expect(request).toMatchObject({ kind: "signin", ...OIDC, version: 1 });
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("audit_events")
 			.selectAll()
 			.where("action", "=", "site.job_requested")
@@ -587,13 +575,13 @@ dbDescribe("the test sign-in", () => {
 		await openTrial();
 		const app = server();
 		const { jar } = await signIn(app, "carol");
-		const admin = await testDb.db
+		const admin = await world.db
 			.selectFrom("users")
 			.select(["id", "role", "granted_role", "provider_role"])
 			.where("oidc_subject", "=", "carol")
 			.executeTakeFirstOrThrow();
 		const before = await counts();
-		const auditBefore = await testDb.db
+		const auditBefore = await world.db
 			.selectFrom("audit_events")
 			.select("action")
 			.execute();
@@ -605,20 +593,20 @@ dbDescribe("the test sign-in", () => {
 		expect(String(done.headers["set-cookie"] ?? "")).not.toContain("portikus_session=");
 
 		expect(await counts()).toEqual(before);
-		const olga = await testDb.db
+		const olga = await world.db
 			.selectFrom("users")
 			.select("id")
 			.where("oidc_subject", "=", MOCK_USERS.olga?.sub ?? "")
 			.executeTakeFirst();
 		expect(olga).toBeUndefined();
-		const adminAfter = await testDb.db
+		const adminAfter = await world.db
 			.selectFrom("users")
 			.select(["id", "role", "granted_role", "provider_role"])
 			.where("id", "=", admin.id)
 			.executeTakeFirstOrThrow();
 		expect(adminAfter).toEqual(admin);
 		// The test adds one audit row, and no sign-in or role change.
-		const auditAfter = await testDb.db
+		const auditAfter = await world.db
 			.selectFrom("audit_events")
 			.select("action")
 			.execute();
@@ -686,7 +674,7 @@ dbDescribe("the test sign-in", () => {
 			redirectUris: [`${PUBLIC_URL}/auth/callback`],
 		});
 		await putView();
-		const app = buildTestServer(testDb.db, other.issuer, {
+		const app = buildTestServer(world.db, other.issuer, {
 			SITE_JOBS_DIR: jobsDir,
 			SITE_VIEW_FILE: viewFile,
 		});
@@ -860,7 +848,7 @@ dbDescribe("roles from provider groups (SPEC.md 5.1, 24.8)", () => {
 		expect((await send("POST", "/admin/signin", GOOGLE_GROUPS)).statusCode).toBe(202);
 		const [request] = await requests();
 		expect(request).toMatchObject({ googleServiceAccountKey: KEY });
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("audit_events")
 			.selectAll()
 			.where("action", "=", "site.job_requested")
@@ -895,7 +883,7 @@ dbDescribe("accounts across an upstream issuer change (SPEC.md 5.1, 24.13)", () 
 
 	/** Olga's account under the earlier issuer, with an instructor grant. */
 	async function olgaAccount(upstreamIssuer: string | null) {
-		await testDb.db
+		await world.db
 			.insertInto("users")
 			.values({
 				oidc_issuer: DEX_ACCOUNT_ISSUER,
@@ -910,7 +898,7 @@ dbDescribe("accounts across an upstream issuer change (SPEC.md 5.1, 24.13)", () 
 	}
 
 	async function olga() {
-		return testDb.db
+		return world.db
 			.selectFrom("users")
 			.select(["id", "role", "upstream_issuer"])
 			.where("oidc_subject", "=", olgaSubject)
@@ -942,7 +930,7 @@ dbDescribe("accounts across an upstream issuer change (SPEC.md 5.1, 24.13)", () 
 		]);
 		expect(JSON.stringify(await requests())).not.toContain("samePeople");
 		expect((await olga()).upstream_issuer).toBe(NEW_NS);
-		const carried = await testDb.db
+		const carried = await world.db
 			.selectFrom("audit_events")
 			.selectAll()
 			.where("action", "=", "settings.signin_accounts_carried")
@@ -1004,16 +992,16 @@ dbDescribe("accounts across an upstream issuer change (SPEC.md 5.1, 24.13)", () 
 		await putView();
 		await olgaAccount(null);
 		// What Olga's binding was at the moment the request was recorded.
-		await sql`create table bind_seen (upstream_issuer text)`.execute(testDb.db);
+		await sql`create table bind_seen (upstream_issuer text)`.execute(world.db);
 		await sql`create function note_bind() returns trigger language plpgsql as $$
 			begin
 				if new.action = 'site.job_requested' then
 					insert into bind_seen select upstream_issuer from users where oidc_subject = ${sql.lit(olgaSubject)};
 				end if;
 				return new;
-			end $$`.execute(testDb.db);
+			end $$`.execute(world.db);
 		await sql`create trigger note_bind before insert on audit_events
-			for each row execute function note_bind()`.execute(testDb.db);
+			for each row execute function note_bind()`.execute(world.db);
 		try {
 			const app = server();
 			const { send } = await signIn(app, "carol");
@@ -1024,13 +1012,13 @@ dbDescribe("accounts across an upstream issuer change (SPEC.md 5.1, 24.13)", () 
 			expect(res.statusCode).toBe(202);
 			const seen = await sql<{
 				upstream_issuer: string | null;
-			}>`select upstream_issuer from bind_seen`.execute(testDb.db);
+			}>`select upstream_issuer from bind_seen`.execute(world.db);
 			expect(seen.rows).toEqual([{ upstream_issuer: OLD_NS }]);
 			await app.close();
 		} finally {
-			await sql`drop trigger note_bind on audit_events`.execute(testDb.db);
-			await sql`drop function note_bind()`.execute(testDb.db);
-			await sql`drop table bind_seen`.execute(testDb.db);
+			await sql`drop trigger note_bind on audit_events`.execute(world.db);
+			await sql`drop function note_bind()`.execute(world.db);
+			await sql`drop table bind_seen`.execute(world.db);
 		}
 	});
 

@@ -2,17 +2,14 @@ import {
 	CookieJar,
 	csrfHeaders,
 	loginAs,
-	type MockOidcProvider,
 	openWorkspaceSocket,
-	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { dbTest } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import type { KyselyPlugin } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { beforeEach, expect } from "vitest";
 import { AGENT_FRAME_RATE } from "../preview/read-budget.js";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * Agent states reach the workspace owner's sockets only (SPEC.md §24, same
@@ -52,9 +49,6 @@ const terminalsProbe: KyselyPlugin = {
 const sleep = (ms: number): Promise<void> =>
 	new Promise((resolve) => setTimeout(resolve, ms));
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
 let app: FastifyInstance;
 let alice: CookieJar;
 let carol: CookieJar;
@@ -62,28 +56,15 @@ let workspaceId: string;
 let projectId: string;
 let terminalId: string;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN, server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	probe.delayMs = 0;
 	probe.queries = 0;
 	probe.active = 0;
 	probe.maxActive = 0;
-	app = buildTestServer(testDb.db.withPlugin(terminalsProbe), mock.issuer, {
-		AGENT_PORT: agent.port,
+	app = buildTestServer(world.db.withPlugin(terminalsProbe), world.mock.issuer, {
+		AGENT_PORT: world.agent.port,
 	});
 	await app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
@@ -98,7 +79,7 @@ beforeEach(async () => {
 			headers: csrfHeaders(alice, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -108,7 +89,7 @@ beforeEach(async () => {
 		.where("id", "=", workspaceId)
 		.execute();
 	projectId = (
-		await testDb.db
+		await world.db
 			.insertInto("projects")
 			.values({
 				workspace_id: workspaceId,
@@ -121,7 +102,7 @@ beforeEach(async () => {
 			.executeTakeFirstOrThrow()
 	).id;
 	terminalId = (
-		await testDb.db
+		await world.db
 			.insertInto("terminals")
 			.values({
 				workspace_id: workspaceId,
@@ -138,17 +119,20 @@ beforeEach(async () => {
 });
 
 async function setAgents(terminals: unknown[]): Promise<void> {
-	const response = await fetch(`http://127.0.0.1:${agent.port}/__test/coding-agents`, {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ key: workspaceId, terminals }),
-	});
+	const response = await fetch(
+		`http://127.0.0.1:${world.agent.port}/__test/coding-agents`,
+		{
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ key: workspaceId, terminals }),
+		},
+	);
 	expect(response.status).toBe(204);
 }
 
 async function holdFirstFrame(hold: boolean): Promise<void> {
 	const response = await fetch(
-		`http://127.0.0.1:${agent.port}/__test/coding-agents-hold`,
+		`http://127.0.0.1:${world.agent.port}/__test/coding-agents-hold`,
 		{
 			method: "POST",
 			headers: { "content-type": "application/json" },
@@ -248,7 +232,7 @@ dbTest(
 		// Start the registry's connection over with the agent's first frame held
 		// back, as after an API restart.
 		const setState = (state: string) =>
-			testDb.db
+			world.db
 				.updateTable("workspaces")
 				.set({ state: state as "running" })
 				.where("id", "=", workspaceId)

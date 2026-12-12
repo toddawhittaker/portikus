@@ -1,18 +1,16 @@
 import { randomBytes } from "node:crypto";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
+import { dbTest } from "@portikus/db/testing";
 import { createLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
+import { beforeEach, expect, vi } from "vitest";
 import { ownerAgentKey, sealAgentKey } from "../agent-keys/store.js";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import {
+	buildTestServer,
+	PUBLIC_URL,
+	testConfig,
+	useApiWorld,
+} from "../testing/test-support.js";
 import { collectSnapshot } from "../triage/snapshot.js";
 
 /**
@@ -32,9 +30,6 @@ function key(prefix: string): string {
 const SHARED_CLAUDE = key("sk-ant-test-");
 const SHARED_CODEX = key("sk-test-");
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
 let app: FastifyInstance;
 let alice: CookieJar;
 let bob: CookieJar;
@@ -42,28 +37,16 @@ let carol: CookieJar;
 let workspaceId: string;
 let logLines: string[] = [];
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN, server: false });
 
 beforeEach(async () => {
 	vi.stubEnv("ANTHROPIC_API_KEY", SHARED_CLAUDE);
 	vi.stubEnv("OPENAI_API_KEY", SHARED_CODEX);
-	await testDb.truncate();
-	agent.terminals.clear();
 	logLines = [];
 	app = buildTestServer(
-		testDb.db,
-		mock.issuer,
-		{ AGENT_PORT: agent.port, NODE_ENV: "production" },
+		world.db,
+		world.mock.issuer,
+		{ AGENT_PORT: world.agent.port, NODE_ENV: "production" },
 		createLogger({
 			service: "api",
 			level: "debug",
@@ -92,7 +75,7 @@ async function runningWorkspace(jar: CookieJar): Promise<string> {
 			headers: csrfHeaders(jar, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -134,7 +117,7 @@ function swap(jar: CookieJar, terminalId: string, to: "claude" | "codex") {
 }
 
 async function idOf(subject: string): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("users")
 		.select("id")
 		.where("oidc_subject", "=", subject)
@@ -143,7 +126,7 @@ async function idOf(subject: string): Promise<string> {
 }
 
 async function sealedValues(): Promise<string[]> {
-	const rows = await testDb.db
+	const rows = await world.db
 		.selectFrom("agent_provider_keys")
 		.select("key_sealed")
 		.execute();
@@ -161,18 +144,18 @@ dbTest(
 		const created = await launch(alice, workspaceId, "claude");
 		expect(created.statusCode, created.body).toBe(201);
 		const id = created.json().id;
-		expect(agent.terminals.get(id)?.institutionalEnv).toEqual({
+		expect(world.agent.terminals.get(id)?.institutionalEnv).toEqual({
 			ANTHROPIC_API_KEY: claudeKey,
 		});
 
 		const swapped = await swap(alice, id, "codex");
 		expect(swapped.statusCode, swapped.body).toBe(200);
-		const after = agent.terminals.get(id);
+		const after = world.agent.terminals.get(id);
 		expect(after?.agent).toBe("codex");
 		expect(after?.institutionalEnv).toEqual({ OPENAI_API_KEY: codexKey });
 		expect(after?.previousInstitutionalEnv).toEqual({ ANTHROPIC_API_KEY: claudeKey });
 
-		const sent = JSON.stringify([...agent.terminals.values()]);
+		const sent = JSON.stringify([...world.agent.terminals.values()]);
 		expect(sent).not.toContain(SHARED_CLAUDE);
 		expect(sent).not.toContain(SHARED_CODEX);
 	},
@@ -184,14 +167,16 @@ dbTest(
 		await upload("anthropic", "bob@example.edu", key("sk-ant-test-"));
 		const created = await launch(alice, workspaceId, "claude");
 		expect(created.statusCode).toBe(201);
-		expect(agent.terminals.get(created.json().id)?.institutionalEnv).toBeUndefined();
+		expect(
+			world.agent.terminals.get(created.json().id)?.institutionalEnv,
+		).toBeUndefined();
 
 		// A switch to an agent with no key carries none, and keeps the other's for a restart.
 		const claudeKey = key("sk-ant-test-");
 		await upload("anthropic", "alice@example.edu", claudeKey);
 		const id = (await launch(alice, workspaceId, "claude")).json().id;
 		await swap(alice, id, "codex");
-		const after = agent.terminals.get(id);
+		const after = world.agent.terminals.get(id);
 		expect(after?.institutionalEnv).toBeUndefined();
 		expect(after?.previousInstitutionalEnv).toEqual({ ANTHROPIC_API_KEY: claudeKey });
 	},
@@ -207,7 +192,9 @@ dbTest("after a revoke the next launch carries no key", async () => {
 	expect(revoked.statusCode).toBe(204);
 	const created = await launch(alice, workspaceId, "claude");
 	expect(created.statusCode).toBe(201);
-	expect(agent.terminals.get(created.json().id)?.institutionalEnv).toBeUndefined();
+	expect(
+		world.agent.terminals.get(created.json().id)?.institutionalEnv,
+	).toBeUndefined();
 });
 
 dbTest(
@@ -218,13 +205,13 @@ dbTest(
 		expect(byAdmin.statusCode).toBe(404);
 		const byStudent = await launch(bob, workspaceId, "claude");
 		expect(byStudent.statusCode).toBe(404);
-		expect(agent.terminals.size).toBe(0);
+		expect(world.agent.terminals.size).toBe(0);
 	},
 );
 
 dbTest("an owner who is no longer a student gets no key", async () => {
 	await upload("anthropic", "alice@example.edu", key("sk-ant-test-"));
-	await testDb.db
+	await world.db
 		.updateTable("users")
 		.set({ role: "instructor", granted_role: "instructor" })
 		.where("oidc_subject", "=", "alice")
@@ -232,8 +219,8 @@ dbTest("an owner who is no longer a student gets no key", async () => {
 	const owner = await idOf("alice");
 	expect(
 		await ownerAgentKey(
-			testDb.db,
-			testConfig(mock.issuer),
+			world.db,
+			testConfig(world.mock.issuer),
 			{ owner_user_id: owner },
 			owner,
 			"claude",
@@ -241,24 +228,26 @@ dbTest("an owner who is no longer a student gets no key", async () => {
 	).toBeUndefined();
 	const created = await launch(alice, workspaceId, "claude");
 	expect(created.statusCode, created.body).toBe(201);
-	expect(agent.terminals.get(created.json().id)?.institutionalEnv).toBeUndefined();
+	expect(
+		world.agent.terminals.get(created.json().id)?.institutionalEnv,
+	).toBeUndefined();
 });
 
 dbTest("the key is looked up only when the caller owns the workspace", async () => {
 	await upload("anthropic", "alice@example.edu", key("sk-ant-test-"));
 	const owner = await idOf("alice");
-	const config = testConfig(mock.issuer);
+	const config = testConfig(world.mock.issuer);
 	const workspace = { owner_user_id: owner };
 	expect(
-		await ownerAgentKey(testDb.db, config, workspace, owner, "claude"),
+		await ownerAgentKey(world.db, config, workspace, owner, "claude"),
 	).toBeDefined();
 	for (const caller of [await idOf("carol"), await idOf("bob")]) {
 		expect(
-			await ownerAgentKey(testDb.db, config, workspace, caller, "claude"),
+			await ownerAgentKey(world.db, config, workspace, caller, "claude"),
 		).toBeUndefined();
 	}
 	expect(
-		await ownerAgentKey(testDb.db, config, workspace, owner, "codex"),
+		await ownerAgentKey(world.db, config, workspace, owner, "codex"),
 	).toBeUndefined();
 });
 
@@ -267,13 +256,13 @@ dbTest(
 	async () => {
 		// Planted past the upload check, which refuses it.
 		const owner = await idOf("alice");
-		await testDb.db
+		await world.db
 			.insertInto("agent_provider_keys")
 			.values({
 				user_id: owner,
 				provider: "anthropic",
 				key_sealed: sealAgentKey(
-					testConfig(mock.issuer),
+					testConfig(world.mock.issuer),
 					owner,
 					"anthropic",
 					SHARED_CLAUDE,
@@ -283,7 +272,7 @@ dbTest(
 			.execute();
 		const created = await launch(alice, workspaceId, "claude");
 		expect(created.statusCode).toBeGreaterThanOrEqual(500);
-		expect(agent.terminals.size).toBe(0);
+		expect(world.agent.terminals.size).toBe(0);
 	},
 );
 
@@ -307,7 +296,7 @@ dbTest(
 		expect(audit.body).toContain("agent_key.issued");
 		const now = new Date();
 		const snapshot = await collectSnapshot(
-			testDb.db,
+			world.db,
 			async () => logLines,
 			{ title: "Test alert", body: "body", tone: "warning", at: now },
 			now,

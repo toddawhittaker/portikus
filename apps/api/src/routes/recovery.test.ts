@@ -1,20 +1,13 @@
 import { Writable } from "node:stream";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import { MAX_TERMINALS_PER_WORKSPACE, type WorkspaceState } from "@portikus/contracts";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { dbTest } from "@portikus/db/testing";
 import { createLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
+import { beforeEach, expect, vi } from "vitest";
 import { settleOperation } from "../testing/project-operation.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import {
 	currentOperation,
 	holdLongOperation,
@@ -31,41 +24,15 @@ const AGENT_TOKEN = "fake-agent-token";
 const SLUG = "secret-plans";
 const FILE = `${SLUG}/notes-about-exam.txt`;
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
 let app: FastifyInstance;
 let alice: CookieJar;
 let workspaceId: string;
 let projectId: string;
 let logLines: string[];
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN, server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	agent.projects.clear();
-	agent.files.clear();
-	agent.terminals.clear();
-	agent.recoveryPoints.clear();
-	agent.recoveryFull.clear();
-	agent.restoreIncomplete.clear();
-	agent.recoveryAsides.clear();
-	agent.restoreFailure.clear();
-	agent.diffFailure.clear();
-	agent.recoveryDeletes.length = 0;
 	logLines = [];
 	const logger = createLogger({
 		service: "api",
@@ -77,7 +44,12 @@ beforeEach(async () => {
 			},
 		}),
 	});
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port }, logger);
+	app = buildTestServer(
+		world.db,
+		world.mock.issuer,
+		{ AGENT_PORT: world.agent.port },
+		logger,
+	);
 	await app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	await loginAs(app, "alice", alice);
@@ -103,7 +75,7 @@ beforeEach(async () => {
 });
 
 async function setState(state: WorkspaceState) {
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state,
@@ -116,11 +88,11 @@ async function setState(state: WorkspaceState) {
 }
 
 function writeFile(content: string) {
-	agent.files.set(FILE, { type: "file", content: Buffer.from(content) });
+	world.agent.files.set(FILE, { type: "file", content: Buffer.from(content) });
 }
 
 function readFile(): string | undefined {
-	const node = agent.files.get(FILE);
+	const node = world.agent.files.get(FILE);
 	return node?.type === "file" ? node.content.toString() : undefined;
 }
 
@@ -186,7 +158,7 @@ async function restore(
 }
 
 function pointRows() {
-	return testDb.db
+	return world.db
 		.selectFrom("recovery_points")
 		.selectAll()
 		.orderBy("created_at")
@@ -255,7 +227,7 @@ dbTest("restore puts the files back after a safety point", async () => {
 	const reasons = (await pointRows()).map((row) => row.reason);
 	expect(reasons).toEqual(["manual", "before-restore"]);
 
-	const audit = await testDb.db
+	const audit = await world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", "recovery.restored")
@@ -280,7 +252,7 @@ dbTest(
 			headers: { cookie: alice.cookieHeader() },
 		});
 		// The folder is removed and a different one made under the same name.
-		agent.projects.set(SLUG, { isGitRepo: true, directoryId: "replacement" });
+		world.agent.projects.set(SLUG, { isGitRepo: true, directoryId: "replacement" });
 		writeFile("the replacement's own work");
 
 		const refused = await restore(alice, pointId);
@@ -297,7 +269,7 @@ dbTest("a double-clicked restore joins the first one", async () => {
 	writeFile("ruined by an agent");
 	// The first restore stays running until both clicks are answered, so the
 	// second meets it however slowly its own request gets to the join.
-	const held = agent.holdNextRestore();
+	const held = world.agent.holdNextRestore();
 	const [first, second] = await Promise.all([
 		startRestore(alice, pointId),
 		startRestore(alice, pointId),
@@ -317,7 +289,7 @@ dbTest("a double-clicked restore joins the first one", async () => {
 dbTest("restore is refused when the safety point fails", async () => {
 	const pointId = (await create(alice)).json().id;
 	writeFile("current work");
-	agent.recoveryFull.add("");
+	world.agent.recoveryFull.add("");
 
 	const refused = await restore(alice, pointId);
 	expect(refused.statusCode).toBe(507);
@@ -329,7 +301,7 @@ dbTest("restore is refused when the safety point fails", async () => {
 	expect(allowed.statusCode).toBe(204);
 	expect(readFile()).toBe("first draft");
 	expect((await pointRows()).map((row) => row.reason)).toEqual(["manual"]);
-	const audit = await testDb.db
+	const audit = await world.db
 		.selectFrom("audit_events")
 		.select("metadata")
 		.where("action", "=", "recovery.restored")
@@ -341,7 +313,7 @@ dbTest("skipSafetyPoint does not skip any failure but a full allowance", async (
 	const pointId = (await create(alice)).json().id;
 	writeFile("current work");
 	// The directory has gone, so the safety point fails for another reason.
-	agent.projects.delete(SLUG);
+	world.agent.projects.delete(SLUG);
 
 	const refused = await restore(alice, pointId, { skipSafetyPoint: true });
 	expect(refused.statusCode).toBe(404);
@@ -368,7 +340,7 @@ dbTest("a point of another project, or a tampered one, is refused", async () => 
 	expect(wrongProject.statusCode).toBe(404);
 	expect(wrongProject.json().code).toBe("NOT_FOUND");
 
-	await testDb.db
+	await world.db
 		.updateTable("recovery_points")
 		.set({ sha256: "0".repeat(64) })
 		.where("id", "=", pointId)
@@ -377,7 +349,7 @@ dbTest("a point of another project, or a tampered one, is refused", async () => 
 	const tampered = await restore(alice, pointId);
 	expect(tampered.statusCode).toBe(422);
 	expect(readFile()).toBe("current work");
-	const audit = await testDb.db
+	const audit = await world.db
 		.selectFrom("audit_events")
 		.select("result")
 		.where("action", "=", "recovery.restored")
@@ -406,7 +378,7 @@ dbTest("archiving makes a before-archive point first", async () => {
 });
 
 dbTest("archiving still succeeds when its point fails", async () => {
-	agent.recoveryFull.add("");
+	world.agent.recoveryFull.add("");
 	const archived = await archive();
 	expect(archived.statusCode).toBe(200);
 	expect(archived.json().state).toBe("archived");
@@ -422,8 +394,8 @@ dbTest("deleting a project removes its points and asks the agent to", async () =
 		payload: { slug: SLUG },
 	});
 	expect(deleted.statusCode).toBe(204);
-	expect(agent.recoveryDeletes).toEqual([projectId]);
-	expect(agent.recoveryPoints.size).toBe(0);
+	expect(world.agent.recoveryDeletes).toEqual([projectId]);
+	expect(world.agent.recoveryPoints.size).toBe(0);
 	expect(await pointRows()).toHaveLength(0);
 });
 
@@ -439,7 +411,7 @@ function createTerminal(payload: Record<string, unknown>) {
 dbTest(
 	"swapping a chat's agent makes an agent-session point before the other agent starts",
 	async () => {
-		const before = agent.requests.length;
+		const before = world.agent.requests.length;
 		const created = await createTerminal({ projectId, kind: "chat", agent: "claude" });
 		expect(created.statusCode).toBe(201);
 		const swapped = await app.inject({
@@ -454,7 +426,7 @@ dbTest(
 			"agent-session",
 			"agent-session",
 		]);
-		const urls = agent.requests.slice(before).map((request) => request.url);
+		const urls = world.agent.requests.slice(before).map((request) => request.url);
 		const swap = urls.findIndex((url) => url.endsWith("/chat-agent"));
 		const pointsBefore = urls
 			.slice(0, swap)
@@ -470,7 +442,7 @@ dbTest("a coding agent's terminal carries its agent-session point", async () => 
 	if (!point) throw new Error("no point row");
 	expect(point.reason).toBe("agent-session");
 	expect(created.json().recoveryPointId).toBe(point.id);
-	const terminal = await testDb.db
+	const terminal = await world.db
 		.selectFrom("terminals")
 		.select("recovery_point_id")
 		.where("id", "=", created.json().id)
@@ -484,7 +456,7 @@ dbTest("a coding agent's terminal carries its agent-session point", async () => 
 });
 
 dbTest("the agent session still launches when its point fails", async () => {
-	agent.recoveryFull.add("");
+	world.agent.recoveryFull.add("");
 	const created = await createTerminal({ projectId, agent: "codex" });
 	expect(created.statusCode).toBe(201);
 	expect(created.json().recoveryPointId).toBe(null);
@@ -504,7 +476,7 @@ dbTest("an agent terminal refused at the terminal cap leaves no point", async ()
 	const kept = results.find((r) => r.statusCode === 201)?.json().recoveryPointId;
 	const points = await pointRows();
 	expect(points.map((p) => p.id)).toEqual([kept]);
-	expect(agent.recoveryPoints.size).toBe(1);
+	expect(world.agent.recoveryPoints.size).toBe(1);
 });
 
 dbTest("a plain terminal makes no point", async () => {
@@ -526,7 +498,7 @@ dbTest("a second manual point within 30 seconds is refused", async () => {
 /** Fill the project to the cap with minute-old agent-session rows. */
 async function fillPoints(count: number) {
 	const old = new Date(Date.now() - 60_000).toISOString();
-	await testDb.db
+	await world.db
 		.insertInto("recovery_points")
 		.values(
 			Array.from({ length: count }, () => ({
@@ -550,7 +522,7 @@ dbTest("a project at 200 points refuses a manual point", async () => {
 	const refused = await create(alice);
 	expect(refused.statusCode).toBe(409);
 	expect(refused.json().message).toMatch(/200 recovery points/);
-	expect(agent.recoveryPoints.size).toBe(0);
+	expect(world.agent.recoveryPoints.size).toBe(0);
 });
 
 dbTest("a project at 200 points skips the agent-session point", async () => {
@@ -558,7 +530,7 @@ dbTest("a project at 200 points skips the agent-session point", async () => {
 	const created = await createTerminal({ projectId, agent: "claude" });
 	expect(created.statusCode).toBe(201);
 	expect(created.json().recoveryPointId).toBe(null);
-	expect(agent.recoveryPoints.size).toBe(0);
+	expect(world.agent.recoveryPoints.size).toBe(0);
 	// Operators see the skip by ids only (ADR 0012); the student sees nothing.
 	const warning = logLines
 		.map((line) => JSON.parse(line))
@@ -569,7 +541,7 @@ dbTest("a project at 200 points skips the agent-session point", async () => {
 
 dbTest("create and restore wait out a pending operation", async () => {
 	const pointId = (await create(alice)).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			pending_operation: "rebuild",
@@ -597,7 +569,7 @@ dbTest(
 		expect(currentOperation(workspaceId)).toEqual(finished);
 
 		// A pending maintenance operation refuses too.
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({
 				pending_operation: "rebuild",
@@ -609,14 +581,14 @@ dbTest(
 		expect(currentOperation(workspaceId)).toEqual(finished);
 
 		// And so does a project at the cap.
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ pending_operation: null, pending_operation_at: null })
 			.where("id", "=", workspaceId)
 			.execute();
 		await fillPoints(200);
 		await sql`update recovery_points set created_at = now() - interval '60 seconds' where reason = 'manual'`.execute(
-			testDb.db,
+			world.db,
 		);
 		expect((await startCreate(alice)).statusCode).toBe(409);
 		expect(currentOperation(workspaceId)).toEqual(finished);
@@ -635,7 +607,7 @@ dbTest(
 		const finished = currentOperation(workspaceId);
 		expect(finished).toMatchObject({ kind: "restore", state: "succeeded" });
 
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({
 				pending_operation: "rebuild",
@@ -668,7 +640,7 @@ function holdPendingCheck() {
 	const waiting = new Promise<void>((resolve) => {
 		reached = resolve;
 	});
-	const original = testDb.db.selectFrom.bind(testDb.db);
+	const original = world.db.selectFrom.bind(world.db);
 	const hold = <T extends object>(target: T): T =>
 		new Proxy(target, {
 			get(object, property) {
@@ -688,7 +660,7 @@ function holdPendingCheck() {
 			},
 		});
 	// Only the first read of `pending_operation` is held: the restore's own check.
-	const spy = vi.spyOn(testDb.db, "selectFrom").mockImplementation(((table: string) => {
+	const spy = vi.spyOn(world.db, "selectFrom").mockImplementation(((table: string) => {
 		const builder = (original as (t: string) => object)(table);
 		if (table !== "workspaces") return builder;
 		return new Proxy(builder, {
@@ -754,7 +726,7 @@ dbTest(
 	async () => {
 		const pointId = (await create(alice)).json().id;
 		const finished = currentOperation(workspaceId);
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({
 				pending_operation: "rebuild",
@@ -801,7 +773,7 @@ dbTest(
 	"a repeat sent while a create's checks run gets the same pending refusal and no record",
 	async () => {
 		const finished = currentOperation(workspaceId);
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({
 				pending_operation: "rebuild",
@@ -878,7 +850,7 @@ dbTest(
 	async () => {
 		const pointId = (await create(alice)).json().id;
 		await sql`update recovery_points set created_at = now() - interval '60 seconds'`.execute(
-			testDb.db,
+			world.db,
 		);
 		const held = holdPendingCheck();
 		try {
@@ -899,7 +871,7 @@ dbTest(
 
 dbTest("refusing for a pending operation gives the slot back", async () => {
 	const pointId = (await create(alice)).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			pending_operation: "rebuild",
@@ -918,7 +890,7 @@ dbTest("refusing for a pending operation gives the slot back", async () => {
 dbTest("a restore and a maintenance request never both go ahead", async () => {
 	const pointId = (await create(alice)).json().id;
 	for (let i = 0; i < 20; i++) {
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ pending_operation: null, pending_operation_at: null })
 			.where("id", "=", workspaceId)
@@ -935,7 +907,7 @@ dbTest("a restore and a maintenance request never both go ahead", async () => {
 		if (restored.statusCode === 204 && reset.statusCode === 202) {
 			// Both is fine only when the restore had finished before the
 			// reset was requested; the unsafe order audits the reset first.
-			const rows = await testDb.db
+			const rows = await world.db
 				.selectFrom("audit_events")
 				.select("action")
 				.where("action", "in", [
@@ -955,7 +927,7 @@ dbTest("a restore and a maintenance request never both go ahead", async () => {
 
 dbTest("a partial restore tells the student how to undo it", async () => {
 	const pointId = (await create(alice)).json().id;
-	agent.restoreIncomplete.add("");
+	world.agent.restoreIncomplete.add("");
 	const failed = await restore(alice, pointId);
 	expect(failed.statusCode).toBe(500);
 	expect(failed.json().message).toBe(
@@ -965,7 +937,7 @@ dbTest("a partial restore tells the student how to undo it", async () => {
 
 dbTest("a full home folder during the restore step is a plain failure", async () => {
 	const pointId = (await create(alice)).json().id;
-	agent.restoreFailure.set("", [507, "STORAGE_FULL"]);
+	world.agent.restoreFailure.set("", [507, "STORAGE_FULL"]);
 	const failed = await restore(alice, pointId);
 	expect(failed.statusCode).toBe(500);
 	expect(failed.json()).toEqual({
@@ -977,8 +949,8 @@ dbTest("a full home folder during the restore step is a plain failure", async ()
 
 dbTest("a partial restore without a safety point names the aside folder", async () => {
 	const pointId = (await create(alice)).json().id;
-	agent.recoveryFull.add("");
-	agent.restoreIncomplete.add("");
+	world.agent.recoveryFull.add("");
+	world.agent.restoreIncomplete.add("");
 	const failed = await restore(alice, pointId, { skipSafetyPoint: true });
 	expect(failed.statusCode).toBe(500);
 	expect(failed.json().message).toBe(
@@ -988,7 +960,7 @@ dbTest("a partial restore without a safety point names the aside folder", async 
 
 dbTest("a leftover rollback copy refuses the restore", async () => {
 	const pointId = (await create(alice)).json().id;
-	agent.restoreFailure.set("", [409, "ROLLBACK_COPY_EXISTS"]);
+	world.agent.restoreFailure.set("", [409, "ROLLBACK_COPY_EXISTS"]);
 	const refused = await restore(alice, pointId);
 	expect(refused.statusCode).toBe(409);
 	expect(refused.json().message).toBe(
@@ -1016,7 +988,7 @@ function deleteAside(jar: CookieJar, pointId: string) {
 
 /** A folder in the fake agent, as a failed restore of `pointId` leaves one. */
 function seedAside(pointId: string) {
-	const kept = agent.recoveryAsides.get("") ?? new Map();
+	const kept = world.agent.recoveryAsides.get("") ?? new Map();
 	kept.set(pointId, {
 		pointId,
 		modifiedAt: new Date().toISOString(),
@@ -1024,14 +996,14 @@ function seedAside(pointId: string) {
 		sizeBytes: 300,
 		complete: true,
 	});
-	agent.recoveryAsides.set("", kept);
+	world.agent.recoveryAsides.set("", kept);
 }
 
 dbTest(
 	"a partial restore's kept folder is listed, then deleted with an audit row",
 	async () => {
 		const point = (await create(alice)).json();
-		agent.restoreIncomplete.add("");
+		world.agent.restoreIncomplete.add("");
 		expect((await restore(alice, point.id)).statusCode).toBe(500);
 
 		const listed = await listAsides(alice);
@@ -1047,10 +1019,10 @@ dbTest(
 
 		const deleted = await deleteAside(alice, point.id);
 		expect(deleted.statusCode).toBe(204);
-		expect(agent.recoveryAsides.get("")?.size).toBe(0);
+		expect(world.agent.recoveryAsides.get("")?.size).toBe(0);
 		expect((await listAsides(alice)).json().folders).toEqual([]);
 
-		const audit = await testDb.db
+		const audit = await world.db
 			.selectFrom("audit_events")
 			.selectAll()
 			.where("action", "=", "recovery.aside_deleted")
@@ -1091,7 +1063,7 @@ dbTest(
 			}),
 		);
 		const otherPoint = (
-			await testDb.db
+			await world.db
 				.selectFrom("recovery_points")
 				.select("id")
 				.where("project_id", "=", other)
@@ -1103,9 +1075,9 @@ dbTest(
 
 		// A restore was audited, then its point expired: still this project's.
 		const expired = (await create(alice)).json().id as string;
-		agent.restoreIncomplete.add("");
+		world.agent.restoreIncomplete.add("");
 		await restore(alice, expired);
-		await testDb.db.deleteFrom("recovery_points").where("id", "=", expired).execute();
+		await world.db.deleteFrom("recovery_points").where("id", "=", expired).execute();
 
 		const listed = (await listAsides(alice)).json().folders;
 		expect(listed.map((f: { pointId: string }) => f.pointId)).toEqual([expired]);
@@ -1115,8 +1087,8 @@ dbTest(
 			const refused = await deleteAside(alice, id);
 			expect(refused.statusCode).toBe(404);
 		}
-		expect(agent.recoveryAsides.get("")?.has(otherPoint)).toBe(true);
-		expect(agent.recoveryAsides.get("")?.has(stranger)).toBe(true);
+		expect(world.agent.recoveryAsides.get("")?.has(otherPoint)).toBe(true);
+		expect(world.agent.recoveryAsides.get("")?.has(stranger)).toBe(true);
 		expect((await deleteAside(alice, "not-a-uuid")).statusCode).toBe(400);
 	},
 );
@@ -1133,7 +1105,7 @@ dbTest(
 				expect(response.statusCode).toBe(404);
 			}
 		}
-		expect(agent.recoveryAsides.get("")?.has(pointId)).toBe(true);
+		expect(world.agent.recoveryAsides.get("")?.has(pointId)).toBe(true);
 	},
 );
 
@@ -1176,7 +1148,7 @@ dbTest("another student's point id is 404 in the owner's project", async () => {
 			headers: csrfHeaders(bob, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ state: "running", agent_address: "127.0.0.1", agent_token: AGENT_TOKEN })
 		.where("id", "=", bobWorkspace)
@@ -1224,7 +1196,7 @@ dbTest("a path that leaves the project is refused before the agent", async () =>
 
 dbTest("the recorded hash is the one the agent checks", async () => {
 	const pointId = (await create(alice)).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("recovery_points")
 		.set({ sha256: "f".repeat(64) })
 		.where("id", "=", pointId)
@@ -1235,7 +1207,7 @@ dbTest("the recorded hash is the one the agent checks", async () => {
 
 dbTest("a slow read becomes a timeout the browser can explain", async () => {
 	const pointId = (await create(alice)).json().id;
-	agent.diffFailure.set("", [504, "RECOVERY_READ_TIMEOUT"]);
+	world.agent.diffFailure.set("", [504, "RECOVERY_READ_TIMEOUT"]);
 	const slow = await diff(alice, pointId);
 	expect(slow.statusCode).toBe(504);
 	expect(slow.json().code).toBe("RECOVERY_READ_TIMEOUT");
@@ -1245,7 +1217,7 @@ dbTest(
 	"a second point diff while one runs is refused, then allowed once it ends",
 	async () => {
 		const pointId = (await create(alice)).json().id;
-		const held = agent.holdNextDiff();
+		const held = world.agent.holdNextDiff();
 		const first = diff(alice, pointId);
 		await held.reached;
 		const second = await diff(alice, pointId);
@@ -1282,7 +1254,7 @@ dbTest(
 );
 
 dbTest("a point the agent cannot make fails its operation", async () => {
-	agent.recoveryFull.add("");
+	world.agent.recoveryFull.add("");
 	const response = await create(alice);
 	expect(response.statusCode).toBe(507);
 	expect(await pointRows()).toHaveLength(0);

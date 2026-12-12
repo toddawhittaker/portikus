@@ -13,13 +13,7 @@ import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	AdminNotifications,
 	NOTIFY_FILE_OFF,
@@ -32,17 +26,15 @@ import {
 	TestAlertResponse,
 	TestSiteAlertResponse,
 } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { silentLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { TEST_ALERTS_PER_MINUTE, TEST_SITE_ALERTS_PER_HOUR } from "../rate-limit.js";
 import { failAuditFor } from "../testing/fail-audit.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let proxy: Server;
 let proxyUrl: string;
 const tunnels: string[] = [];
@@ -80,9 +72,9 @@ const stored: NotifyFile = {
 	rootShellOpenedAlert: false,
 };
 
+const world = useApiWorld({ server: false });
+
 beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	// A fake egress proxy: plain requests (the mock sign-in provider) pass
 	// through; every tunnel is refused, as Squid does for a host it does not list.
 	proxy = createServer((req, res) => {
@@ -105,13 +97,10 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	await testDb.close();
-	await mock.close();
 	await new Promise((r) => proxy.close(r));
 });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	tunnels.length = 0;
 	dir = await mkdtemp(join(tmpdir(), "admin-alerts-"));
 	notifyFile = join(dir, "notify.json");
@@ -124,7 +113,7 @@ afterEach(async () => {
 });
 
 function server(overrides: Record<string, unknown> = {}): FastifyInstance {
-	return buildTestServer(testDb.db, mock.issuer, {
+	return buildTestServer(world.db, world.mock.issuer, {
 		NOTIFY_FILE: notifyFile,
 		ALERTS_JOBS_DIR: jobsDir,
 		OUTBOUND_PROXY_URL: proxyUrl,
@@ -294,9 +283,9 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 				(await call("POST", "/admin/alerts/test", { channel: "sms" })).statusCode,
 			).toBe(400);
 			// A test alert is not a notification, so the worker never forwards it again.
-			expect(
-				await testDb.db.selectFrom("notifications").select("id").execute(),
-			).toEqual([]);
+			expect(await world.db.selectFrom("notifications").select("id").execute()).toEqual(
+				[],
+			);
 		} finally {
 			await app.close();
 		}
@@ -354,7 +343,7 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 			const put = await call("PUT", "/admin/notifications", webhookOnly);
 			expect(put.statusCode).toBe(202);
 			expectNoSecret(put.body);
-			const [row] = await testDb.db
+			const [row] = await world.db
 				.selectFrom("audit_events")
 				.select("metadata")
 				.where("action", "=", "settings.notifications_updated")
@@ -429,7 +418,7 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 			expect(done.settings.smtp).toBeNull();
 			expect(done.settings.rootShellOpenedAlert).toBe(true);
 
-			const audit = await testDb.db
+			const audit = await world.db
 				.selectFrom("audit_events")
 				.select(["actor", "target", "action", "result", "metadata"])
 				.where("action", "=", "settings.notifications_updated")
@@ -455,7 +444,7 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 			});
 			expectNoSecret(JSON.stringify(audit));
 
-			const notices = await testDb.db
+			const notices = await world.db
 				.selectFrom("notifications")
 				.select(["title", "body", "tone", "site_alert"])
 				.execute();
@@ -488,12 +477,12 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 				rootShellOpenedAlert: true,
 			};
 			expect((await call("PUT", "/admin/notifications", update)).statusCode).toBe(202);
-			const [row] = await testDb.db
+			const [row] = await world.db
 				.selectFrom("audit_events")
 				.select("metadata")
 				.where("action", "=", "settings.notifications_updated")
 				.execute();
-			const [notice] = await testDb.db
+			const [notice] = await world.db
 				.selectFrom("notifications")
 				.select("body")
 				.execute();
@@ -536,7 +525,7 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 			const [name] = await readdir(jobsDir);
 			const text = await readFile(join(jobsDir, name ?? ""), "utf8");
 			expectNoSecret(text);
-			const [row] = await testDb.db
+			const [row] = await world.db
 				.selectFrom("audit_events")
 				.select("metadata")
 				.where("action", "=", "settings.notifications_updated")
@@ -617,7 +606,7 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 			await new Promise((r) => setTimeout(r, 200));
 			expect(tunnels).toEqual([]);
 			// The worker still forwards the notice to every channel on afterwards.
-			const notices = await testDb.db
+			const notices = await world.db
 				.selectFrom("notifications")
 				.select("title")
 				.execute();
@@ -712,7 +701,7 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 		await writeFile(notifyFile, JSON.stringify(NOTIFY_FILE_OFF));
 		const app = server();
 		await app.ready();
-		const undo = await failAuditFor(testDb.db, "settings.notifications_updated");
+		const undo = await failAuditFor(world.db, "settings.notifications_updated");
 		try {
 			const call = await as(app, "carol");
 			expect((await call("PUT", "/admin/notifications", webhookOnly)).statusCode).toBe(
@@ -735,7 +724,7 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 			expect((await call("PUT", "/admin/notifications", webhookOnly)).statusCode).toBe(
 				500,
 			);
-			const rows = await testDb.db
+			const rows = await world.db
 				.selectFrom("audit_events")
 				.select(["target", "result"])
 				.where("action", "=", "settings.notifications_updated")
@@ -755,16 +744,16 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 		async () => {
 			await writeFile(notifyFile, JSON.stringify(NOTIFY_FILE_OFF));
 			await sql`create function refuse_failed() returns trigger language plpgsql as $$
-				begin raise exception 'audit refused'; end $$`.execute(testDb.db);
+				begin raise exception 'audit refused'; end $$`.execute(world.db);
 			await sql`create trigger refuse_failed before insert on audit_events
 				for each row when (new.result = 'failed')
-				execute function refuse_failed()`.execute(testDb.db);
+				execute function refuse_failed()`.execute(world.db);
 			await chmod(jobsDir, 0o500);
 			const log = silentLogger();
 			const logged = vi.spyOn(log, "error");
 			const app = buildTestServer(
-				testDb.db,
-				mock.issuer,
+				world.db,
+				world.mock.issuer,
 				{
 					NOTIFY_FILE: notifyFile,
 					ALERTS_JOBS_DIR: jobsDir,
@@ -785,8 +774,8 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 				);
 			} finally {
 				await chmod(jobsDir, 0o700);
-				await sql`drop trigger refuse_failed on audit_events`.execute(testDb.db);
-				await sql`drop function refuse_failed()`.execute(testDb.db);
+				await sql`drop trigger refuse_failed on audit_events`.execute(world.db);
+				await sql`drop function refuse_failed()`.execute(world.db);
 				await app.close();
 			}
 		},
@@ -803,7 +792,7 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 			const refused = await call("POST", "/admin/alerts/test");
 			expect(refused.statusCode).toBe(429);
 			expect(refused.json()).toMatchObject({ code: "RATE_LIMITED" });
-			const rows = await testDb.db
+			const rows = await world.db
 				.selectFrom("audit_events")
 				.select(["target", "result", "metadata"])
 				.where("action", "=", "settings.alert_tested")
@@ -869,7 +858,7 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 			}
 			expect(await readdir(jobsDir)).toEqual([]);
 			expect(
-				await testDb.db
+				await world.db
 					.selectFrom("audit_events")
 					.select("id")
 					.where("action", "=", "settings.notifications_updated")
@@ -885,7 +874,7 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 		try {
 			// A second, enabled administrator; a disabled one hears nothing.
 			const second = await as(app, "carol");
-			await testDb.db
+			await world.db
 				.insertInto("users")
 				.values([
 					{
@@ -912,7 +901,7 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 			const { title } = TestSiteAlertResponse.parse(res.json());
 			expect(title).toMatch(/^Test site alert sent at \d{2}:\d{2}:\d{2}\.\d{3} UTC$/);
 
-			const rows = await testDb.db
+			const rows = await world.db
 				.selectFrom("notifications")
 				.innerJoin("users", "users.id", "notifications.user_id")
 				.select([
@@ -933,7 +922,7 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 				expect(row.body).toContain("AI settings page");
 			}
 
-			const audit = await testDb.db
+			const audit = await world.db
 				.selectFrom("audit_events")
 				.select(["actor", "target", "result", "metadata"])
 				.where("action", "=", "settings.alert_tested")
@@ -972,7 +961,7 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 			expect(TestSiteAlertResponse.parse(second.json()).title).toBe(
 				"Test site alert sent at 14:03:27.900 UTC",
 			);
-			const titles = await testDb.db
+			const titles = await world.db
 				.selectFrom("notifications")
 				.select("title")
 				.orderBy("title")
@@ -1001,7 +990,7 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 			expect(refused.statusCode).toBe(429);
 			expect(refused.json()).toMatchObject({ code: "RATE_LIMITED" });
 			expect(
-				await testDb.db.selectFrom("notifications").select("id").execute(),
+				await world.db.selectFrom("notifications").select("id").execute(),
 			).toHaveLength(TEST_SITE_ALERTS_PER_HOUR);
 			// The channel test's limit is untouched by the site alert tests.
 			expect((await call("POST", "/admin/alerts/test")).statusCode).toBe(200);

@@ -1,12 +1,6 @@
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { createOidcClient, type LtiPlatform } from "@portikus/auth";
-import {
-	createTestDb,
-	dbDescribe,
-	insertTestLtiUser,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbDescribe, insertTestLtiUser, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
@@ -25,7 +19,7 @@ import {
 	sessionCookieOf,
 	startFakeLms,
 } from "../testing/lti-launch.js";
-import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import { PUBLIC_URL, testConfig, useApiWorld } from "../testing/test-support.js";
 
 /**
  * LTI Deep Linking: the picker, its signed response, and the student's
@@ -38,19 +32,18 @@ const toolKeyPem = generateKeyPairSync("rsa", { modulusLength: 2048 })
 	.privateKey.export({ type: "pkcs8", format: "pem" })
 	.toString();
 
-let testDb: TestDb;
 let lms: FakeLms;
 let app: FastifyInstance;
 let lines: Record<string, unknown>[];
 
+const world = useApiWorld({ mock: false, server: false });
+
 beforeAll(async () => {
 	lms = await startFakeLms();
-	testDb = await createTestDb();
 });
 
 afterAll(async () => {
 	await lms.close();
-	await testDb.close();
 });
 
 function build(
@@ -64,7 +57,7 @@ function build(
 	const collected = collectingLogger("debug");
 	lines = collected.lines;
 	return buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: collected.logger,
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -73,7 +66,6 @@ function build(
 }
 
 beforeEach(async () => {
-	await testDb.truncate();
 	app = build(toolKeyPem);
 	await app.ready();
 	return () => app.close();
@@ -126,7 +118,7 @@ function verifiedClaims(jwt: string): Record<string, unknown> {
 async function rows(
 	table: "users" | "sessions" | "lti_contexts" | "lti_deep_link_requests",
 ) {
-	return testDb.db.selectFrom(table).selectAll().execute();
+	return world.db.selectFrom(table).selectAll().execute();
 }
 
 dbDescribe("a Deep Linking request", () => {
@@ -173,7 +165,7 @@ dbDescribe("a Deep Linking request", () => {
 		expect(sessionCookieOf(res)).toBeUndefined();
 		expect(await rows("lti_deep_link_requests")).toEqual([]);
 		expect(await rows("users")).toEqual([]);
-		const audit = await testDb.db
+		const audit = await world.db
 			.selectFrom("audit_events")
 			.selectAll()
 			.where("action", "=", "auth.login")
@@ -196,7 +188,7 @@ async function pickAndAudit() {
 	const { handle } = await openPicker();
 	const res = await submit({ handle, choice: "template:Starter", project: "Lab One" });
 	expect(res.statusCode).toBe(200);
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", "lti.deep_link")
@@ -205,7 +197,7 @@ async function pickAndAudit() {
 
 dbDescribe("the Deep Linking audit actor", () => {
 	test("is the course account the instructor's LTI identity signs into", async () => {
-		const courseId = await insertTestLtiUser(testDb.db, LTI_ISSUER, {
+		const courseId = await insertTestLtiUser(world.db, LTI_ISSUER, {
 			oidc_subject: "ivy-1",
 			role: "instructor",
 		});
@@ -215,12 +207,12 @@ dbDescribe("the Deep Linking audit actor", () => {
 	});
 
 	test("is the SSO account when the course account is linked to one", async () => {
-		const courseId = await insertTestLtiUser(testDb.db, LTI_ISSUER, {
+		const courseId = await insertTestLtiUser(world.db, LTI_ISSUER, {
 			oidc_subject: "ivy-1",
 			role: "instructor",
 		});
-		const ssoId = await insertTestUser(testDb.db, { role: "instructor" });
-		await testDb.db
+		const ssoId = await insertTestUser(world.db, { role: "instructor" });
+		await world.db
 			.insertInto("account_links")
 			.values({
 				course_user_id: courseId,
@@ -236,7 +228,7 @@ dbDescribe("the Deep Linking audit actor", () => {
 
 	test("is the subject when no account has the identity", async () => {
 		// The same subject at another platform is a different identity.
-		await insertTestLtiUser(testDb.db, "https://other-lms.example", {
+		await insertTestLtiUser(world.db, "https://other-lms.example", {
 			oidc_subject: "ivy-1",
 		});
 		const audit = await pickAndAudit();
@@ -280,7 +272,7 @@ dbDescribe("submitting the picker", () => {
 			],
 		});
 
-		const audit = await testDb.db
+		const audit = await world.db
 			.selectFrom("audit_events")
 			.selectAll()
 			.where("action", "=", "lti.deep_link")
@@ -376,7 +368,7 @@ dbDescribe("submitting the picker", () => {
 
 	test("an expired or unknown handle is refused", async () => {
 		const { handle } = await openPicker();
-		await testDb.db
+		await world.db
 			.updateTable("lti_deep_link_requests")
 			.set({ expires_at: new Date(Date.now() - 1000).toISOString() })
 			.execute();
@@ -453,7 +445,7 @@ dbDescribe("submitting the picker", () => {
 			}
 			expect(await rows("lti_deep_link_requests")).toHaveLength(1);
 			expect(
-				await testDb.db
+				await world.db
 					.selectFrom("audit_events")
 					.selectAll()
 					.where("action", "=", "lti.deep_link")
@@ -474,7 +466,7 @@ dbDescribe("submitting the picker", () => {
 					custom: { portikus_repository: "https://example.com/owner/lab.git" },
 				},
 			]);
-			const audit = await testDb.db
+			const audit = await world.db
 				.selectFrom("audit_events")
 				.selectAll()
 				.where("action", "=", "lti.deep_link")
@@ -505,7 +497,7 @@ dbDescribe("submitting the picker", () => {
 		expect(res.body).toContain("This link can no longer be added");
 		expect(res.body).not.toContain('name="JWT"');
 		expect(
-			await testDb.db
+			await world.db
 				.selectFrom("audit_events")
 				.selectAll()
 				.where("action", "=", "lti.deep_link")
@@ -564,11 +556,11 @@ dbDescribe("a student's starter launch", () => {
 		expect(res.statusCode).toBe(303);
 		const id = /^\/\?starter=([0-9a-f-]{36})$/.exec(String(res.headers.location))?.[1];
 		expect(id).toBeDefined();
-		const user = await testDb.db
+		const user = await world.db
 			.selectFrom("users")
 			.selectAll()
 			.executeTakeFirstOrThrow();
-		const starter = await testDb.db
+		const starter = await world.db
 			.selectFrom("lti_starter_launches")
 			.selectAll()
 			.executeTakeFirstOrThrow();
@@ -597,7 +589,7 @@ dbDescribe("a student's starter launch", () => {
 				nonce,
 			),
 		);
-		const starter = await testDb.db
+		const starter = await world.db
 			.selectFrom("lti_starter_launches")
 			.selectAll()
 			.executeTakeFirstOrThrow();
@@ -632,7 +624,7 @@ dbDescribe("a student's starter launch", () => {
 		expect(res.statusCode).toBe(303);
 		expect(res.headers.location).toBe("/");
 		expect(
-			await testDb.db.selectFrom("lti_starter_launches").selectAll().execute(),
+			await world.db.selectFrom("lti_starter_launches").selectAll().execute(),
 		).toEqual([]);
 	});
 
@@ -645,7 +637,7 @@ dbDescribe("a student's starter launch", () => {
 				service_versions: ["2.0"],
 			},
 		}));
-		const course = await testDb.db
+		const course = await world.db
 			.selectFrom("lti_contexts")
 			.selectAll()
 			.executeTakeFirstOrThrow();
