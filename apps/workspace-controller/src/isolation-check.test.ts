@@ -8,7 +8,6 @@ import {
 } from "@portikus/config";
 import { silentLogger } from "@portikus/observability";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import type { IncusClient } from "./incus.js";
 import {
 	type FakeHostNetwork,
 	fakeHostNetwork,
@@ -16,7 +15,8 @@ import {
 	isolatedInstance,
 	PROFILE_DEVICES,
 	TEST_MAC,
-} from "./incus-test-http.js";
+} from "./fake-incus-http.js";
+import type { IncusClient } from "./incus.js";
 import {
 	HOST_MOUNTS,
 	NIC_KEYS,

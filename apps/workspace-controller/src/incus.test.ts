@@ -6,8 +6,8 @@ import type { Duplex } from "node:stream";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
 import { z } from "zod";
+import { sync } from "./fake-incus-http.js";
 import { DEFAULT_REQUEST_TIMEOUT_MS, IncusClient, IncusError } from "./incus.js";
-import { sync } from "./incus-test-http.js";
 
 let socketPath: string;
 let server: http.Server;

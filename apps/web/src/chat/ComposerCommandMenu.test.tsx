@@ -20,7 +20,7 @@ import {
 	sideQuestion,
 } from "./ComposerCommandMenu.js";
 import { type ChatStore, createChatStore } from "./chatStore.js";
-import { boxText, typeInto } from "./composerTesting.js";
+import { boxText, typeInto } from "./test-composer.js";
 
 /**
  * The composer's `/` and `@` menus (SPEC.md §10.8, §25.8): the box is

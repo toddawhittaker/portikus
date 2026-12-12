@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { accountMenuGroups } from "./AccountMenu.js";
-import { account, NONE, openTable, stubUsers, summary, uuid } from "./testRows.js";
+import { account, NONE, openTable, stubUsers, summary, uuid } from "./test-rows.js";
 
 afterEach(() => vi.unstubAllGlobals());
 

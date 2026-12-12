@@ -28,7 +28,7 @@ import {
 	summary,
 	usersBody,
 	uuid,
-} from "./users/testRows.js";
+} from "./users/test-rows.js";
 
 const alice = account("Alice", summary());
 const bob = account(

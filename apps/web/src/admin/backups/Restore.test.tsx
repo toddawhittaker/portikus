@@ -12,7 +12,7 @@ import {
 	NEW,
 	stubBackups,
 	view,
-} from "./testBackups.js";
+} from "./test-backups.js";
 
 /** Restoring a set into a side copy, and replacing a home with it. */
 

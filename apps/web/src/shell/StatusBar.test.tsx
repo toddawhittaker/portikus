@@ -12,7 +12,7 @@ import {
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { createQueryClient } from "../api/queryClient.js";
-import { meSettingsBody } from "../profile-test-utils.js";
+import { meSettingsBody } from "../test-profile.js";
 import {
 	json,
 	openToggletip,

@@ -20,13 +20,7 @@ import { useAgentDropTargets } from "../agents/agentDropTargets.js";
 import { resetSpeechSupport } from "../voice/useSpeechInput.js";
 import { Composer, SIDE_TEXT_ONLY } from "./Composer.js";
 import { type ChatStore, createChatStore } from "./chatStore.js";
-import {
-	boxText,
-	editorOf,
-	placeCursor,
-	setText,
-	typeInto,
-} from "./composerTesting.js";
+import { boxText, editorOf, placeCursor, setText, typeInto } from "./test-composer.js";
 
 const saveDroppedFile = vi.hoisted(() => vi.fn());
 const deleteFile = vi.hoisted(() => vi.fn());

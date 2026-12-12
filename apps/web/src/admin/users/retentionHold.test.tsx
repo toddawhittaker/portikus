@@ -11,7 +11,7 @@ import {
 	ROWS,
 	usersBody,
 	uuid,
-} from "./testRows.js";
+} from "./test-rows.js";
 
 afterEach(() => vi.unstubAllGlobals());
 

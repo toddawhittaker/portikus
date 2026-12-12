@@ -15,7 +15,7 @@ import {
 	ComposerPickers,
 } from "./ComposerPickers.js";
 import { type ChatState, type ChatStore, createChatStore } from "./chatStore.js";
-import { installFakeSpeech, removeFakeSpeech } from "./speechTesting.js";
+import { installFakeSpeech, removeFakeSpeech } from "./test-speech.js";
 
 type Settings = NonNullable<ChatState["settings"]>;
 

@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { json, renderApp, stubFetch, USER } from "../../test-utils.js";
 import { NO_FILTERS } from "./filters.js";
 import { filterInvitations } from "./Invitations.js";
-import { isUsersList, settingsBody, usersBody } from "./testRows.js";
+import { isUsersList, settingsBody, usersBody } from "./test-rows.js";
 
 test("the search and role filters apply to invitations; workspace filters hide them", () => {
 	const sam: Invitation = {

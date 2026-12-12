@@ -11,7 +11,7 @@ import {
 	stubBackups,
 	view,
 	WORKSPACES,
-} from "./testBackups.js";
+} from "./test-backups.js";
 
 /** The Backups tab's layout, status, sets and Clean up; restores are in Restore.test.tsx. */
 

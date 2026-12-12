@@ -12,7 +12,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { createLayoutStore, LayoutStoreContext } from "../layout/store";
-import { meSettingsBody } from "../profile-test-utils";
+import { meSettingsBody } from "../test-profile";
 import { terminalTabText } from "./tabItems";
 import { WorkArea } from "./WorkArea";
 
