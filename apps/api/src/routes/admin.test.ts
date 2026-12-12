@@ -320,34 +320,37 @@ dbTest("both settings change together, each with its audit row", async () => {
 	]);
 });
 
-dbTest("a full save writes no audit row for a grace or level left as it was", async () => {
-	await seedSettings(600);
-	const jar = await adminJar();
-	const set = await world.app.inject({
-		method: "PUT",
-		url: "/admin/settings",
-		headers: csrfHeaders(jar, PUBLIC_URL),
-		payload: { logLevel: "warn" },
-	});
-	expect(set.statusCode).toBe(200);
-	await world.db.deleteFrom("audit_events").execute();
+dbTest(
+	"a full save writes no audit row for a grace or level left as it was",
+	async () => {
+		await seedSettings(600);
+		const jar = await adminJar();
+		const set = await world.app.inject({
+			method: "PUT",
+			url: "/admin/settings",
+			headers: csrfHeaders(jar, PUBLIC_URL),
+			payload: { logLevel: "warn" },
+		});
+		expect(set.statusCode).toBe(200);
+		await world.db.deleteFrom("audit_events").execute();
 
-	const res = await world.app.inject({
-		method: "PUT",
-		url: "/admin/settings",
-		headers: csrfHeaders(jar, PUBLIC_URL),
-		payload: { shutdownGraceSeconds: 600, logLevel: "warn", idleStopMinutes: 45 },
-	});
-	expect(res.statusCode).toBe(200);
-	const actions = (
-		await world.db
-			.selectFrom("audit_events")
-			.select("action")
-			.where("target", "=", "settings")
-			.execute()
-	).map((row) => row.action);
-	expect(actions).toEqual(["settings.idle_stop_updated"]);
-});
+		const res = await world.app.inject({
+			method: "PUT",
+			url: "/admin/settings",
+			headers: csrfHeaders(jar, PUBLIC_URL),
+			payload: { shutdownGraceSeconds: 600, logLevel: "warn", idleStopMinutes: 45 },
+		});
+		expect(res.statusCode).toBe(200);
+		const actions = (
+			await world.db
+				.selectFrom("audit_events")
+				.select("action")
+				.where("target", "=", "settings")
+				.execute()
+		).map((row) => row.action);
+		expect(actions).toEqual(["settings.idle_stop_updated"]);
+	},
+);
 
 dbTest("a request that changes nothing or names a bad level is 400", async () => {
 	await seedSettings();
@@ -1698,7 +1701,9 @@ dbTest(
 		const holdFirstRead: KyselyPlugin = {
 			transformQuery: (args) => args.node,
 			transformResult: async (args) => {
-				const row = args.result.rows[0] as { acceptable_use_version?: unknown } | undefined;
+				const row = args.result.rows[0] as
+					| { acceptable_use_version?: unknown }
+					| undefined;
 				if (!held && row?.acceptable_use_version !== undefined) {
 					held = true;
 					await secondDone;
@@ -1706,7 +1711,10 @@ dbTest(
 				return args.result;
 			},
 		};
-		const heldApp = buildTestServer(world.db.withPlugin(holdFirstRead), world.mock.issuer);
+		const heldApp = buildTestServer(
+			world.db.withPlugin(holdFirstRead),
+			world.mock.issuer,
+		);
 		await heldApp.ready();
 		try {
 			const jar = new CookieJar();
@@ -1732,7 +1740,10 @@ dbTest(
 			.selectFrom("settings")
 			.select(["acceptable_use_text", "acceptable_use_version"])
 			.executeTakeFirstOrThrow();
-		expect(row).toEqual({ acceptable_use_text: "First text.", acceptable_use_version: 3 });
+		expect(row).toEqual({
+			acceptable_use_text: "First text.",
+			acceptable_use_version: 3,
+		});
 	},
 );
 

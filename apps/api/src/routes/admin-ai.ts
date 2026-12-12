@@ -60,7 +60,7 @@ export function registerAdminAiRoutes(
 	const jobsDir = config.SITE_JOBS_DIR;
 
 	async function view(settings: AiSettings): Promise<AiSettingsView> {
-		const { listed } = await readProxyHosts(config);
+		const { listed } = await readProxyHosts(config, app.log);
 		return {
 			enabled: settings.enabled,
 			providerKind: settings.providerKind ?? "openai-compatible",
@@ -99,7 +99,7 @@ export function registerAdminAiRoutes(
 		addresses: string[],
 	): Promise<boolean> {
 		if (!jobsDir) return true;
-		const { page, listed } = await readProxyHosts(config);
+		const { page, listed } = await readProxyHosts(config, app.log);
 		const missing = unlistedHosts(addresses, listed);
 		if (missing.length === 0) return true;
 		const next = ProxyHostsUpdate.safeParse({

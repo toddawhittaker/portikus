@@ -30,7 +30,7 @@ export function registerAdminLmsRoutes(
 	const jobsDir = config.SITE_JOBS_DIR;
 	const site = new URL(config.PUBLIC_URL).origin;
 
-	app.get("/admin/lms", adminOnly, async (_request, reply) => {
+	app.get("/admin/lms", adminOnly, async (request, reply) => {
 		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
 		const jobs = await allSiteJobs(jobsDir);
 		await noteSiteJobsFinished(db, jobs);
@@ -41,7 +41,10 @@ export function registerAdminLmsRoutes(
 				keysetUrl: `${site}/lti/jwks`,
 				deepLinkingUrl: `${site}/lti/launch`,
 			},
-			operatorPlatforms: await readOperatorPlatforms(config.LTI_PLATFORMS_FILE),
+			operatorPlatforms: await readOperatorPlatforms(
+				config.LTI_PLATFORMS_FILE,
+				request.log,
+			),
 			platforms: await readPagePlatforms(config.LTI_ADMIN_PLATFORMS_FILE),
 			job: currentJob(jobs, SITE_JOB_STALE_MS),
 		};
@@ -53,7 +56,10 @@ export function registerAdminLmsRoutes(
 		const admin = requireUser(request);
 		const body = parseFieldsOr400(LtiPlatformsUpdate, request.body ?? {}, reply);
 		if (!body) return reply;
-		const operator = await readOperatorPlatforms(config.LTI_PLATFORMS_FILE);
+		const operator = await readOperatorPlatforms(
+			config.LTI_PLATFORMS_FILE,
+			request.log,
+		);
 		for (const p of body.platforms) {
 			const holder = issuerHolder(p, operator);
 			if (holder) {
