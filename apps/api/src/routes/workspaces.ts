@@ -322,7 +322,15 @@ export function registerWorkspaceRoutes(
 		// is not undone by this start.
 		if (desired !== "stopped") update = update.where("archived_at", "is", null);
 		const updated = await update.executeTakeFirst();
-		if (updated.numUpdatedRows === 0n) return refuseArchived();
+		if (updated.numUpdatedRows === 0n) {
+			// No row changed: archived since the read, or deleted since it.
+			const still = await db
+				.selectFrom("workspaces")
+				.select("id")
+				.where("id", "=", params.id)
+				.executeTakeFirst();
+			return still ? refuseArchived() : sendWorkspaceNotFound(reply);
+		}
 
 		await recordAudit(db, {
 			actor: `user:${user.id}`,

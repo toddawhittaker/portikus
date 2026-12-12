@@ -624,6 +624,47 @@ dbTest(
 	},
 );
 
+for (const action of ["start", "stop"]) {
+	dbTest(`a ${action} whose workspace is deleted after the read is 404`, async () => {
+		await start();
+		let held = false;
+		const deleteDuringRead: KyselyPlugin = {
+			transformQuery: (args) => args.node,
+			transformResult: async (args) => {
+				const row = args.result.rows[0] as
+					| { id?: unknown; archived_at?: unknown }
+					| undefined;
+				if (!held && row?.id === workspaceId && row?.archived_at === null) {
+					held = true;
+					await world.db
+						.deleteFrom("workspaces")
+						.where("id", "=", workspaceId)
+						.execute();
+				}
+				return args.result;
+			},
+		};
+		const racing = buildTestServer(
+			world.db.withPlugin(deleteDuringRead),
+			world.mock.issuer,
+			{ AGENT_PORT: world.agent.port },
+		);
+		await racing.ready();
+		try {
+			const res = await racing.inject({
+				method: "POST",
+				url: `/workspaces/${workspaceId}/${action}`,
+				headers: csrfHeaders(alice, PUBLIC_URL),
+			});
+			expect(held).toBe(true);
+			expect(res.statusCode).toBe(404);
+			expect(res.json().code).toBe("WORKSPACE_NOT_FOUND");
+		} finally {
+			await racing.close();
+		}
+	});
+}
+
 dbTest("archive and unarchive of an unknown workspace are 404", async () => {
 	await start();
 	for (const action of ["archive", "unarchive"]) {

@@ -1,8 +1,14 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { readOperatorPlatforms, readProxyHostsFile } from "./page-files.js";
+
+vi.mock("node:fs", async (original) => {
+	const fs = await original<typeof import("node:fs")>();
+	return { ...fs, existsSync: vi.fn(fs.existsSync) };
+});
 
 let dir: string;
 beforeEach(async () => {
@@ -61,4 +67,17 @@ test("a missing operator platforms file is empty without a warning", async () =>
 	expect(await readOperatorPlatforms(join(dir, "absent.json"), log)).toEqual([]);
 	expect(await readOperatorPlatforms(undefined, log)).toEqual([]);
 	expect(log.warn).not.toHaveBeenCalled();
+});
+
+test("a file removed between a look and the read is missing, not broken", async () => {
+	// Any existence check made first sees the file; the read then finds it gone.
+	vi.mocked(existsSync).mockReturnValue(true);
+	try {
+		const log = fakeLog();
+		expect(await readProxyHostsFile(join(dir, "gone.json"), log)).toEqual([]);
+		expect(await readOperatorPlatforms(join(dir, "gone.json"), log)).toEqual([]);
+		expect(log.warn).not.toHaveBeenCalled();
+	} finally {
+		vi.mocked(existsSync).mockRestore();
+	}
 });
