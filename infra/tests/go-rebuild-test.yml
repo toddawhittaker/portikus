@@ -1,7 +1,8 @@
 ---
 # Dex and Caddy are built from source with a pinned Go release; moving only
 # that pin must rebuild the binary, or the old standard library stays in
-# service (docs/SPEC.md section 24.12).  This evaluates each role's real
+# service (docs/SPEC.md section 24.12).  distrobuilder is rebuilt when its
+# commit moves or its binary is gone, whatever its marker says.  This evaluates each role's real
 # rebuild condition, read from its task file, against installed markers,
 # with no VM.  `make infra-check` runs it.
 - name: Check that a new Go pin rebuilds Dex and Caddy
@@ -20,6 +21,8 @@
     caddy_dns_plugins: []
     go_rebuild_dex_tasks: "{{ lookup('ansible.builtin.file', '../ansible/roles/dex/tasks/main.yml') | from_yaml }}"
     go_rebuild_caddy_tasks: "{{ lookup('ansible.builtin.file', '../ansible/roles/caddy/tasks/plugin.yml') | from_yaml }}"
+    go_rebuild_builder_tasks: "{{ lookup('ansible.builtin.file', '../ansible/roles/image_builder/tasks/main.yml') | from_yaml }}"
+    image_builder_distrobuilder_commit: 89abcdef0123456789abcdef0123456789abcdef
 
   tasks:
     - name: Make a scratch directory
@@ -35,6 +38,7 @@
         dex_steps: "{{ go_rebuild_dex_tasks | selectattr('block', 'defined') | map(attribute='block') | flatten }}"
         dex_decide: "{{ dex_steps | selectattr('name', 'equalto', 'Decide whether Dex needs building') | first }}"
         caddy_build: "{{ go_rebuild_caddy_tasks | selectattr('name', 'equalto', 'Build and install Caddy with the DNS plugins') | first }}"
+        builder_build: "{{ go_rebuild_builder_tasks | selectattr('name', 'equalto', 'Build distrobuilder at the pinned commit') | first }}"
       ansible.builtin.copy:
         dest: "{{ go_rebuild_dir.path }}/{{ item.name }}.j2"
         content: "{{ item.expr }}"
@@ -44,6 +48,8 @@
           expr: "{{ dex_decide['ansible.builtin.set_fact'].dex_needs_build }}"
         - name: caddy
           expr: "{{ '{{ (' ~ caddy_build.when ~ ') }}' }}"
+        - name: builder
+          expr: "{{ '{{ (' ~ builder_build.when ~ ') }}' }}"
 
     - name: Decide each case
       ansible.builtin.set_fact:
@@ -76,12 +82,27 @@
           older_toolchain: {content: "{{ 'go1.0.0\n' | b64encode }}"}
           no_marker: {failed: true}
 
+    - name: Decide each distrobuilder case
+      ansible.builtin.set_fact:
+        go_rebuild_builder: >-
+          {{ go_rebuild_builder | default({}) | combine({item.key: lookup('ansible.builtin.template',
+             go_rebuild_dir.path ~ '/builder.j2', template_vars={
+               'image_builder_installed_commit': item.value.commit,
+               'image_builder_binary': {'stat': {'exists': item.value.binary}}}) | trim | bool}) }}
+      loop: "{{ cases | dict2items }}"
+      vars:
+        cases:
+          current: {commit: "{{ image_builder_distrobuilder_commit }}", binary: true}
+          binary_gone: {commit: "{{ image_builder_distrobuilder_commit }}", binary: false}
+          older_commit: {commit: fedcba, binary: true}
+
     - name: Check that only the current pin skips the build
       ansible.builtin.assert:
         that:
           - "go_rebuild_dex == {'current': false, 'older_toolchain': true, 'commit_only': true, 'older_commit': true}"
           - "go_rebuild_caddy == {'current': false, 'older_toolchain': true, 'no_marker': true}"
-        fail_msg: "Dex {{ go_rebuild_dex }}, Caddy {{ go_rebuild_caddy }}"
+          - "go_rebuild_builder == {'current': false, 'binary_gone': true, 'older_commit': true}"
+        fail_msg: "Dex {{ go_rebuild_dex }}, Caddy {{ go_rebuild_caddy }}, distrobuilder {{ go_rebuild_builder }}"
 
     - name: Remove the scratch directory
       ansible.builtin.file:
