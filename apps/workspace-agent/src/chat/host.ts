@@ -10,9 +10,7 @@ import type {
 import {
 	CHAT_START_SETTINGS,
 	type ChatAttachment,
-	type ChatEffort,
 	type ChatOpenCard,
-	type ChatPermissionMode,
 	type ChatQuestion,
 	type ChatShellItem,
 	chatStartMode,
@@ -42,6 +40,7 @@ import {
 	type ToolAsk,
 	UNANSWERED_CAPABILITY,
 } from "./claude-adapter.js";
+import { type ClaudeSettings, nextClaudeSettings } from "./claude-settings.js";
 import { readClaudeSignIn } from "./claude-sign-in.js";
 import {
 	ContextTracker,
@@ -52,7 +51,6 @@ import { ChatCore, type ChatCoreOptions } from "./core.js";
 import { fitTurns, type Handoff, handoffText, turnsFor } from "./handoff.js";
 import { InputQueue } from "./input-queue.js";
 import { ELICITATION_NOTICE, refreshMcp } from "./mcp-status.js";
-import { effortForModel } from "./model-effort.js";
 import { ModelList } from "./model-list.js";
 import { splitSuggestions } from "./permission-rules.js";
 import { PlanUsage } from "./plan-usage.js";
@@ -147,7 +145,7 @@ class ClaudeAgent implements ChatAgent {
 	/** The session's init said a skipped question may be marked so. */
 	private reportSkipped = false;
 	private readonly modelList = new ModelList((models) => this.sink.models(models));
-	private settings: { model: string; effort: ChatEffort; mode: ChatPermissionMode } = {
+	private settings: ClaudeSettings = {
 		...CHAT_START_SETTINGS,
 	};
 
@@ -779,58 +777,23 @@ class ClaudeAgent implements ChatAgent {
 	}
 
 	async set(change: ChatSettingsChange): Promise<void> {
-		// Refuse before anything is stored, broadcast or passed to the SDK.
-		if (
-			change.mode !== undefined &&
-			!CLAUDE_MODES.some((mode) => mode.id === change.mode)
-		) {
-			throw new Error("Claude has no such permission mode.");
-		}
-		const sdkEffort =
-			change.effort === undefined ? undefined : toSdkEffort(change.effort);
-		if (change.effort !== undefined) {
-			const model = change.model ?? this.settings.model;
-			const efforts = this.modelList.current?.find(
-				(row) => row.value === model,
-			)?.efforts;
-			if (sdkEffort === undefined || (efforts && !efforts.includes(change.effort))) {
-				throw new Error("This model does not offer that effort.");
-			}
-		}
+		const steps = nextClaudeSettings(this.settings, change, this.modelList.current);
+		// Each step is stored as soon as the SDK takes it; the broadcast waits for all.
 		const session = this.session;
-		if (change.model !== undefined) {
-			await session?.setModel(change.model);
-			this.settings.model = change.model;
+		if (steps.model !== undefined) {
+			await session?.setModel(steps.model);
+			this.settings.model = steps.model;
 			// Another model may have another context window.
 			if (session) void this.refreshWindow(session, undefined);
 		}
-		// A new model that lacks the current effort moves it to its default, unless
-		// the same change names the effort.
-		const effort =
-			change.effort ??
-			(change.model === undefined
-				? undefined
-				: effortForModel(
-						this.settings.effort,
-						this.modelList.current?.find((row) => row.value === change.model),
-					));
-		if (
-			effort !== undefined &&
-			(change.effort !== undefined || effort !== this.settings.effort)
-		) {
-			await session?.applyFlagSettings({ effortLevel: toSdkEffort(effort) });
-			this.settings.effort = effort;
+		if (steps.effort !== undefined) {
+			await session?.applyFlagSettings({ effortLevel: toSdkEffort(steps.effort) });
+			this.settings.effort = steps.effort;
 		}
-		// A model without Auto takes the chat to Ask, as a new chat on it starts.
-		const mode =
-			change.mode ??
-			(change.model !== undefined && this.settings.mode === "auto"
-				? chatStartMode(this.modelList.current ?? [], change.model)
-				: undefined);
-		if (mode !== undefined) {
-			const sdkMode = toSdkPermissionMode(mode);
+		if (steps.mode !== undefined) {
+			const sdkMode = toSdkPermissionMode(steps.mode);
 			if (sdkMode) await session?.setPermissionMode(sdkMode);
-			this.settings.mode = mode;
+			this.settings.mode = steps.mode;
 		}
 		this.broadcastSettings();
 	}

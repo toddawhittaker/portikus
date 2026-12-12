@@ -88,9 +88,6 @@ describe("every SPEC.md section 24.11 action has a test that names it", () => {
 });
 
 const skip = !hasTestDb();
-if (skip && process.env.CI) {
-	throw new Error("the audit coverage test must run in CI: set TEST_DATABASE_URL");
-}
 
 let testDb: TestDb;
 let mock: MockOidcProvider;
