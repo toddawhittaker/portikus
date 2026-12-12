@@ -9,6 +9,7 @@ import type { Database } from "@portikus/db";
 import { errorMessage, type Logger } from "@portikus/observability";
 import type { Kysely } from "kysely";
 import { notifyOnce } from "../notifications/notify-once.js";
+import { startTicker } from "../ticker.js";
 import { allJobs, noteFinished } from "./jobs.js";
 
 /** The status directory sits beside the job directory: /var/lib/portikus/certificate. */
@@ -96,7 +97,7 @@ export function startCertificateNotices(options: {
 	logger: Logger;
 	jobsDir: string;
 	intervalSeconds: number;
-}): () => void {
+}): () => Promise<void> {
 	const { db, logger, jobsDir, intervalSeconds } = options;
 	const statusDir = certificateStatusDirOf(jobsDir);
 	const tick = async (): Promise<void> => {
@@ -108,8 +109,5 @@ export function startCertificateNotices(options: {
 			logger.error({ error: errorMessage(e) }, "certificate notice error");
 		}
 	};
-	const timer = setInterval(() => void tick(), intervalSeconds * 1000);
-	timer.unref();
-	void tick();
-	return () => clearInterval(timer);
+	return startTicker(tick, intervalSeconds * 1000, { runNow: true });
 }

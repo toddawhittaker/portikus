@@ -1,5 +1,6 @@
 import { notifyAdministrators } from "@portikus/db";
 import { errorMessage } from "@portikus/observability";
+import { startTicker } from "../ticker.js";
 import { type RosterDeps, type RosterSyncOutcome, syncCourseRoster } from "./roster.js";
 
 const TICK_MS = 10 * 60_000;
@@ -140,19 +141,13 @@ export async function dailyRosterTick(
 }
 
 /** The timer that checks every ten minutes for courses due a sync; returns the stop function. */
-export function startDailyRosterTimer(deps: RosterDeps): () => void {
-	let busy = false;
-	const timer = setInterval(() => {
-		if (busy) return;
-		busy = true;
-		dailyRosterTick(deps)
-			.catch((error: unknown) =>
-				deps.log.error({ error: errorMessage(error) }, "daily roster sync error"),
-			)
-			.finally(() => {
-				busy = false;
-			});
-	}, TICK_MS);
-	timer.unref();
-	return () => clearInterval(timer);
+export function startDailyRosterTimer(deps: RosterDeps): () => Promise<void> {
+	const tick = async (): Promise<void> => {
+		try {
+			await dailyRosterTick(deps);
+		} catch (error) {
+			deps.log.error({ error: errorMessage(error) }, "daily roster sync error");
+		}
+	};
+	return startTicker(tick, TICK_MS, { runNow: false });
 }

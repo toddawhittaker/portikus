@@ -2,6 +2,7 @@ import type { Database } from "@portikus/db";
 import { notifyAdministrators } from "@portikus/db";
 import { errorMessage, type Logger } from "@portikus/observability";
 import type { Kysely } from "kysely";
+import { startTicker } from "../ticker.js";
 import { composeDigest } from "./compose.js";
 import { digestDue, latestMondayEight } from "./week.js";
 
@@ -45,19 +46,16 @@ export async function digestTick(
 }
 
 /** The timer that checks every ten minutes whether Monday 08:00 has passed; returns the stop function. */
-export function startDigestTimer(db: Kysely<Database>, logger: Logger): () => void {
-	let busy = false;
-	const timer = setInterval(() => {
-		if (busy) return;
-		busy = true;
-		digestTick(db)
-			.catch((error: unknown) =>
-				logger.error({ error: errorMessage(error) }, "weekly digest error"),
-			)
-			.finally(() => {
-				busy = false;
-			});
-	}, TICK_MS);
-	timer.unref();
-	return () => clearInterval(timer);
+export function startDigestTimer(
+	db: Kysely<Database>,
+	logger: Logger,
+): () => Promise<void> {
+	const tick = async (): Promise<void> => {
+		try {
+			await digestTick(db);
+		} catch (error) {
+			logger.error({ error: errorMessage(error) }, "weekly digest error");
+		}
+	};
+	return startTicker(tick, TICK_MS, { runNow: false });
 }
