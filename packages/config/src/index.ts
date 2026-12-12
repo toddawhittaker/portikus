@@ -1,4 +1,8 @@
-import { LogLevel, parseProjectTemplates } from "@portikus/contracts";
+import {
+	LogLevel,
+	PRESENCE_HEARTBEAT_MS,
+	parseProjectTemplates,
+} from "@portikus/contracts";
 import { z } from "zod";
 
 /** Positive integer coerced from a string environment variable. */
@@ -89,7 +93,8 @@ function parsePorts(value: string): number[] {
  * AGENT_PORT). One copy keeps their defaults and checks from drifting.
  */
 const SharedWorkspaceFields = {
-	PRESENCE_TTL_SECONDS: positiveInt.default(60),
+	/** Longer than the heartbeat, or an open browser drops out between beats. */
+	PRESENCE_TTL_SECONDS: positiveInt.gt(PRESENCE_HEARTBEAT_MS / 1000).default(60),
 	WORKSPACE_HOME_SIZE_GIB: positiveInt.default(25),
 	WORKSPACE_DOCKER_SIZE_GIB: positiveInt.default(20),
 	/** Recovery allowance per workspace (SPEC.md §19.1, ADR 0020). */

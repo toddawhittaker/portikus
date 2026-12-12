@@ -21,8 +21,13 @@ if [ "$SIZE_BYTES" -eq "$current" ]; then
   exit 0
 fi
 
-# A running VM must be told through QEMU, so the guest sees the new size at once.
-if [ "$(virsh_ domstate "$DOMAIN")" = running ]; then
+# A running VM must be told through QEMU, so the guest sees the new size at
+# once; a state that cannot be read must not be taken for a stopped VM.
+if ! state=$(virsh_ domstate "$DOMAIN"); then
+  echo "grow-disk: cannot read the state of ${DOMAIN}, so ${VOLUME} was not resized" >&2
+  exit 1
+fi
+if [ "$state" = running ]; then
   virsh_ blockresize "$DOMAIN" "$(virsh_ vol-path --pool "$POOL" "$VOLUME")" "${SIZE_BYTES}B"
 else
   virsh_ vol-resize --pool "$POOL" "$VOLUME" "${SIZE_BYTES}B"

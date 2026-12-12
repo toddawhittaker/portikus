@@ -81,6 +81,7 @@ export async function casUpdate(
 		.updateTable("workspaces")
 		.set({
 			...updates,
+			...(updates.state === "error" ? { errored_at: now.toISOString() } : {}),
 			updated_at: now.toISOString(),
 		})
 		.where("id", "=", id)

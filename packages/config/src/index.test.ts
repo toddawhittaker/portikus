@@ -1,3 +1,4 @@
+import { PRESENCE_HEARTBEAT_MS } from "@portikus/contracts";
 import { expect, test } from "vitest";
 import {
 	AgentConfigSchema,
@@ -161,6 +162,22 @@ test("ApiConfig applies presence and quota defaults", () => {
 	expect(config.PRESENCE_TTL_SECONDS).toBe(60);
 	expect(config.WORKSPACE_HOME_SIZE_GIB).toBe(25);
 	expect(config.WORKSPACE_DOCKER_SIZE_GIB).toBe(20);
+});
+
+test("PRESENCE_TTL_SECONDS must outlast the presence heartbeat", () => {
+	const env = { DATABASE_URL: "postgres://localhost/portikus" };
+	const atHeartbeat = String(PRESENCE_HEARTBEAT_MS / 1000);
+	for (const schema of [ApiConfigSchema, WorkerConfigSchema]) {
+		expect(() =>
+			loadConfig(schema, { ...env, PRESENCE_TTL_SECONDS: atHeartbeat }),
+		).toThrow(/PRESENCE_TTL_SECONDS/);
+		expect(
+			loadConfig(schema, {
+				...env,
+				PRESENCE_TTL_SECONDS: String(PRESENCE_HEARTBEAT_MS / 1000 + 1),
+			}).PRESENCE_TTL_SECONDS,
+		).toBe(PRESENCE_HEARTBEAT_MS / 1000 + 1);
+	}
 });
 
 test("WorkerConfig lists missing DATABASE_URL", () => {

@@ -185,6 +185,53 @@ describe.skipIf(skip)("forwarding", () => {
 		expect(JSON.stringify(lines)).not.toContain("held back by flood control");
 	});
 
+	test("an alert that commits after a newer one was sent is still sent, once", async () => {
+		await insertTestUser(tdb.db, { role: "administrator" });
+		const sent: string[] = [];
+		const { logger } = collectingLogger();
+		const tick = createAlertForwarder({
+			db: tdb.db,
+			logger,
+			loadChannels: async () => channels,
+			now: () => new Date(Date.now() - 60_000),
+			send: async (alert) => {
+				sent.push(alert.title);
+				return [{ channel: "webhook", ok: true }];
+			},
+		});
+		await notifyAdministrators(tdb.db, { tone: "warning", title: "Newer", body: "b" });
+		await tick();
+		// A transaction that began earlier commits now: its row carries the earlier start time.
+		await notifyAdministrators(tdb.db, { tone: "warning", title: "Older", body: "b" });
+		await sql`update notifications set created_at = created_at - interval '20 seconds'
+			where title = 'Older'`.execute(tdb.db);
+		await tick();
+		await tick();
+		expect(sent).toEqual(["Newer", "Older"]);
+	});
+
+	test("an alert from before the worker started is still not sent", async () => {
+		await insertTestUser(tdb.db, { role: "administrator" });
+		await notifyAdministrators(tdb.db, { tone: "warning", title: "Before", body: "b" });
+		await sql`update notifications set created_at = created_at - interval '10 seconds'`.execute(
+			tdb.db,
+		);
+		const sent: string[] = [];
+		const { logger } = collectingLogger();
+		const tick = createAlertForwarder({
+			db: tdb.db,
+			logger,
+			loadChannels: async () => channels,
+			now: () => new Date(Date.now() - 1000),
+			send: async (alert) => {
+				sent.push(alert.title);
+				return [{ channel: "webhook", ok: true }];
+			},
+		});
+		await tick();
+		expect(sent).toEqual([]);
+	});
+
 	test("does nothing when no channel is configured", async () => {
 		await insertTestUser(tdb.db, { role: "administrator" });
 		let calls = 0;

@@ -2083,12 +2083,14 @@ files:
     [ "$(stat -c %U "$home")" = "$user" ] || exit 0
 
     version=$(head -n 1 /etc/portikus-image-version 2>/dev/null || true)
+    # sh has no pipefail: read it first, so a failure cannot write an empty list.
+    manual=$(apt-mark showmanual)
 
     # After a rebuild the list still names the old image until the student
     # dismisses the reinstall note, so an apt run then keeps that header and
     # adds to the old list rather than wiping the record of what to put back.
     # shellcheck disable=SC2016 # the inner script expands its own arguments
-    apt-mark showmanual | LC_ALL=C sort -u | LC_ALL=C comm -23 - "$image_list" \
+    printf '%s\n' "$manual" | LC_ALL=C sort -u | LC_ALL=C comm -23 - "$image_list" \
       | runuser -u "$user" -- sh -c '
       set -eu
       dir="$1/.portikus"
@@ -2519,7 +2521,9 @@ actions:
     set -eux
 
     mkdir -p /usr/share/portikus
-    apt-mark showmanual | LC_ALL=C sort -u > /usr/share/portikus/image-packages.txt
+    # sh has no pipefail: read it first, so a failure stops the build.
+    manual=$(apt-mark showmanual)
+    printf '%s\n' "$manual" | LC_ALL=C sort -u > /usr/share/portikus/image-packages.txt
 
 mappings:
   architecture_map: debian

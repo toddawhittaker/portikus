@@ -39,8 +39,15 @@
       {{ (image_builder_marker.content | default('') | b64decode | trim)
          if image_builder_marker.content is defined else '' }}
 
+# The marker can outlive the binary, so the binary is checked too.
+- name: Look for the distrobuilder binary
+  ansible.builtin.stat:
+    path: /usr/local/bin/distrobuilder
+    get_checksum: false
+  register: image_builder_binary
+
 - name: Build distrobuilder at the pinned commit
-  when: image_builder_installed_commit != image_builder_distrobuilder_commit
+  when: image_builder_installed_commit != image_builder_distrobuilder_commit or not image_builder_binary.stat.exists
   block:
     - name: Clone distrobuilder at the pinned commit
       ansible.builtin.git:
