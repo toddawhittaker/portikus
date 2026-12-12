@@ -85,6 +85,27 @@ class OperationReply {
 	}
 }
 
+/**
+ * For tests only: the workspaces that hold the long-operation slot right
+ * now. Read-only; a test fixture that reuses workspace IDs checks that none
+ * of its workspaces are left holding it.
+ */
+export function heldLongOperationIdsForTests(): string[] {
+	return [...longOperations];
+}
+
+/**
+ * For tests only: drop a finished operation's record, which this module
+ * keeps for five minutes. A test fixture that reuses workspace IDs calls it
+ * so the next case does not read the last case's record. A running
+ * operation is left alone, and so is reported by the fixture's check.
+ */
+export function forgetFinishedOperationForTests(workspaceId: string): void {
+	if (operations.get(workspaceId)?.operation.state !== "running") {
+		operations.delete(workspaceId);
+	}
+}
+
 /** The workspace's current or most recent operation, or null. */
 export function currentOperation(workspaceId: string): ProjectOperation | null {
 	return operations.get(workspaceId)?.operation ?? null;

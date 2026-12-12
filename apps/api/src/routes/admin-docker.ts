@@ -31,7 +31,13 @@ import type { ServerDeps } from "../deps.js";
 import { insertJob, type JobRow, matchedImages, readMatch } from "../docker/seed.js";
 import { parseOr400, sendError } from "../http.js";
 import { imagesDirOf } from "../image/release-notices.js";
-import { readJson, writeRequestFile } from "../job-files.js";
+import {
+	type RootJobRequest,
+	type RootJobSubmit,
+	readJson,
+	submitRootJob,
+	type WriteLock,
+} from "../job-files.js";
 
 const adminOnly = { preHandler: requireRole("administrator") };
 
@@ -122,26 +128,6 @@ function jobView(row: JobRow): SeedJob {
 }
 
 /**
- * Write one request for the root cache helper. Mode 0600 because a
- * credential request carries the token.
- */
-async function writeRegistryRequest(
-	dir: string,
-	requestedBy: string,
-	request: RegistryJobRequest,
-): Promise<string> {
-	const id = randomUUID();
-	const file: RegistryJobRequestFile = {
-		id,
-		requestedAt: new Date().toISOString(),
-		requestedBy,
-		request,
-	};
-	await writeRequestFile(dir, file, 0o600);
-	return id;
-}
-
-/**
  * The Docker admin tab's routes: cache settings and the Hub
  * credential through the root helper's request files, the seed list and
  * rebuild jobs through the database and the worker, and the aggregate usage
@@ -150,7 +136,7 @@ async function writeRegistryRequest(
  */
 export function registerAdminDockerRoutes(
 	app: FastifyInstance,
-	{ db, config }: ServerDeps,
+	{ db, config, logger }: ServerDeps,
 ): void {
 	const jobsDir = config.REGISTRY_JOBS_DIR;
 	const imagesDir = config.IMAGE_JOBS_DIR ? imagesDirOf(config.IMAGE_JOBS_DIR) : null;
@@ -165,14 +151,70 @@ export function registerAdminDockerRoutes(
 		actor: string,
 		action: string,
 		metadata: Record<string, unknown>,
+		result: "ok" | "failed" = "ok",
 	): Promise<void> {
 		await recordAudit(db, {
 			actor: `user:${actor}`,
 			target: "docker",
 			action,
-			result: "ok",
+			result,
 			metadata: metadata,
 		});
+	}
+
+	const lock: WriteLock = { held: false };
+
+	function busy(reply: FastifyReply): FastifyReply {
+		return sendError(
+			reply,
+			409,
+			"BUSY",
+			"Another Docker change is being saved. Try again in a moment.",
+		);
+	}
+
+	/** One request for the root cache helper; 0600 because a credential request carries the token. */
+	function registryRequest(
+		actor: string,
+		request: RegistryJobRequest,
+		action: string,
+		metadata: Record<string, unknown>,
+	): RootJobRequest {
+		const id = randomUUID();
+		const file: RegistryJobRequestFile = {
+			id,
+			requestedAt: new Date().toISOString(),
+			requestedBy: actor,
+			request,
+		};
+		return {
+			file,
+			mode: 0o600,
+			audit: {
+				actor: `user:${actor}`,
+				target: "docker",
+				action,
+				result: "ok",
+				// The request ID pairs this row with a failed one (SPEC.md section 24.11).
+				metadata: { ...metadata, requestId: id },
+			},
+			// Under the same request ID, so the row above is not read as a request that ran.
+			failedMetadata: { requestId: id },
+			logFailedAudit: (e) =>
+				logger.error({ err: e }, "could not audit a failed Docker request"),
+		};
+	}
+
+	/** Queue one helper request under the write lock. */
+	function submit(
+		reply: FastifyReply,
+		dir: string,
+		job: Pick<
+			RootJobSubmit<FastifyReply, RootJobRequest, never>,
+			"prepare" | "onError" | "done"
+		>,
+	): Promise<FastifyReply> {
+		return submitRootJob({ db, dir, lock, locked: () => busy(reply), ...job });
 	}
 
 	app.get("/admin/docker", adminOnly, async (_request, reply) => {
@@ -208,43 +250,51 @@ export function registerAdminDockerRoutes(
 			"Invalid Docker settings.",
 		);
 		if (!body) return reply;
-		const before = await readSettings(db);
-		const after = {
-			ghcrEnabled: body.ghcrEnabled ?? before.ghcrEnabled,
-			seedMaxGiB: body.seedMaxGiB ?? before.seedMaxGiB,
-		};
-		const updated = await db
-			.updateTable("settings")
-			.set({
-				docker_ghcr_enabled: after.ghcrEnabled,
-				docker_seed_max_gib: after.seedMaxGiB,
-			})
-			.where("id", "=", 1)
-			.executeTakeFirst();
-		if (Number(updated.numUpdatedRows) === 0) return notReady(reply);
-		// Written only once the switch is saved, so the helper never acts on
-		// a change that was rolled back. If this write fails the switch goes
-		// back, so the page never shows a state the helper was not asked for.
-		if (before.ghcrEnabled !== after.ghcrEnabled) {
-			try {
-				await writeRegistryRequest(jobsDir, admin.id, {
-					kind: "set-ghcr",
-					enabled: after.ghcrEnabled,
-				});
-			} catch (error) {
+		let before: DockerSettings;
+		return submit(reply, jobsDir, {
+			prepare: async () => {
+				before = await readSettings(db);
+				const after = {
+					ghcrEnabled: body.ghcrEnabled ?? before.ghcrEnabled,
+					seedMaxGiB: body.seedMaxGiB ?? before.seedMaxGiB,
+				};
+				const updated = await db
+					.updateTable("settings")
+					.set({
+						docker_ghcr_enabled: after.ghcrEnabled,
+						docker_seed_max_gib: after.seedMaxGiB,
+					})
+					.where("id", "=", 1)
+					.executeTakeFirst();
+				if (Number(updated.numUpdatedRows) === 0) return { stop: notReady(reply) };
+				const change = {
+					from: { ghcrEnabled: before.ghcrEnabled, seedMaxGiB: before.seedMaxGiB },
+					to: after,
+				};
+				if (before.ghcrEnabled === after.ghcrEnabled) {
+					await audit(admin.id, "docker.settings_changed", change);
+					return { stop: reply.status(204).send() };
+				}
+				// The helper is asked only once the switch is saved, so it never acts
+				// on a change that was rolled back.
+				return registryRequest(
+					admin.id,
+					{ kind: "set-ghcr", enabled: after.ghcrEnabled },
+					"docker.settings_changed",
+					change,
+				);
+			},
+			// If the audit row or the request cannot be written the switch goes
+			// back, so the page never shows a state the helper was not asked for.
+			onError: async () => {
 				await db
 					.updateTable("settings")
 					.set({ docker_ghcr_enabled: before.ghcrEnabled })
 					.where("id", "=", 1)
 					.execute();
-				throw error;
-			}
-		}
-		await audit(admin.id, "docker.settings_changed", {
-			from: { ghcrEnabled: before.ghcrEnabled, seedMaxGiB: before.seedMaxGiB },
-			to: after,
+			},
+			done: () => reply.status(204).send(),
 		});
-		return reply.status(204).send();
 	});
 
 	app.put("/admin/docker/hub-credential", adminOnly, async (request, reply) => {
@@ -260,21 +310,35 @@ export function registerAdminDockerRoutes(
 				"Enter a Docker Hub username and access token.",
 			);
 		}
-		await writeRegistryRequest(jobsDir, admin.id, {
-			kind: "set-hub-credential",
-			username: body.data.username,
-			token: body.data.token,
+		return submit(reply, jobsDir, {
+			prepare: async () =>
+				registryRequest(
+					admin.id,
+					{
+						kind: "set-hub-credential",
+						username: body.data.username,
+						token: body.data.token,
+					},
+					"docker.hub_credential",
+					{ change: "set" },
+				),
+			done: () => reply.status(204).send(),
 		});
-		await audit(admin.id, "docker.hub_credential", { change: "set" });
-		return reply.status(204).send();
 	});
 
 	app.delete("/admin/docker/hub-credential", adminOnly, async (request, reply) => {
 		if (off(reply) || !jobsDir) return;
 		const admin = requireUser(request);
-		await writeRegistryRequest(jobsDir, admin.id, { kind: "remove-hub-credential" });
-		await audit(admin.id, "docker.hub_credential", { change: "cleared" });
-		return reply.status(204).send();
+		return submit(reply, jobsDir, {
+			prepare: async () =>
+				registryRequest(
+					admin.id,
+					{ kind: "remove-hub-credential" },
+					"docker.hub_credential",
+					{ change: "cleared" },
+				),
+			done: () => reply.status(204).send(),
+		});
 	});
 
 	app.post("/admin/docker/cache/clear", adminOnly, async (request, reply) => {
@@ -289,9 +353,16 @@ export function registerAdminDockerRoutes(
 				"The pull cache is off, so there is nothing to clear.",
 			);
 		}
-		const id = await writeRegistryRequest(jobsDir, admin.id, { kind: "clear" });
-		await audit(admin.id, "docker.cache_clear_requested", { requestId: id });
-		return reply.status(202).send();
+		return submit(reply, jobsDir, {
+			prepare: async () =>
+				registryRequest(
+					admin.id,
+					{ kind: "clear" },
+					"docker.cache_clear_requested",
+					{},
+				),
+			done: () => reply.status(202).send(),
+		});
 	});
 
 	app.put("/admin/docker/seed/images", adminOnly, async (request, reply) => {

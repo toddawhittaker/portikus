@@ -3,6 +3,7 @@ import {
 	type AgentRecoveryAside,
 	type AgentRecoveryDiffQuery,
 	GitDiff,
+	MAX_DIFF_REPLY_BYTES,
 	ProjectPath,
 	RECOVERY_ASIDE_PREFIX,
 	RECOVERY_DIFF_TIMEOUT_MS,
@@ -516,7 +517,7 @@ export function registerRecoveryRoutes(
 			}
 			return sendAgentError(reply, failure);
 		}
-		const parsed = GitDiff.safeParse(await readJson(response));
+		const parsed = GitDiff.safeParse(await readJson(response, MAX_DIFF_REPLY_BYTES));
 		if (!parsed.success) {
 			// Only where the answer went wrong; the values are student content.
 			request.log.error(

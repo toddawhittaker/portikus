@@ -36,6 +36,7 @@ import {
 import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { createLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
+import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import type { PreflightNet } from "../certificate/preflight.js";
@@ -396,6 +397,30 @@ dbDescribe("POST /admin/certificate/jobs", () => {
 		const res = await send(carol, "POST", "/admin/certificate/jobs", { kind: "check" });
 		expect(res.statusCode).toBe(202);
 		expect(await requestFiles()).toEqual([`request-${res.json().id}.json`]);
+	});
+
+	test("a second request while one is being written is refused, and nothing more is queued", async () => {
+		// Hold the first request inside its audit insert for a moment.
+		await sql`create or replace function slow_audit() returns trigger language plpgsql as $$
+			begin perform pg_sleep(0.6); return new; end $$`.execute(testDb.db);
+		await sql`create trigger slow_audit before insert on audit_events
+			for each row when (new.action = 'certificate.job_requested')
+			execute function slow_audit()`.execute(testDb.db);
+		try {
+			const results = await Promise.all([
+				send(carol, "POST", "/admin/certificate/jobs", { kind: "check" }),
+				(async () => {
+					await new Promise((r) => setTimeout(r, 200));
+					return send(carol, "POST", "/admin/certificate/jobs", { kind: "check" });
+				})(),
+			]);
+			expect(results.map((r) => r.statusCode)).toEqual([202, 409]);
+			expect(results[1]?.json().code).toBe("CERTIFICATE_JOB_BUSY");
+			expect(await requestFiles()).toHaveLength(1);
+		} finally {
+			await sql`drop trigger if exists slow_audit on audit_events`.execute(testDb.db);
+			await sql`drop function if exists slow_audit()`.execute(testDb.db);
+		}
 	});
 
 	test("refuses a second job while one waits or runs", async () => {

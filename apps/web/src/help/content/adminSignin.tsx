@@ -68,6 +68,17 @@ export const SIGNIN_TOPIC: HelpPart["topics"][number] = {
 				change is written to the audit log. Students see it the next time they load the
 				page or return to the window.
 			</p>
+			<p>
+				Each course's row also has <strong>Close</strong>, or <strong>Reopen</strong>{" "}
+				once it is closed. Both ask you to confirm, with <strong>Close course</strong>{" "}
+				or <strong>Reopen course</strong>. Closing ends the course's live help, stops
+				new shares and live help for it and stops its daily roster sync. Instructors
+				keep the roster, history and existing shares. A student whose every course is
+				closed gets the <strong>Your course has ended</strong> page, which only
+				downloads their projects; one who is also in an open course keeps normal access.
+				Reopening restores everything. Both are written to the audit log. The course's
+				instructor can do the same from the Course page.
+			</p>
 		</>
 	),
 };

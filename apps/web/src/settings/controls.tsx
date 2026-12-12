@@ -222,7 +222,7 @@ export function RangeField({
 					ref={input}
 					id={id}
 					type="range"
-					className="pk-range pk-focus-ring"
+					className="pk-slider pk-focus-ring"
 					min={min}
 					max={max}
 					step={step}
@@ -230,7 +230,7 @@ export function RangeField({
 					// The unfilled part of the track is drawn from this (settings.css).
 					style={
 						{
-							"--pk-range-fill": `${((shown - min) / (max - min)) * 100}%`,
+							"--pk-slider-fill": `${((shown - min) / (max - min)) * 100}%`,
 						} as CSSProperties
 					}
 					aria-describedby={`${id}-hint`}

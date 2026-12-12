@@ -4,11 +4,10 @@
  * The SPEC 15.5 defaults come first and `.workspaceignore` adds to them in
  * `.gitignore` syntax, so `!dist/` there brings `dist/` back.
  */
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULT_RECOVERY_EXCLUDES, WORKSPACEIGNORE_FILE } from "@portikus/contracts";
 import ignore from "ignore";
+import { readBounded } from "./bounded-read.js";
 
 /** A larger `.workspaceignore` is not read; the defaults still apply. */
 export const WORKSPACEIGNORE_LIMIT = 64 * 1024;
@@ -36,22 +35,10 @@ export async function loadRecoveryMatcher(
 	const path = join(projectPath, WORKSPACEIGNORE_FILE);
 	let text = "";
 	try {
-		// O_NOFOLLOW refuses a symlink at open time, and O_NONBLOCK keeps a
-		// FIFO planted under this name from hanging the open.
-		const handle = await open(
-			path,
-			constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-		);
-		try {
-			const info = await handle.stat();
-			if (info.isFile() && info.size <= WORKSPACEIGNORE_LIMIT) {
-				text = await handle.readFile("utf8");
-			}
-		} finally {
-			await handle.close();
-		}
+		const read = await readBounded(path, WORKSPACEIGNORE_LIMIT, { noFollow: true });
+		if (read.status === "ok") text = read.bytes.toString("utf8");
 	} catch {
-		// No file, or a link: the defaults alone.
+		// No file: the defaults alone.
 	}
 	return recoveryMatcher(text);
 }

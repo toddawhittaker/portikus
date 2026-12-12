@@ -13,14 +13,16 @@ This note records how Portikus behaves with many students working at once, and w
 
 ## Method
 
-`make load-test TOFU_ENV=rehearsal-libvirt N=25` runs `infra/tests/load-test.sh`, which:
+`make load-test TOFU_ENV=rehearsal-libvirt N=25` runs `infra/tests/load-test.sh`, which creates N workspaces. The last of them turns abusive in the final phase, so N is the class size plus one: to size a run for 25 students beside an abusive workspace, use N=26. N must be at least 2 (one abusive workspace and one student beside it).
+
+It:
 
 1. Refuses to start on the retired pilot VM, while Ansible is converging the VM, while a restore or rebuild is running against it, or when the VM lacks memory or thin-pool space for N workspaces (the capacity preflight).
 2. Creates N student users directly in the database, each with a session. This is the same approach as the security suite. The users sit under their own issuer, `urn:portikus:loadtest`, so they can never collide with real accounts.
 3. Copies the driver (`infra/tests/load/*.mjs`) to the VM and runs it there with the VM's own Node. The driver talks to the VM's Caddy on loopback, so every request goes through the real edge, and preview hosts never resolve to a live site.
 4. Deletes, on any exit, the users it recorded, the workspaces they own, and those workspaces' Incus instances and volumes. Nothing else is touched. `SWEEP=1` removes the leftovers of a run that was killed outright.
 
-The driver has three phases:
+The driver has four phases:
 
 - **Create.** It creates all N workspaces at the same moment, as a class does on its first day, and waits for each to finish provisioning.
 - **Start.** It opens the workspaces spread evenly over 48 seconds, the way a browser does: a presence socket, then a terminal. A start is timed from opening the socket until a terminal can be made. That is SPEC.md's "ready for browser connection". Each simulated student then:
@@ -37,6 +39,7 @@ The driver has three phases:
   - edits the last line of each code file, alternating between a line with an error and one without, then times a completion after a dot and the new diagnostics.
 
   Each student also makes a recovery point every 5 minutes. The driver checks `/health` every 2 seconds.
+- **Noisy neighbour** (SPEC.md section 25.2). It runs after the steady phase, for 10 minutes by default (`LOAD_NOISY_SECONDS`; 0 skips it). The last workspace, one of the N, stops behaving like a student: it floods its own sockets, files, disk and messages within its quotas, and writes about 3 GiB of data, which the capacity preflight counts. Meanwhile 200 slow anonymous connections (`LOAD_SLOW_CLIENTS`) hold the edge. The other N-1 students keep working, and each one, every 15 seconds (`LOAD_PROBE_SECONDS`), signs in, saves a file and opens a terminal. Each of the three must finish within 5 seconds, the API's memory must stay at or below 75 percent of its limit, and after the abuse stops and a 30-second drain, no more than 1 MiB may still be queued in the API's sockets. A breach fails the run (and the nightly rehearsal). The nightly run uses N=5: four students and the abusive workspace.
 
 It samples the VM every 15 seconds from `/proc` and the cgroup tree. That gives memory and CPU for each workspace, each control-plane service, and the whole VM, and the resident memory of each language server, found by its command line inside the workspace's cgroup. The thin-pool footprint is the pool's growth over the run.
 

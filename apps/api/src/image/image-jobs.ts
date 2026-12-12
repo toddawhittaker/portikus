@@ -11,9 +11,13 @@ import {
 	newerCodingAgent,
 	type PublishedReleasesFile,
 } from "@portikus/contracts";
-import { type Database, recordAudit } from "@portikus/db";
-import type { Kysely } from "kysely";
-import { listDir, readJson, writeRequestFile } from "../job-files.js";
+import type { Logger } from "@portikus/observability";
+import {
+	listDir,
+	type RootJobRequest,
+	readJson,
+	type WriteLock,
+} from "../job-files.js";
 
 const REQUEST_FILE = /^request-([0-9a-f-]{36})\.json$/;
 
@@ -21,7 +25,7 @@ const REQUEST_FILE = /^request-([0-9a-f-]{36})\.json$/;
  * Held while a request file is checked for and written. The route and the
  * nightly agents update share it, and the API is one process.
  */
-export const imageJobLock = { held: false };
+export const imageJobLock: WriteLock = { held: false };
 
 /** A request the job has not taken yet. */
 function queuedView(file: ImageJobRequestFile): ImageJobView {
@@ -104,31 +108,36 @@ export function newerCodingAgentsOf(
 }
 
 /**
- * Write one request file and its `image.job_requested` row. The caller holds
- * `imageJobLock` and has checked that no job waits or runs.
+ * The request file of one image job and its `image.job_requested` rows,
+ * for `submitRootJob` under `imageJobLock`.
  */
-export async function queueImageJob(
-	db: Kysely<Database>,
-	jobsDir: string,
+export function imageJobRequest(
 	request: ImageJobRequest,
 	requestedBy: string,
-): Promise<ImageJobView> {
+	log: Pick<Logger, "error">,
+): RootJobRequest & { view: ImageJobView } {
 	const file: ImageJobRequestFile = {
 		id: randomUUID(),
 		requestedAt: new Date().toISOString(),
 		requestedBy,
 		request,
 	};
-	await writeRequestFile(jobsDir, file, 0o640);
-	await recordAudit(db, {
-		actor:
-			requestedBy === IMAGE_JOB_SYSTEM_REQUESTER
-				? IMAGE_JOB_SYSTEM_REQUESTER
-				: `user:${requestedBy}`,
-		target: file.id,
-		action: "image.job_requested",
-		result: "ok",
-		metadata: request,
-	});
-	return queuedView(file);
+	return {
+		file,
+		mode: 0o640,
+		audit: {
+			actor:
+				requestedBy === IMAGE_JOB_SYSTEM_REQUESTER
+					? IMAGE_JOB_SYSTEM_REQUESTER
+					: `user:${requestedBy}`,
+			target: file.id,
+			action: "image.job_requested",
+			result: "ok",
+			metadata: request,
+		},
+		failedMetadata: { kind: request.kind },
+		logFailedAudit: (e) =>
+			log.error({ err: e }, "could not audit a failed image job request"),
+		view: queuedView(file),
+	};
 }

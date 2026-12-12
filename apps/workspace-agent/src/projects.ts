@@ -1,11 +1,9 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { constants } from "node:fs";
 import {
 	access,
 	type FileHandle,
 	mkdir,
-	open,
 	readdir,
 	readlink,
 	rename,
@@ -22,6 +20,7 @@ import {
 } from "@portikus/contracts";
 import { errorMessage } from "@portikus/observability";
 import { emptyDirectory, removeTree } from "./beneath.js";
+import { readBounded } from "./bounded-read.js";
 import { AgentFailure, errorCode, gitFailure, saysNoSpace } from "./errors.js";
 import { isDirectory } from "./fs-helpers.js";
 import { runGit } from "./git-runner.js";
@@ -259,23 +258,13 @@ async function readSmallFile(
 	dir: FileHandle,
 	name: string,
 ): Promise<string | undefined> {
-	let handle: FileHandle;
 	try {
-		handle = await open(
-			fdPath(dir, name),
-			constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-		);
+		const read = await readBounded(fdPath(dir, name), NAME_FILE_LIMIT, {
+			noFollow: true,
+		});
+		return read.status === "ok" ? read.bytes.toString("utf8") : undefined;
 	} catch {
 		return undefined;
-	}
-	try {
-		const info = await handle.stat();
-		if (!info.isFile() || info.size > NAME_FILE_LIMIT) return undefined;
-		return await handle.readFile("utf8");
-	} catch {
-		return undefined;
-	} finally {
-		await handle.close();
 	}
 }
 
@@ -452,10 +441,9 @@ export async function duplicateProject(
 			if (saysNoSpace(message)) {
 				throw new AgentFailure("STORAGE_FULL", "no space left in the home folder");
 			}
-			throw new AgentFailure(
-				"GIT_FAILED",
-				`could not duplicate the project: ${message}`,
-			);
+			// cp's stderr names student paths, so only a fixed message goes on
+			// (SPEC.md §24.8, STACK.md §15).
+			throw new AgentFailure("COPY_FAILED", "could not copy the project");
 		}
 		const copy = await openDirAt(project.root, to);
 		try {

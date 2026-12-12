@@ -1,6 +1,6 @@
 # 0066. Course profiles hide, stored on the LTI course
 
-- **Status**: Accepted (Epic 52)
+- **Status**: Accepted (Epic 52). Decision 6's `settings.code_help_enabled` switch is superseded by ADR 0067, which replaced the column with `code_help_languages`.
 - **Date**: 2026-10-20
 - **References**: SPEC.md sections 5.2, 8.7, 20.1, 24.11 and 26; VISION.md "Developer experience"; ADR 0057; issue #1246
 
@@ -41,3 +41,5 @@ The choice belongs to a course, and a student may be in several.
 - Rejected: a profile per user (the instructor, not the student, should choose),
   per-feature switches (more settings than any course needs), and blocking
   tools (a larger change to the image and the egress rules than the need).
+
+**Amended 2026-12-11:** decision 6's boolean `settings.code_help_enabled` no longer exists. ADR 0067 (migration 0051) replaced it with `settings.code_help_languages`; it is still separate from the profile, and the profile does not change it.

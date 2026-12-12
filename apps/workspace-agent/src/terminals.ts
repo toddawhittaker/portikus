@@ -1,5 +1,4 @@
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import type { WebSocket } from "@fastify/websocket";
 import {
 	type AgentTerminalsExit,
@@ -12,6 +11,7 @@ import { errorMessage } from "@portikus/observability";
 import type { FastifyBaseLogger } from "fastify";
 import { type IPty, spawn } from "node-pty";
 import { type Hold, holdWhileBackedUp } from "./backpressure.js";
+import { readBounded } from "./bounded-read.js";
 import { type PaneWatcher, watchPanes } from "./cwd.js";
 import { AgentFailure } from "./errors.js";
 import { studentEnv } from "./student-env.js";
@@ -91,6 +91,9 @@ export interface AttachOptions {
 /** Where the terminals unit records how it last stopped (SPEC.md §9.7). */
 const TERMINALS_EXIT_PATH = "/run/portikus-terminals/last-exit";
 
+/** The longest plain result word, one byte shorter than a record that may go on. */
+const TERMINALS_EXIT_MAX_BYTES = 63;
+
 /**
  * The terminals unit's last stop: systemd's `$SERVICE_RESULT` and the time
  * the record was written. Null when there is none, as on older images. The
@@ -100,26 +103,18 @@ const TERMINALS_EXIT_PATH = "/run/portikus-terminals/last-exit";
 export async function readTerminalsExit(
 	path: string = TERMINALS_EXIT_PATH,
 ): Promise<AgentTerminalsExit["exit"]> {
-	let handle: Awaited<ReturnType<typeof open>> | undefined;
 	try {
-		// No symlink, no FIFO that blocks, and never more than a result word.
-		handle = await open(
-			path,
-			constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-		);
-		const info = await handle.stat();
-		if (!info.isFile()) return null;
-		const buffer = Buffer.alloc(64);
-		const { bytesRead } = await handle.read(buffer, 0, 64, 0);
-		// A full buffer means the record may go on: not a plain result word.
-		if (bytesRead === buffer.length) return null;
-		const result = buffer.subarray(0, bytesRead).toString("utf8").trim();
+		// No symlink, no FIFO that blocks, and never more than a result word:
+		// a record of 64 bytes or more may go on, so it is not one.
+		const read = await readBounded(path, TERMINALS_EXIT_MAX_BYTES, {
+			noFollow: true,
+		});
+		if (read.status !== "ok") return null;
+		const result = read.bytes.toString("utf8").trim();
 		if (!/^[a-z][a-z-]{0,62}$/.test(result)) return null;
-		return { result, at: info.mtime.toISOString() };
+		return { result, at: (await lstat(path)).mtime.toISOString() };
 	} catch {
 		return null;
-	} finally {
-		await handle?.close();
 	}
 }
 
@@ -237,10 +232,17 @@ export class TerminalRegistry {
 		// tall as the screen tmux is about to repaint over them, or the
 		// repaint erases the newest history. The browser's first resize can
 		// arrive before the PTY exists, and it wins when it does.
-		const cols = attachment.pendingResize?.cols ?? options.cols ?? DEFAULT_COLS;
-		const rows = attachment.pendingResize?.rows ?? options.rows ?? DEFAULT_ROWS;
+		const early = attachment.pendingResize;
+		const cols = early?.cols ?? options.cols ?? DEFAULT_COLS;
+		const rows = early?.rows ?? options.rows ?? DEFAULT_ROWS;
 		// A helper sees only the current screen and what follows (SPEC.md §9.7).
 		if (!options.mode) await this.sendHistory(id, socket, rows);
+		// The browser sends its size straight after connecting, so it often
+		// lands during the capture. The PTY still starts at the size the
+		// history was padded for, and the newest size is applied once it
+		// exists, through the same path as any later resize.
+		const late = attachment.pendingResize === early ? null : attachment.pendingResize;
+		attachment.pendingResize = null;
 
 		// Check again: the capture is another await, and a PTY started for an
 		// attachment that has already been forgotten would never be killed.
@@ -249,7 +251,7 @@ export class TerminalRegistry {
 		// The size in the connect URL may come from a pane that was hidden or
 		// still settling, so it does not size the window until the browser
 		// sends a measured size (SPEC.md §9.7).
-		const waitForSize = !options.mode && attachment.pendingResize === null;
+		const waitForSize = !options.mode && early === null;
 		attachment.sized = !waitForSize;
 		if (!waitForSize && !options.mode) this.claimers.set(id, attachment);
 		const pty = this.spawnPty(
@@ -263,13 +265,16 @@ export class TerminalRegistry {
 				env: { ...studentEnv(), TERM: "xterm-256color" },
 			},
 		);
-		attachment.pendingResize = null;
 
 		attachment.pty = pty;
 		this.log.debug(
 			{ terminalId: id, pid: pty.pid, cols: pty.cols, rows: pty.rows },
 			"pty spawned",
 		);
+		if (late) {
+			if (options.mode) this.resizeHelper(attachment, late.cols, late.rows);
+			else this.onResize(attachment, late.cols, late.rows);
+		}
 
 		// tmux is only ready to accept input once it has drawn something, so
 		// release the queue on the first output or on the timer.

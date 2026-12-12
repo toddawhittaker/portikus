@@ -3,6 +3,7 @@ import {
 	GitRef,
 	GitStatus,
 	GitStatusQuery,
+	MAX_DIFF_REPLY_BYTES,
 	MAX_SEARCH_MATCHES,
 	ProjectPath,
 	SEARCH_TIMEOUT_MS,
@@ -93,6 +94,8 @@ export function registerGitSearchRoutes(app: FastifyInstance, deps: ServerDeps):
 			agentUrl(scope.slug, "git/diff", params),
 			GitDiff,
 			AbortSignal.timeout(GIT_DIFF_BUDGET_MS),
+			undefined,
+			MAX_DIFF_REPLY_BYTES,
 		);
 	});
 
@@ -146,6 +149,8 @@ export function registerGitSearchRoutes(app: FastifyInstance, deps: ServerDeps):
 			agentUrl(scope.slug, "baseline-diff", { object, path }),
 			GitDiff,
 			AbortSignal.timeout(GIT_DIFF_BUDGET_MS),
+			undefined,
+			MAX_DIFF_REPLY_BYTES,
 		);
 	});
 

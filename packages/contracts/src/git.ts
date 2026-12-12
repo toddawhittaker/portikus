@@ -96,6 +96,13 @@ export const MAX_GIT_ENTRIES = 5000;
 export const MAX_DIFF_SIDE_BYTES = 1024 * 1024;
 
 /**
+ * Most bytes the control plane reads from an agent's diff reply: both sides at
+ * the side limit, plus room for the status, flags, paths and JSON framing
+ * (SPEC.md §12.6, §24.6). Every other agent reply keeps the smaller default.
+ */
+export const MAX_DIFF_REPLY_BYTES = 2 * MAX_DIFF_SIDE_BYTES + 64 * 1024;
+
+/**
  * How long one git command may run in the agent (SPEC.md §12.1). The control
  * plane budgets its own waits from this, so the two never disagree.
  */

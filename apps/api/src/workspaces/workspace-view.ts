@@ -2,32 +2,22 @@ import { type ApiConfig, STATE_VERIFIED_WITHIN_MS } from "@portikus/config";
 import {
 	type AuthUser,
 	DEFAULT_KEEP_RUNNING_MAX_HOURS,
-	type GuardConfig,
 	idleLift,
 	incusMbit,
 	keepRunningMaxHours,
-	type QuotaConfig,
 	type Workspace,
-	type WorkspaceLimits,
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import { type Kysely, type Selectable, sql } from "kysely";
-
-/** Parse a jsonb value that may arrive as text. */
-export function fromJson<T>(value: unknown): T | null {
-	if (value === null || value === undefined) return null;
-	return (typeof value === "string" ? JSON.parse(value) : value) as T;
-}
 
 /**
  * The throttle numbers the student is shown, never the allowance string,
  * with when it lifts on its own from the settings row.
  */
 function toStudentThrottle(
-	value: unknown,
+	raw: WorkspaceRow["cpu_throttle"],
 	lift: { minutes: number; percent: number } | null,
 ): Workspace["cpuThrottle"] {
-	const raw = fromJson<NonNullable<Workspace["cpuThrottle"]>>(value);
 	if (!raw) return null;
 	return {
 		at: raw.at,
@@ -44,8 +34,7 @@ function toStudentThrottle(
 }
 
 /** The memory flag's numbers (ADR 0032). */
-function toMemoryFlag(value: unknown): Workspace["memoryFlag"] {
-	const raw = fromJson<NonNullable<Workspace["memoryFlag"]>>(value);
+function toMemoryFlag(raw: WorkspaceRow["memory_flag"]): Workspace["memoryFlag"] {
 	if (!raw) return null;
 	return {
 		at: raw.at,
@@ -110,7 +99,7 @@ export function effectiveNetworkMbit(
 	row: Pick<WorkspaceRow, "limits_config">,
 	siteNetworkMbit: number | null,
 ): number | null {
-	return fromJson<WorkspaceLimits>(row.limits_config)?.networkMbit ?? siteNetworkMbit;
+	return row.limits_config?.networkMbit ?? siteNetworkMbit;
 }
 
 /** Map a workspaces row to the Workspace contract shape. */
@@ -135,7 +124,7 @@ export function toWorkspace(
 		desiredState: row.desired_state,
 		incusInstanceName: row.incus_instance_name,
 		imageVersion: row.image_version,
-		quotaConfig: fromJson<QuotaConfig>(row.quota_config) ?? {
+		quotaConfig: row.quota_config ?? {
 			homeGiB: config.WORKSPACE_HOME_SIZE_GIB,
 			dockerGiB: config.WORKSPACE_DOCKER_SIZE_GIB,
 			recoveryGiB: config.WORKSPACE_RECOVERY_SIZE_GIB,
@@ -155,7 +144,7 @@ export function toWorkspace(
 		// No settings row yet means nothing has capped holds; use the column default.
 		keepRunningMaxHours: keepRunningMaxHours(
 			settings?.keep_running_max_hours ?? DEFAULT_KEEP_RUNNING_MAX_HOURS,
-			fromJson<GuardConfig>(row.guard_config),
+			row.guard_config,
 		),
 		stateVerified,
 		networkMbit: effectiveNetworkMbit(row, siteNetworkMbit),

@@ -28,6 +28,7 @@ import {
 	fakeKey,
 	startFakeBackupKey,
 } from "../testing/fake-backup-key.js";
+import { prepareMatrix, type WithWorld } from "../testing/matrix-fixture.js";
 import { PAYLOADS, QUERIES } from "../testing/matrix-samples.js";
 import {
 	buildMatrixWorld,
@@ -215,24 +216,26 @@ const PIXEL_PNG = Buffer.from(
 	"base64",
 );
 
+let runSeeded: WithWorld<World>;
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let agent: FakeAgent;
+let activeAgent: FakeAgent;
 /** The root backup key helper of an apt-installed server (ADR 0044). */
 let keyHelper: FakeBackupKey;
 let keyDir: string;
 const MATRIX_KEY = fakeKey("matrix server");
-/** A recovery point of A's project, made fresh with each world. */
+/** A recovery point of A's project. */
 let pointId: string;
-/** A's one kept run of the "lint" check, made fresh with each world. */
+/** A's one kept run of the "lint" check. */
 let checkRunId: string;
-/** A's open live help session with the instructor, made fresh with each world. */
+/** A's open live help session with the instructor. */
 let liveHelpId: string;
 
 /** The people who each own rows of their own in the matrix world. */
 type Person = "a" | "b" | "admin" | "instructor";
 type Staff = "admin" | "instructor";
-/** One row per owner, made fresh with each world, so a 404 means "not yours", never "no such row". */
+/** One row per owner, so a 404 means "not yours", never "no such row". */
 interface OwnedRows {
 	notification: Record<Person, string>;
 	conversation: Record<Staff, string>;
@@ -252,6 +255,13 @@ beforeAll(async () => {
 		identity: MATRIX_KEY.identity,
 		handedOut: null,
 	});
+	runSeeded = await prepareMatrix(
+		testDb,
+		mock.issuer,
+		agent,
+		seedWorld,
+		keyHelper.socketPath,
+	);
 });
 
 afterAll(async () => {
@@ -366,130 +376,126 @@ async function seedOwnedRows(world: MatrixWorld): Promise<OwnedRows> {
 	return { notification, conversation, apiKey };
 }
 
-/** A fresh server and world, so one route's writes cannot reach the next. */
 async function withWorld(
 	run: (app: FastifyInstance, world: World) => Promise<void>,
 ): Promise<void> {
-	await testDb.truncate();
 	keyHelper.setState({ identity: MATRIX_KEY.identity, handedOut: null });
-	const app = buildTestServer(testDb.db, mock.issuer, {
-		AGENT_PORT: agent.port,
-		BACKUP_KEY_SOCKET: keyHelper.socketPath,
+	await runSeeded(async (app, world, current) => {
+		activeAgent = current;
+		await run(app, world);
 	});
-	await app.ready();
-	try {
-		const matrix = await buildMatrixWorld(app, testDb.db, AGENT_TOKEN);
-		const flagged = new CookieJar();
-		await loginAs(app, FLAGGED_MOCK_USER, flagged);
+}
+
+async function seedWorld(app: FastifyInstance): Promise<World> {
+	const matrix = await buildMatrixWorld(app, testDb.db, AGENT_TOKEN);
+	const flagged = new CookieJar();
+	await loginAs(app, FLAGGED_MOCK_USER, flagged);
+	await testDb.db
+		.updateTable("users")
+		.set({
+			must_change_password: true,
+			granted_role: "administrator",
+			role: "administrator",
+		})
+		.where("oidc_subject", "=", FLAGGED_MOCK_USER)
+		.execute();
+	const unaccepted = new CookieJar();
+	await loginAs(app, UNACCEPTED_MOCK_USER, unaccepted);
+	await testDb.db
+		.updateTable("users")
+		.set({
+			acceptable_use_version: null,
+			granted_role: "administrator",
+			role: "administrator",
+		})
+		.where("oidc_subject", "=", UNACCEPTED_MOCK_USER)
+		.execute();
+	// Only an invitation admits a first sign-in (SPEC.md section 24.13).
+	await testDb.db
+		.insertInto("account_invitations")
+		.values({ email: "rita@example.edu", display_name: "rita", role: "student" })
+		.execute();
+	const postCourse = new CookieJar();
+	await loginAs(app, POST_COURSE_MOCK_USER, postCourse);
+	const closedCourse = await insertTestLtiMembership(
+		testDb.db,
+		await userIdOf(POST_COURSE_MOCK_USER),
+		{ contextId: "closed-course" },
+	);
+	await testDb.db
+		.updateTable("lti_contexts")
+		.set({ closed_at: new Date().toISOString() })
+		.where("id", "=", closedCourse)
+		.execute();
+	const world: World = { ...matrix, flagged, unaccepted, postCourse };
+	pointId = crypto.randomUUID();
+	await testDb.db
+		.insertInto("recovery_points")
+		.values({
+			id: pointId,
+			project_id: world.a.projectId,
+			workspace_id: world.a.workspaceId,
+			reason: "manual",
+			created_by: `user:${world.a.userId}`,
+			size_bytes: 1,
+			sha256: "0".repeat(64),
+			fingerprint: "f",
+			// Old enough that "Create recovery point now" is not cooling down.
+			created_at: new Date(Date.now() - 3_600_000).toISOString(),
+			expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+		})
+		.execute();
+	checkRunId = crypto.randomUUID();
+	await testDb.db
+		.insertInto("check_runs")
+		.values({
+			id: checkRunId,
+			project_id: world.a.projectId,
+			check_id: "lint",
+			agent_run_id: "matrix-1",
+			state: "passed",
+			started_at: new Date(Date.now() - 2000).toISOString(),
+			ended_at: new Date(Date.now() - 1000).toISOString(),
+			exit_code: 0,
+		})
+		.execute();
+	// A has shared the project, so every owner route below is shown to
+	// refuse the instructor even while a share is open (ADR 0057).
+	await testDb.db
+		.insertInto("project_shares")
+		.values({
+			project_id: world.a.projectId,
+			course_id: world.courseId,
+			ends_at: new Date(Date.now() + 3_600_000).toISOString(),
+		})
+		.execute();
+	// A has live help open with the instructor too, so the owner routes
+	// still refuse that instructor (ADR 0063).
+	const helper = await testDb.db
+		.selectFrom("users")
+		.select("id")
+		.where("oidc_subject", "=", "ivy")
+		.executeTakeFirstOrThrow();
+	liveHelpId = (
 		await testDb.db
-			.updateTable("users")
-			.set({
-				must_change_password: true,
-				granted_role: "administrator",
-				role: "administrator",
-			})
-			.where("oidc_subject", "=", FLAGGED_MOCK_USER)
-			.execute();
-		const unaccepted = new CookieJar();
-		await loginAs(app, UNACCEPTED_MOCK_USER, unaccepted);
-		await testDb.db
-			.updateTable("users")
-			.set({
-				acceptable_use_version: null,
-				granted_role: "administrator",
-				role: "administrator",
-			})
-			.where("oidc_subject", "=", UNACCEPTED_MOCK_USER)
-			.execute();
-		// Only an invitation admits a first sign-in (SPEC.md section 24.13).
-		await testDb.db
-			.insertInto("account_invitations")
-			.values({ email: "rita@example.edu", display_name: "rita", role: "student" })
-			.execute();
-		const postCourse = new CookieJar();
-		await loginAs(app, POST_COURSE_MOCK_USER, postCourse);
-		const closedCourse = await insertTestLtiMembership(
-			testDb.db,
-			await userIdOf(POST_COURSE_MOCK_USER),
-			{ contextId: "closed-course" },
-		);
-		await testDb.db
-			.updateTable("lti_contexts")
-			.set({ closed_at: new Date().toISOString() })
-			.where("id", "=", closedCourse)
-			.execute();
-		const world: World = { ...matrix, flagged, unaccepted, postCourse };
-		pointId = crypto.randomUUID();
-		await testDb.db
-			.insertInto("recovery_points")
+			.insertInto("live_help_sessions")
 			.values({
-				id: pointId,
-				project_id: world.a.projectId,
 				workspace_id: world.a.workspaceId,
-				reason: "manual",
-				created_by: `user:${world.a.userId}`,
-				size_bytes: 1,
-				sha256: "0".repeat(64),
-				fingerprint: "f",
-				// Old enough that "Create recovery point now" is not cooling down.
-				created_at: new Date(Date.now() - 3_600_000).toISOString(),
-				expires_at: new Date(Date.now() + 86_400_000).toISOString(),
-			})
-			.execute();
-		checkRunId = crypto.randomUUID();
-		await testDb.db
-			.insertInto("check_runs")
-			.values({
-				id: checkRunId,
 				project_id: world.a.projectId,
-				check_id: "lint",
-				agent_run_id: "matrix-1",
-				state: "passed",
-				started_at: new Date(Date.now() - 2000).toISOString(),
-				ended_at: new Date(Date.now() - 1000).toISOString(),
-				exit_code: 0,
-			})
-			.execute();
-		// A has shared the project, so every owner route below is shown to
-		// refuse the instructor even while a share is open (ADR 0057).
-		await testDb.db
-			.insertInto("project_shares")
-			.values({
-				project_id: world.a.projectId,
+				helper_user_id: helper.id,
 				course_id: world.courseId,
 				ends_at: new Date(Date.now() + 3_600_000).toISOString(),
 			})
-			.execute();
-		// A has live help open with the instructor too, so the owner routes
-		// still refuse that instructor (ADR 0063).
-		const helper = await testDb.db
-			.selectFrom("users")
-			.select("id")
-			.where("oidc_subject", "=", "ivy")
-			.executeTakeFirstOrThrow();
-		liveHelpId = (
-			await testDb.db
-				.insertInto("live_help_sessions")
-				.values({
-					workspace_id: world.a.workspaceId,
-					project_id: world.a.projectId,
-					helper_user_id: helper.id,
-					course_id: world.courseId,
-					ends_at: new Date(Date.now() + 3_600_000).toISOString(),
-				})
-				.returning("id")
-				.executeTakeFirstOrThrow()
-		).id;
-		rows = await seedOwnedRows(world);
-		await run(app, world);
-	} finally {
-		await app.close();
-	}
+			.returning("id")
+			.executeTakeFirstOrThrow()
+	).id;
+	rows = await seedOwnedRows(world);
+	return world;
 }
 
 /** Agent calls, leaving out the listening registry's own background socket. */
 function agentCalls(): string[] {
-	return agent.requests
+	return activeAgent.requests
 		.filter((one) => !one.url.startsWith("/listening/events"))
 		.map((one) => `${one.method} ${one.url}`);
 }
@@ -730,7 +736,7 @@ function standInStopWorker(): () => void {
 
 async function seedListener(app: FastifyInstance, world: MatrixWorld): Promise<void> {
 	const key = world.a.agentToken.slice(AGENT_TOKEN.length + 1);
-	const seeded = await fetch(`http://127.0.0.1:${agent.port}/__test/listening`, {
+	const seeded = await fetch(`http://127.0.0.1:${activeAgent.port}/__test/listening`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ key, services: [{ port: 5173 }] }),

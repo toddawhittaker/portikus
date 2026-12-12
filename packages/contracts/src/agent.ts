@@ -207,6 +207,9 @@ export const AgentErrorCode = z.enum([
 	"GIT_TIMED_OUT",
 	"GIT_OUTPUT_TOO_LARGE",
 	"GIT_FAILED",
+	// A project duplicate whose copy failed; cp's output never leaves the
+	// agent (SPEC.md §7.3, §24.8). A full disk is STORAGE_FULL.
+	"COPY_FAILED",
 	"PATH_INVALID",
 	"FILE_NOT_FOUND",
 	"FILE_EXISTS",

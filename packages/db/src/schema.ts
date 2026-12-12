@@ -3,17 +3,22 @@ import type {
 	BackupRequestKind,
 	BackupRequestState,
 	CodingAgent,
+	CpuThrottle,
 	DesiredState,
 	EgressEntryKind,
 	EgressMode,
 	FinishedCheckState,
+	GuardConfig,
+	MemoryFlag,
 	NotificationTone,
 	PendingOperation,
 	ProcessStopOutcome,
 	ProcessStopSignal,
+	QuotaConfig,
 	Role,
 	SessionMethod,
 	TerminalKind,
+	WorkspaceLimits,
 	WorkspaceState,
 } from "@portikus/contracts";
 import type { ColumnType, Generated } from "kysely";
@@ -214,11 +219,7 @@ interface WorkspacesTable {
 	state: WorkspaceState;
 	desired_state: Generated<DesiredState>;
 	image_version: string | null;
-	quota_config: ColumnType<
-		{ homeGiB: number; dockerGiB: number; recoveryGiB?: number } | null,
-		string | null,
-		string | null
-	>;
+	quota_config: ColumnType<QuotaConfig | null, string | null, string | null>;
 	error_code: string | null;
 	error_message: string | null;
 	last_active_connection_at: ColumnType<Date | null, string | null, string | null>;
@@ -240,60 +241,32 @@ interface WorkspacesTable {
 	/** Set while an administrator has the workspace archived. */
 	archived_at: ColumnType<Date | null, string | null, string | null>;
 	/** The sizes the worker last applied to the volumes. */
-	quota_applied: ColumnType<
-		{ homeGiB: number; dockerGiB: number } | null,
-		string | null,
-		string | null
-	>;
+	quota_applied: ColumnType<QuotaConfig | null, string | null, string | null>;
 	/** Per-workspace guard overrides; a missing key uses the settings value. */
 	guard_config: ColumnType<
-		{
-			cpuThresholdPercent?: number;
-			memoryThresholdPercent?: number;
-			windowMinutes?: number;
-			throttleSharePercent?: number;
-			idleStopMinutes?: number;
-		} | null,
+		GuardConfig | null,
 		string | null | undefined,
 		string | null
 	>;
 	/** Set while the guard has lowered the CPU allowance. */
 	cpu_throttle: ColumnType<
-		{
-			at: string;
-			averagePercent: number;
-			thresholdPercent: number;
-			windowMinutes: number;
-			sharePercent: number;
-			allowance: string;
-			/** Set when this throttle was the Nth in the hold window (SPEC.md §19.4). */
-			held?: { count: number; hours: number };
-		} | null,
+		CpuThrottle | null,
 		string | null | undefined,
 		string | null
 	>;
 	/** When each recent throttle began, trimmed to the hold window. */
 	cpu_throttle_recent: ColumnType<Date[], string[] | undefined, string[]>;
 	/** Set while the workspace is flagged for high memory. */
-	memory_flag: ColumnType<
-		{
-			at: string;
-			averagePercent: number;
-			thresholdPercent: number;
-			windowMinutes: number;
-		} | null,
-		string | null | undefined,
-		string | null
-	>;
+	memory_flag: ColumnType<MemoryFlag | null, string | null | undefined, string | null>;
 	/** Per-workspace CPU, memory and process limits; a missing key uses the profile. */
 	limits_config: ColumnType<
-		{ cpu?: number; memoryMiB?: number; processes?: number } | null,
+		WorkspaceLimits | null,
 		string | null | undefined,
 		string | null
 	>;
 	/** The limits the worker last set on the instance. */
 	limits_applied: ColumnType<
-		{ cpu?: number; memoryMiB?: number; processes?: number } | null,
+		WorkspaceLimits | null,
 		string | null | undefined,
 		string | null
 	>;

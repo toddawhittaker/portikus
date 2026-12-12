@@ -193,9 +193,32 @@ carried out is audited too.
 
 Portikus slows a workspace that keeps its CPUs busy for a long time, and
 flags one that uses a lot of memory. A memory flag slows nothing. Set the
-thresholds under **Resource guard** on **Settings**, and change them for one workspace with **Guard
-settings** in its panel. Throttled and flagged workspaces are listed on
-**Health**.
+thresholds under **Resource guard** on **Settings**, and change them for one
+workspace with **Guard settings** in its panel. Throttled and flagged
+workspaces are listed on **Health**.
+
+The section has these fields, saved with **Save resource guard**. Use is
+averaged over the measuring period, so a short burst such as a build barely
+counts.
+
+| Field | What it does | Default and range |
+|---|---|---|
+| **Measuring period** | CPU and memory use are averaged over this period before any rule acts. | 30 minutes; 5 to 240 |
+| **Heavy CPU use** | Average CPU use, as a share of the workspace's CPUs, that counts as heavy. A workspace above it for the whole measuring period is slowed. 100 turns slowing off. | 80%; 1 to 100 |
+| **Speed while slowed** | The share of its CPUs a slowed workspace keeps. 25 means a quarter. | 25%; 5 to 100 |
+| **High memory** | Average memory use, as a share of the workspace's memory limit, that flags it on **Health** and **Users**. Nothing is slowed. 100 turns flagging off. | 90%; 1 to 100 |
+
+Under **Advanced rules**, which start closed:
+
+| Field | What it does | Default and range |
+|---|---|---|
+| **Quiet time** | A slowed workspace gets full speed back by itself once it stays quiet this long. Stopping and starting it also does, unless it is held. | 5 minutes; 1 to 60 |
+| **Quiet means under** | CPU use under this share, and under half the slowed speed, counts as quiet. 0 turns the automatic return off. | 10%; 0 to 100 |
+| **Slowdowns before a hold** | After this many slowdowns within the hold period, the workspace stays slowed even through a restart. It still gets full speed back when it goes quiet or you lift it. 0 turns holds off. | 3; 0 to 10 |
+| **Hold period** | The period the slowdowns are counted over. | 24 hours; 1 to 168 |
+
+The measuring period, the two CPU fields and the memory field can also be
+set for one workspace in its **Guard settings**.
 
 ## When workspaces stop
 
@@ -244,7 +267,10 @@ student's workspace, so it costs memory. The estimate under the list shows
 how many students this server's memory holds with the languages ticked; it
 is a worst case and counts memory only. A language left unticked still
 opens in the editor, plainly. Languages marked **Coming later** cannot be
-ticked yet. The same section turns voice input on or off. Students see a
+ticked yet. HTML, CSS and JSON always have code help, because it runs in
+the student's browser and needs no server or memory here. Under **Voice
+input**, **Allow voice input** turns the microphone on or off for every
+student, in terminals, files and chats. Students see a
 change when they next load the page or return to the window. Course
 interfaces do not change this, and each change is written to the audit
 log. If a student's browser cannot read the settings, voice input stays hidden,
@@ -267,7 +293,7 @@ How it runs, once a day:
   course (local accounts) and accounts with a hold (below) are never due.
   Joining an open course again clears a warning already sent.
 - **They are warned by email first**, about 30 days before the deletion
-  date: the email gives the date and a link to the **Course closed** page,
+  date: the email gives the date and a link to the **Your course has ended** page,
   where they download their projects (see "Closing and reopening a
   course"). Portikus also leaves a notice in their account. The email has
   nothing else in it.
@@ -1200,18 +1226,19 @@ the page or return to the window.
 ### Closing and reopening a course
 
 At the end of term, the course's instructor or an administrator closes the
-course; you can close or reopen any course from **Courses**, with **Close
-course** or **Reopen course** on its row, which asks you to confirm. A
+course; you can close or reopen any course from **Courses**, with **Close**
+or **Reopen** on its row, which asks you to confirm with **Close course** or
+**Reopen course**. A
 closed course shows its closing date. Closing ends
 the course's live help sessions, stops new shares and live help for it, and
 stops its daily roster sync. Instructors keep their workspaces and the
 course's roster, history and existing shares. Reopening restores everything.
 Both are written to the audit log.
 
-A student whose every course is closed gets the **Course closed** page when
+A student whose every course is closed gets the **Your course has ended** page when
 they open Portikus: a list of their projects, archived ones included, each
-with **Download** for a zip, and **Sign out**, and nothing else. No terminal, editor, coding agent,
-chat or preview, and the API refuses those too, not just the page. If their
+with **Download** for a zip, and **Sign out**, and nothing else. No terminal,
+editor, coding agent, chat or preview, and the API refuses those too, not just the page. If their
 workspace is stopped, the page starts it to serve a download. A student who
 is also in an open course keeps normal access, and staff, anyone who teaches
 a course and people with no course are never put in this view. An
@@ -1426,13 +1453,13 @@ Open **Admin**, then **AI**, under **Site**. Work down the page.
    course names, workspace and process details and log lines), what never
    leaves (file contents, terminal output, students' chat prompts and
    secrets), what is stored (conversations, for 30 days, visible only to
-   the person who had them), and who the provider is. Choose **Accept**.
-   Portikus records who accepted it and when. If the notice changes in a
+   the person who had them), and who the provider is. Choose **I have read
+   this**. Portikus records who accepted it and when. If the notice changes in a
    later version, you are asked again. **After an upgrade that raises the
    notice to version 2, the assistant stops, and so do the price check, the
    alert explanations and the setup help, until an administrator accepts the
-   new notice.** Read what changed, then choose **Accept**. Nothing else needs
-   doing.
+   new notice.** Read what changed, then choose **I have read this**. Nothing
+   else needs doing.
 2. **Provider.** Choose **OpenAI-compatible** or **Anthropic**. The page
    fills in the usual base address; change it only for another hosted
    service that speaks the same interface. Give the **Model** (the page
@@ -1462,9 +1489,9 @@ Open **Admin**, then **AI**, under **Site**. Work down the page.
    assistant, whatever it does in a chat window.
 6. **Turn it on.** The **Assistant** switch works only once a key is saved
    and the notice is accepted. Clearing the key turns it off.
-7. **Alert explanations (optional).** The **Alert explanations** group, the
-   last on the page, has two more switches. Both are off until you turn them
-   on. See "Alert explanations" below.
+7. **Alert explanations (optional).** The **Alert explanations** group,
+   below the **Assistant** switch, has two more switches. Both are off
+   until you turn them on. See "Alert explanations" below.
 
 ### Which models work
 
@@ -1505,7 +1532,7 @@ again, the notice not accepted, or the month's allowance used up.
   description, because the card is drawn by Portikus from the real operation
   and not written by the model. Choose **Approve** or **Deny**. A denial
   tells the assistant not to try to get the same result another way. A card
-  nobody answers expires after a day.
+  nobody answers expires after 30 minutes.
 - **Typed confirmation.** For a destructive operation (one that cannot be
   undone, removes someone's access or loosens a security control) the card
   asks you to type the operation's name, such as `users.disable`. Anything
@@ -1739,12 +1766,17 @@ either. Each key may make 300 requests a minute.
 
 How long a key lasts depends on how you sign in. SSO and course accounts
 get 30-day keys. Accounts with a Portikus password choose 7, 30 or 90
-days, or never, with 30 as the default.
+days, or never, with 30 as the default. A **Destructive** key lasts 30
+days at most, so for that access the choices are 7 or 30 days, with no
+"never" and no 90.
 
 A key is **active**, **expired** or **revoked**:
 
 - **Renew** on an active or expired key starts its period again from now
-  and keeps the same secret, so nothing in your client changes. You must be
+  and keeps the same secret, so nothing in your client changes. If you
+  sign in with a Portikus password and have not confirmed a second factor
+  in the last 30 minutes, **Confirm it's you** first asks for a code or a
+  passkey. Single sign-on and course accounts are not asked. You must be
   signed in as an administrator or instructor. Portikus uses the role you
   had when you signed in; if your sign-in provider gives you the role, your
   session lasts at most 12 hours, so that role is at most 12 hours old.

@@ -601,7 +601,7 @@ test("a duplicate that fails part way leaves no half-copied project", async () =
 	// A cp that makes the target, writes into it, and then gives up.
 	await writeFile(
 		join(fakeBin, "cp"),
-		'#!/bin/sh\nfor target in "$@"; do :; done\nmkdir -p "$target"\necho partial > "$target/partial.txt"\nexit 1\n',
+		'#!/bin/sh\nfor target in "$@"; do :; done\nmkdir -p "$target"\necho partial > "$target/partial.txt"\necho "cp: cannot open \'/home/student/alpha/postgres-data\': Permission denied" >&2\nexit 1\n',
 		{ mode: 0o755 },
 	);
 	await mkdir(join(projectsRoot, "alpha"), { recursive: true });
@@ -617,7 +617,11 @@ test("a duplicate that fails part way leaves no half-copied project", async () =
 			payload: { to: "beta" },
 		});
 		expect(response.statusCode).toBe(500);
-		expect(response.json().error.code).toBe("GIT_FAILED");
+		const { error } = response.json();
+		expect(error.code).toBe("COPY_FAILED");
+		// cp's stderr names student paths; it never leaves the agent (STACK.md §15).
+		expect(error.message).not.toContain("postgres-data");
+		expect(error.message).not.toContain("/home/student");
 	} finally {
 		process.env.PATH = realPath;
 		await rm(fakeBin, { recursive: true, force: true });

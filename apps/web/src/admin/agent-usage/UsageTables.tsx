@@ -66,13 +66,13 @@ function CountHeaders() {
 			<th scope="col" className="pk-num">
 				Output tokens
 			</th>
-			<th scope="col" className="pk-num">
+			<th scope="col" className="pk-num pk-usage-help">
 				<span className="inline-flex items-center gap-1">
 					Cache tokens
 					<Toggletip label="Cache tokens">{CACHE_HELP}</Toggletip>
 				</span>
 			</th>
-			<th scope="col" className="pk-num">
+			<th scope="col" className="pk-num pk-usage-help">
 				<span className="inline-flex items-center gap-1">
 					Estimated API cost
 					<Toggletip label="Estimated API cost">{COST_HELP}</Toggletip>

@@ -10,6 +10,8 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { isJobActive, type JobTimes, jobStaleAt } from "@portikus/contracts";
+import { type AuditEvent, type Database, recordAudit } from "@portikus/db";
+import type { Kysely } from "kysely";
 import type { ZodType } from "zod";
 
 /** log.txt can grow to megabytes during a build; only its tail is read. */
@@ -113,9 +115,9 @@ export async function writeRequestFile(
 
 /**
  * Remove temp request files a crash left behind; they may hold secrets.
- * Call it under the route's write lock, so no write of ours is in flight.
+ * Called under the write lock, so no write of ours is in flight.
  */
-export async function sweepTempRequests(dir: string): Promise<void> {
+async function sweepTempRequests(dir: string): Promise<void> {
 	for (const name of await listDir(dir)) {
 		if (name.startsWith(".request-") && name.endsWith(".tmp")) {
 			await unlink(join(dir, name)).catch(() => {});
@@ -138,5 +140,103 @@ export async function removeStaleRequests(
 		if (job.state === "queued" && isDead(job, staleMs, now)) {
 			await rm(join(dir, `request-${job.id}.json`), { force: true });
 		}
+	}
+}
+
+/**
+ * Held from a root job's busy check until its request file is written, so
+ * two requests never both pass the check. The API is one process.
+ */
+export interface WriteLock {
+	held: boolean;
+}
+
+/** A root helper's request file and the audit rows around it. */
+export interface RootJobRequest {
+	file: { id: string };
+	/** 0600 where the request may hold a secret. */
+	mode: number;
+	/** The row written before the file. */
+	audit: AuditEvent;
+	/** The metadata of the failed row, which keeps the actor, target and action above. */
+	failedMetadata: Record<string, unknown>;
+	/** Logs a failed row that could not be written; the write's error is the one thrown. */
+	logFailedAudit: (error: unknown) => void;
+}
+
+/** An answer given instead of writing a request. */
+type Stop<R> = { stop: R };
+
+export interface RootJobSubmit<R, Q extends RootJobRequest, J> {
+	db: Kysely<Database>;
+	dir: string;
+	lock: WriteLock;
+	/** The answer while another request holds the lock. */
+	locked: () => R;
+	/**
+	 * The jobs already queued or running: `busy` may stop the request,
+	 * and once it passes, stale queued requests are removed. Absent where the
+	 * helper keeps no queue.
+	 */
+	queue?: {
+		jobs: () => Promise<J[]>;
+		staleMs: number;
+		busy: (jobs: J[]) => Stop<R> | null | Promise<Stop<R> | null>;
+	};
+	/** The caller's own checks, then the request; `stop` answers without writing. */
+	prepare: () => Promise<Q | Stop<R>>;
+	/** Runs once the first row is written, before the file. */
+	afterAudit?: (request: Q) => void;
+	/** Runs under the lock when the row or the file could not be written; the error is then thrown. */
+	onError?: () => Promise<void>;
+	/** The answer once the file is written, still under the lock. */
+	done: (request: Q) => R | Promise<R>;
+}
+
+/**
+ * Queue one request for a root helper. The audit row comes before the
+ * file: the helper may pick the file up at once, so no request it can run
+ * is ever without one (SPEC.md section 24.11). A file that cannot be
+ * written gets a failed row under the same target, so the first row is not
+ * read as a request that ran.
+ */
+export async function submitRootJob<
+	R,
+	Q extends RootJobRequest,
+	J extends JobTimes & { id: string },
+>(job: RootJobSubmit<R, Q, J>): Promise<R> {
+	if (job.lock.held) return job.locked();
+	job.lock.held = true;
+	try {
+		if (job.queue) {
+			const jobs = await job.queue.jobs();
+			const busy = await job.queue.busy(jobs);
+			if (busy) return busy.stop;
+			await removeStaleRequests(job.dir, jobs, job.queue.staleMs);
+		}
+		const request = await job.prepare();
+		if ("stop" in request) return request.stop;
+		try {
+			await recordAudit(job.db, request.audit);
+			job.afterAudit?.(request);
+			try {
+				// Under the lock, so no write of ours is in flight.
+				await sweepTempRequests(job.dir);
+				await writeRequestFile(job.dir, request.file, request.mode);
+			} catch (error) {
+				await recordAudit(job.db, {
+					...request.audit,
+					result: "failed",
+					metadata: request.failedMetadata,
+				}).catch(request.logFailedAudit);
+				throw error;
+			}
+		} catch (error) {
+			await job.onError?.();
+			throw error;
+		}
+		return await job.done(request);
+	} finally {
+		job.lock.held = false;
 	}
 }

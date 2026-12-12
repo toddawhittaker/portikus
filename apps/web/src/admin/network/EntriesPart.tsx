@@ -13,7 +13,7 @@ import {
 import { useRef, useState } from "react";
 import { AdminGroup } from "../AdminSection.js";
 import type { EntryDraft } from "./EntryDialog.js";
-import { egressErrorText, useEgressWrite } from "./queries.js";
+import { egressErrorText, isStale, useEgressWrite } from "./queries.js";
 import "./network.css";
 import { TableBox } from "../TableBox.js";
 
@@ -27,7 +27,15 @@ export function EntriesPart({
 }) {
 	const write = useEgressWrite();
 	const toast = useToast();
-	const [removing, setRemoving] = useState<EgressEntry | null>(null);
+	// The confirmation keeps the policy version it opened with, so a later poll
+	// cannot hide another administrator's change from the API's stale-version check
+	// (SPEC.md section 20.1). A stale refusal reloads the policy and sets the
+	// version to null, which then means the reloaded one, so the retry the message
+	// asks for carries it.
+	const [removing, setRemoving] = useState<{
+		entry: EgressEntry;
+		version: number | null;
+	} | null>(null);
 	const removed = useRef(false);
 	const hosts = view.entries.filter((entry) => entry.kind === "host").length;
 	const ranges = view.entries.length - hosts;
@@ -35,13 +43,22 @@ export function EntriesPart({
 	function remove() {
 		if (!removing) return;
 		write.mutate(
-			{ kind: "remove", version: view.version, id: removing.id },
+			{
+				kind: "remove",
+				version: removing.version ?? view.version,
+				id: removing.entry.id,
+			},
 			{
 				onSuccess: () => {
-					toast.show({ tone: "success", title: `${removing.value} removed` });
+					toast.show({ tone: "success", title: `${removing.entry.value} removed` });
 					// The row and its Remove button are gone, so focus the card heading.
 					removed.current = true;
 					setRemoving(null);
+				},
+				onError: (failure) => {
+					if (isStale(failure)) {
+						setRemoving((current) => current && { ...current, version: null });
+					}
 				},
 			},
 		);
@@ -121,7 +138,7 @@ export function EntriesPart({
 											aria-label={`Remove ${entry.value}`}
 											onClick={() => {
 												removed.current = false;
-												setRemoving(entry);
+												setRemoving({ entry, version: view.version });
 											}}
 										>
 											Remove
@@ -146,7 +163,7 @@ export function EntriesPart({
 					<ConfirmDialog
 						id="egress-remove-confirm"
 						testId="egress-remove-dialog"
-						title={`Remove ${removing.value}?`}
+						title={`Remove ${removing.entry.value}?`}
 						description={
 							view.mode === "allow-list"
 								? "Workspaces stop reaching it within seconds, unless a preset also covers it."
