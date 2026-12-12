@@ -13,9 +13,6 @@ import { MAX_EDITOR_FILE_BYTES } from "@portikus/contracts";
 import { type BoundedRead, readBounded } from "./bounded-read.js";
 import { errorCode } from "./errors.js";
 
-/** The most an instruction file may hold and still be read (the editor's cap). */
-const MAX_INSTRUCTION_FILE_BYTES = MAX_EDITOR_FILE_BYTES;
-
 /** Codex's global instructions file, relative to the home folder. */
 export const CODEX_INSTRUCTIONS = ".codex/AGENTS.md";
 
@@ -43,7 +40,7 @@ const PAST_TEMPLATE_HASHES: readonly string[] = [
 async function readPlainFile(path: string): Promise<string | null> {
 	let read: BoundedRead;
 	try {
-		read = await readBounded(path, MAX_INSTRUCTION_FILE_BYTES, { noFollow: true });
+		read = await readBounded(path, MAX_EDITOR_FILE_BYTES, { noFollow: true });
 	} catch (error) {
 		if (errorCode(error) === "ENOENT") return null;
 		throw error;
