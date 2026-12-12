@@ -490,8 +490,9 @@ async function baselinePathState(
 ): Promise<PathState> {
 	const result = await baselineNameStatus(dir, objectId);
 	const state: PathState = { unmerged: false };
-	if (result.overflow) return state;
-	if (!result.ok) throw new AgentFailure("GIT_FAILED", "git diff failed");
+	// A killed scan is not "no rename"; a refusal, such as an unknown object, still reads as none.
+	if (gitKilled(result)) throw new AgentFailure("GIT_FAILED", "git diff failed");
+	if (!result.ok) return state;
 	for (const entry of baselineEntries(result.stdout.toString(), "")) {
 		if (entry.path === relPath && entry.origPath) state.origPath = entry.origPath;
 	}
