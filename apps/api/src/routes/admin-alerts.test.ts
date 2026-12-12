@@ -36,6 +36,7 @@ import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { TEST_ALERTS_PER_MINUTE, TEST_SITE_ALERTS_PER_HOUR } from "../rate-limit.js";
+import { failAuditFor } from "../testing/fail-audit.js";
 import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 let testDb: TestDb;
@@ -701,6 +702,23 @@ dbDescribe("admin alert and notification routes (ADR 0052)", () => {
 			expect(read.job?.id).toBe(NotifyJobView.parse(saved.json()).id);
 			expect(read.job?.state).toBe("queued");
 		} finally {
+			await app.close();
+		}
+	});
+
+	test("a lost audit row leaves no request file for the root job to run", async () => {
+		await writeFile(notifyFile, JSON.stringify(NOTIFY_FILE_OFF));
+		const app = server();
+		await app.ready();
+		const undo = await failAuditFor(testDb.db, "settings.notifications_updated");
+		try {
+			const call = await as(app, "carol");
+			expect((await call("PUT", "/admin/notifications", webhookOnly)).statusCode).toBe(
+				500,
+			);
+			expect(await readdir(jobsDir)).toEqual([]);
+		} finally {
+			await undo();
 			await app.close();
 		}
 	});

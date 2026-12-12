@@ -27,9 +27,9 @@ import { parseOr400, sendError } from "../http.js";
 import {
 	allImageJobs,
 	imageJobLock,
+	imageJobRequest,
 	newerCodingAgentsOf,
 	queuedImageJobs,
-	queueImageJob,
 	readImageJob,
 } from "../image/image-jobs.js";
 import { diffManifests } from "../image/manifest-diff.js";
@@ -38,7 +38,7 @@ import {
 	currentJob,
 	listDir,
 	readJson,
-	removeStaleRequests,
+	submitRootJob,
 	tailLines,
 } from "../job-files.js";
 
@@ -326,36 +326,37 @@ export function registerAdminImageRoutes(
 			"unknown kind, choice or version",
 		);
 		if (!wanted) return reply;
-		if (imageJobLock.held) {
-			return sendError(
+		const busy = () =>
+			sendError(
 				reply,
 				409,
 				"IMAGE_JOB_BUSY",
 				"An image job is already waiting or running.",
 			);
-		}
-		imageJobLock.held = true;
-		try {
-			const jobs = await allImageJobs(jobsDir);
-			if (jobs.some((j) => isJobActive(j, IMAGE_JOB_STALE_MS))) {
-				return sendError(
-					reply,
-					409,
-					"IMAGE_JOB_BUSY",
-					"An image job is already waiting or running.",
-				);
-			}
-			await removeStaleRequests(jobsDir, jobs, IMAGE_JOB_STALE_MS);
-			const refused = await refuseImageJob(wanted, imagesDir);
-			if (refused) {
-				return sendError(reply, refused.status, refused.code, refused.message);
-			}
-
-			const job = await queueImageJob(db, jobsDir, wanted, admin.id, request.log);
-			return reply.status(202).send(job);
-		} finally {
-			imageJobLock.held = false;
-		}
+		return submitRootJob({
+			db,
+			dir: jobsDir,
+			lock: imageJobLock,
+			locked: busy,
+			queue: {
+				jobs: () => allImageJobs(jobsDir),
+				staleMs: IMAGE_JOB_STALE_MS,
+				busy: (jobs) =>
+					jobs.some((j) => isJobActive(j, IMAGE_JOB_STALE_MS))
+						? { stop: busy() }
+						: null,
+			},
+			prepare: async () => {
+				const refused = await refuseImageJob(wanted, imagesDir);
+				if (refused) {
+					return {
+						stop: sendError(reply, refused.status, refused.code, refused.message),
+					};
+				}
+				return imageJobRequest(wanted, admin.id, request.log);
+			},
+			done: ({ view }) => reply.status(202).send(view),
+		});
 	});
 }
 

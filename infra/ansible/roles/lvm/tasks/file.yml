@@ -16,6 +16,9 @@
 - name: Look at the storage file
   ansible.builtin.stat:
     path: "{{ lvm_storage_file }}"
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
   register: lvm_file_stat
 
 - name: Read the free space beside the storage file

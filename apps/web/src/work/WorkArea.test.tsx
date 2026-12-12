@@ -921,6 +921,32 @@ test("Close in an unsaved file pane's menu asks first, and only then closes", as
 	);
 });
 
+test("closing a lone unsaved file with no New control to focus does not leave the keyboard on the page body (SPEC.md §25.8)", async () => {
+	const path = "src/app.ts";
+	stubFetch({
+		layout: {
+			tabs: [
+				{ id: `file:${path}`, root: { type: "file", path } },
+				{ id: "tab1", root: { type: "leaf", terminalId: ONE } },
+			],
+		},
+		terminals: [terminal(ONE, "zsh")],
+	});
+	const { store } = renderArea();
+	const actions = await screen.findByTestId(`file-frame-actions-${path}`);
+	act(() => store.getState().setTabUnsaved(`file:${path}`, true));
+	// The New control cannot take the keyboard, and the file has no neighbour.
+	screen.getByTestId("launcher").setAttribute("disabled", "");
+	const before = screen.getByTestId("tab-tab1");
+	before.focus();
+	fireEvent.keyDown(actions, { key: "Enter" });
+	fireEvent.click(screen.getByTestId("file-frame-close"));
+	fireEvent.click(await screen.findByRole("button", { name: "Close file" }));
+	await waitFor(() => expect(screen.queryByTestId(`file-frame-${path}`)).toBeNull());
+	// The dialog's usual return runs: back to what had focus before the menu.
+	await waitFor(() => expect(document.activeElement).toBe(before));
+});
+
 test("Close in a saved file pane's menu closes it without asking", async () => {
 	const path = "src/app.ts";
 	stubFetch({

@@ -738,6 +738,36 @@ describe("a dialog saves against the version it opened with (SPEC.md section 20.
 		expect((await within(confirm).findByRole("alert")).textContent).toBe(REFUSED);
 	});
 
+	test("the mode change confirmation", async () => {
+		const elsewhere: { bump?: () => void } = {};
+		const calls = stubEgress(egressView({ mode: "open" }), undefined, elsewhere);
+		const client = renderWithQuery(<NetworkTab />);
+		await shown();
+		fireEvent.click(screen.getByTestId("egress-mode-allow-list"));
+		const confirm = await screen.findByTestId("egress-mode-dialog");
+		await changedElsewhere(client, () => elsewhere.bump?.());
+		fireEvent.click(
+			within(confirm).getByRole("button", { name: "Switch to allow-list" }),
+		);
+		await waitFor(() => expect(calls).toHaveLength(1));
+		expect(calls[0]?.body).toEqual({ version: 3, mode: "allow-list" });
+		expect((await within(confirm).findByRole("alert")).textContent).toBe(REFUSED);
+	});
+
+	test("the entry removal confirmation", async () => {
+		const elsewhere: { bump?: () => void } = {};
+		const calls = stubEgress(egressView(), undefined, elsewhere);
+		const client = renderWithQuery(<NetworkTab />);
+		await shown();
+		fireEvent.click(screen.getByRole("button", { name: "Remove api.example.edu" }));
+		const confirm = await screen.findByTestId("egress-remove-dialog");
+		await changedElsewhere(client, () => elsewhere.bump?.());
+		fireEvent.click(within(confirm).getByRole("button", { name: "Remove" }));
+		await waitFor(() => expect(calls).toHaveLength(1));
+		expect(calls[0]?.url).toContain("?version=3");
+		expect((await within(confirm).findByRole("alert")).textContent).toBe(REFUSED);
+	});
+
 	test("the ports form takes the version from when editing began", async () => {
 		const elsewhere: { bump?: () => void } = {};
 		const calls = stubEgress(egressView(), undefined, elsewhere);

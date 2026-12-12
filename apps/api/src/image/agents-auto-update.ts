@@ -9,12 +9,12 @@ import {
 import type { Database } from "@portikus/db";
 import { errorMessage, type Logger } from "@portikus/observability";
 import type { Kysely } from "kysely";
-import { readJson, removeStaleRequests } from "../job-files.js";
+import { readJson, submitRootJob } from "../job-files.js";
 import {
 	allImageJobs,
 	imageJobLock,
+	imageJobRequest,
 	newerCodingAgentsOf,
-	queueImageJob,
 } from "./image-jobs.js";
 import { readPublished } from "./release-notices.js";
 
@@ -92,33 +92,36 @@ export async function runAgentsAutoUpdate(
 	const enabled = settings?.coding_agents_auto_update ?? false;
 	if (!enabled) return "off";
 	if (now.getUTCHours() !== AUTO_UPDATE_HOUR) return "not-tonight";
-	if (imageJobLock.held) return "busy";
-	imageJobLock.held = true;
-	try {
-		const jobs = await allImageJobs(jobsDir);
-		const decision = decideAgentsAutoUpdate({
-			enabled,
-			now,
-			lastAttemptAt: await lastAttemptAt(db),
-			newer: newerCodingAgentsOf(
-				await readPublished(imagesDir),
-				await readJson(join(imagesDir, "coding-agents.json"), CodingAgentsFile),
-			),
-			jobs,
-		});
-		if (decision !== "start") return decision;
-		await removeStaleRequests(jobsDir, jobs, IMAGE_JOB_STALE_MS);
-		await queueImageJob(
-			db,
-			jobsDir,
-			{ kind: "agents-update" },
-			IMAGE_JOB_SYSTEM_REQUESTER,
-			log,
-		);
-		return decision;
-	} finally {
-		imageJobLock.held = false;
-	}
+	return submitRootJob<
+		AutoUpdateDecision,
+		ReturnType<typeof imageJobRequest>,
+		ImageJobView
+	>({
+		db,
+		dir: jobsDir,
+		lock: imageJobLock,
+		locked: () => "busy",
+		queue: {
+			jobs: () => allImageJobs(jobsDir),
+			staleMs: IMAGE_JOB_STALE_MS,
+			busy: async (jobs) => {
+				const decision = decideAgentsAutoUpdate({
+					enabled,
+					now,
+					lastAttemptAt: await lastAttemptAt(db),
+					newer: newerCodingAgentsOf(
+						await readPublished(imagesDir),
+						await readJson(join(imagesDir, "coding-agents.json"), CodingAgentsFile),
+					),
+					jobs,
+				});
+				return decision === "start" ? null : { stop: decision };
+			},
+		},
+		prepare: async () =>
+			imageJobRequest({ kind: "agents-update" }, IMAGE_JOB_SYSTEM_REQUESTER, log),
+		done: () => "start",
+	});
 }
 
 /** Check now and every quarter hour; errors are logged, never thrown. */

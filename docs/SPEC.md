@@ -865,8 +865,8 @@ only one long operation at a time, and keeps a finished record for five
 minutes. The owner reads it with `GET /workspaces/:id/project-operation`,
 answered `no-store`. The same request sent again while one runs joins the
 running operation; a different slow request gets 409 `OPERATION_IN_PROGRESS`.
-A create is the same when its name, source and clone URL or template match,
-and a duplicate when its project and new name match.
+A create is the same when its name, source, clone URL or template, git
+setting and name-from-repository setting match, and a duplicate when its project and new name match.
 There is no migration. If the API restarts mid-job the record is gone, which
 rests on the single-API-process assumption (ADR 0010), and the browser says
 Portikus lost track of the request. The browser follows the operation, so a

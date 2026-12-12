@@ -103,8 +103,8 @@ Description: Email for Let's Encrypt:
 Template: portikus/cloudflare_api_token
 Type: password
 Description: Cloudflare API token:
- Paste a Cloudflare API token with the "Edit zone DNS" permission for the
- zone that holds the web address, ${host}.
+ Paste a Cloudflare API token with the "Edit zone DNS" and "Zone Read"
+ permissions for the zone that holds the web address, ${host}.
  .
  Student previews need a wildcard certificate, which Let's Encrypt issues
  only after a DNS check. Portikus makes that check through Cloudflare, so
@@ -123,8 +123,8 @@ Description: Cloudflare API token for the preview domain (optional):
  web address, or the token above can edit both.
  .
  If the preview domain is a zone of its own, paste a token with the "Edit
- zone DNS" permission for that zone. Portikus then uses it for the preview
- wildcard certificate only. It is kept like the token above. ${keep}
+ zone DNS" and "Zone Read" permissions for that zone. Portikus then uses it
+ for the preview wildcard certificate only. It is kept like the token above. ${keep}
 
 Template: portikus/tls_cert
 Type: string

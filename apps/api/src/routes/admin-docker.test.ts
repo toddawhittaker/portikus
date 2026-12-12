@@ -1286,6 +1286,21 @@ dbDescribe("the audit row comes before the helper's request file", () => {
 		expect(row.docker_ghcr_enabled).toBe(true);
 	});
 
+	test("a lost audit row leaves no request file for the helper to run", async () => {
+		const undo = await failAuditFor(testDb.db, "docker.hub_credential");
+		try {
+			const res = await send(carol, "PUT", "/admin/docker/hub-credential", {
+				username: "portikuslab",
+				token: TOKEN,
+			});
+			expect(res.statusCode).toBeGreaterThanOrEqual(500);
+		} finally {
+			await undo();
+		}
+		expect(await readdir(jobsDir)).toEqual([]);
+		expect(await dockerAudits()).toEqual([]);
+	});
+
 	test("a request that cannot be written leaves the row, then a failed row under the same target", async () => {
 		await chmod(jobsDir, 0o500);
 		try {
