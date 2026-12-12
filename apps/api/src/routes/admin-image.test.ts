@@ -278,6 +278,20 @@ dbDescribe("GET /admin/image", () => {
 			version: CURRENT,
 		});
 	});
+
+	test("page loads that see a finished job at once audit it once", async () => {
+		await putJob(
+			jobStatus({
+				state: "failed",
+				step: "Done",
+				finishedAt: "2026-09-28T10:20:00Z",
+			}),
+		);
+		await Promise.all(
+			Array.from({ length: 8 }, () => send(carol, "GET", "/admin/image")),
+		);
+		expect(await audits("image.job_finished")).toHaveLength(1);
+	});
 });
 
 dbDescribe("GET /admin/image, a newer published image (issue #861)", () => {
