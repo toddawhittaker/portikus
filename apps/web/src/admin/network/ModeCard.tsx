@@ -43,7 +43,14 @@ function switchText(view: AdminEgressView, to: EgressMode): string {
 export function ModeCard({ view }: { view: AdminEgressView }) {
 	const write = useEgressWrite();
 	const toast = useToast();
-	const [target, setTarget] = useState<EgressMode | null>(null);
+	// The confirmation keeps the policy version it opened with, so a later poll
+	// cannot hide another administrator's change from the API's stale-version check
+	// (SPEC.md section 20.1).
+	const [asking, setAsking] = useState<{
+		mode: EgressMode;
+		version: number;
+	} | null>(null);
+	const target = asking?.mode ?? null;
 	const [now, setNow] = useState(() => Date.now());
 	// "Applied just now" ages without a refetch.
 	useEffect(() => {
@@ -53,16 +60,17 @@ export function ModeCard({ view }: { view: AdminEgressView }) {
 	const status = applyState(view, now);
 
 	function confirm() {
-		if (!target) return;
+		if (!asking) return;
+		const { mode: target, version } = asking;
 		write.mutate(
-			{ kind: "mode", version: view.version, mode: target },
+			{ kind: "mode", version, mode: target },
 			{
 				onSuccess: () => {
 					toast.show({
 						tone: "success",
 						title: `${MODE_TEXT[target].name} mode saved`,
 					});
-					setTarget(null);
+					setAsking(null);
 				},
 			},
 		);
@@ -99,7 +107,7 @@ export function ModeCard({ view }: { view: AdminEgressView }) {
 							aria-pressed={view.mode === mode}
 							data-testid={`egress-mode-${mode}`}
 							onClick={() => {
-								if (view.mode !== mode) setTarget(mode);
+								if (view.mode !== mode) setAsking({ mode, version: view.version });
 							}}
 						>
 							{MODE_TEXT[mode].name}
@@ -154,7 +162,7 @@ export function ModeCard({ view }: { view: AdminEgressView }) {
 				open={target !== null}
 				onOpenChange={(open) => {
 					if (!open) {
-						setTarget(null);
+						setAsking(null);
 						write.reset();
 					}
 				}}
