@@ -632,6 +632,33 @@ describe("a turn", () => {
 		);
 	});
 
+	test("Stop before Codex gives the turn id interrupts the turn once the id arrives", async () => {
+		let answer: (result: unknown) => void = () => {};
+		const { agent, server, got } = await setup({
+			handlers: {
+				"turn/start": () =>
+					new Promise((resolve) => {
+						answer = resolve;
+					}),
+			},
+		});
+		const sent = agent.send("go", []);
+		await vi.waitFor(() => expect(types(got.events)).toContain("turn.started"));
+		await agent.interrupt();
+		expect(server().requests("turn/interrupt")).toEqual([]);
+		answer({ turn: { id: "00000000-0000-7000-8000-000000000003" } });
+		await sent;
+		await vi.waitFor(() =>
+			expect(server().requests("turn/interrupt")[0]?.params).toEqual({
+				threadId: MAIN,
+				turnId: "00000000-0000-7000-8000-000000000003",
+			}),
+		);
+		pushUntil(server(), segment("interrupt", "turn/start", 0, sameThread));
+		await new Promise((r) => setImmediate(r));
+		expect(server().requests("turn/interrupt")).toHaveLength(1);
+	});
+
 	test("a turn Codex refuses to start ends at once with the reason", async () => {
 		const { agent, got } = await setup({
 			handlers: { "turn/start": () => new Refuse("model not found") },
@@ -1419,6 +1446,21 @@ describe("! commands", () => {
 		);
 		expect(got.events.at(-1)).toMatchObject({ exitCode: null });
 		expect(types(got.events)).not.toContain("turn.finished");
+	});
+
+	test("Stop before the shell command's turn starts interrupts it once the turn id arrives", async () => {
+		const { agent, server } = await setup();
+		await agent.send("!sleep 30", []);
+		await agent.interrupt();
+		expect(server().requests("turn/interrupt")).toEqual([]);
+		const traffic = segment("shell-command", "thread/shellCommand", 1, sameThread);
+		pushUntil(server(), traffic, "turn/started");
+		await vi.waitFor(() =>
+			expect(server().requests("turn/interrupt")[0]?.params).toEqual({
+				threadId: MAIN,
+				turnId: "00000000-0000-7000-8000-000000000005",
+			}),
+		);
 	});
 
 	test("refused while Codex works, with attachments, or when Codex cannot start it", async () => {
