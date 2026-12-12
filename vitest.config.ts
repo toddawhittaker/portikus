@@ -41,6 +41,50 @@ workspaceAliases.unshift(
 	},
 );
 
+// Web tests that use only data and functions, so they run in the Node
+// environment: it starts faster than jsdom, and per-file isolation is kept.
+// The list is explicit so a new web test still gets jsdom and React cleanup
+// by default. A file missing from this list is only slower, never wrong;
+// one listed here that starts needing the DOM fails loudly and must come off.
+// STACK.md section 13.
+const webLogic = [
+	"apps/web/src/admin/address/text.test.ts",
+	"apps/web/src/admin/ai/text.test.ts",
+	"apps/web/src/admin/api-keys/queries.test.ts",
+	"apps/web/src/admin/backups/{model,selection}.test.ts",
+	"apps/web/src/admin/certificate/form.test.ts",
+	"apps/web/src/admin/docker/text.test.ts",
+	"apps/web/src/admin/graceText.test.ts",
+	"apps/web/src/admin/health/charts/scales.test.ts",
+	"apps/web/src/admin/incident/queries.test.ts",
+	"apps/web/src/admin/logs/{sort,summary}.test.ts",
+	"apps/web/src/admin/network/text.test.ts",
+	"apps/web/src/admin/notifications/form.test.ts",
+	"apps/web/src/admin/people.test.ts",
+	"apps/web/src/admin/pricing/text.test.ts",
+	"apps/web/src/admin/search/{adminIndex,match}.test.ts",
+	"apps/web/src/admin/signin/ssoForm.test.ts",
+	"apps/web/src/admin/tabs.test.ts",
+	"apps/web/src/agents/agentDisplay.test.ts",
+	"apps/web/src/chat/{ansi,chatStore,fileRefs,fold,questionAnswer,sentWhileWorking,shellCommand}.test.ts",
+	"apps/web/src/checks/{checkFrames,exitLine,historyText}.test.ts",
+	"apps/web/src/course/CourseHead.test.ts",
+	"apps/web/src/course/live/queries.test.ts",
+	"apps/web/src/course/memberFilter.test.ts",
+	"apps/web/src/editor/{insertText,language}.test.ts",
+	"apps/web/src/editor/schemes/{catppuccin,github,high-contrast,intellij,portikus,registry,solarized,theme,vscode}.test.ts",
+	"apps/web/src/files/{errors,fileIcon,gitStatus,selection,sessionReview,treeKeys,viewable}.test.ts",
+	"apps/web/src/monitor/{sort,tree,usage}.test.ts",
+	"apps/web/src/projectRoot.test.ts",
+	"apps/web/src/projects/{ProjectAgents,cloneUrl,renameChat}.test.ts",
+	"apps/web/src/recovery/storage.test.ts",
+	"apps/web/src/settings/{KeyUndo,apiKeyText,sections,timezones}.test.ts",
+	"apps/web/src/shell/drawers.test.ts",
+	"apps/web/src/terminal/{agentLabel,pendingInput,terminalDrop,terminalFrames}.test.ts",
+	"apps/web/src/{text,typeScale}.test.ts",
+	"apps/web/src/work/{csv,moveInto,tabItems}.test.ts",
+];
+
 export default defineConfig({
 	// Tests import workspace packages from source so `pnpm test` works on a
 	// clean checkout, before anything has been built.
@@ -106,6 +150,7 @@ export default defineConfig({
 						"apps/workspace-agent/src/**/*.test.ts",
 						"apps/workspace-controller/src/**/*.test.ts",
 						"scripts/**/*.test.ts",
+						...webLogic,
 					],
 				},
 			},
@@ -114,6 +159,7 @@ export default defineConfig({
 				plugins: [react()],
 				test: {
 					name: "web",
+					exclude: webLogic,
 					environment: "jsdom",
 					setupFiles: ["./packages/ui/src/test-setup.ts"],
 					include: ["apps/web/src/**/*.test.ts", "apps/web/src/**/*.test.tsx"],
