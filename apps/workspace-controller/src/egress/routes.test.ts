@@ -140,6 +140,63 @@ describe("PUT /egress-policy (ADR 0038)", () => {
 		expect(res.json().code).toBe("TIMEOUT");
 	});
 
+	test("a timeout says how long it waited, unless the last status holds an error", async () => {
+		const send = () =>
+			app.inject({
+				method: "PUT",
+				url: "/egress-policy",
+				headers: auth,
+				payload: body,
+			});
+		const first = await send();
+		expect(first.statusCode).toBe(504);
+		expect(first.json()).toEqual({
+			code: "TIMEOUT",
+			message: "the egress helper did not answer within 30 seconds",
+		});
+		writeFileSync(
+			join(stateDir, "status.json"),
+			JSON.stringify({
+				requestId: "old",
+				version: 4,
+				ok: false,
+				error: "nft boom",
+				at: "x",
+			}),
+		);
+		const second = await send();
+		expect(second.statusCode).toBe(504);
+		expect(second.json()).toEqual({ code: "TIMEOUT", message: "nft boom" });
+	});
+
+	test("a failed status without an error text answers with a fixed message", async () => {
+		fakeHelper({ ok: false });
+		const res = await app.inject({
+			method: "PUT",
+			url: "/egress-policy",
+			headers: auth,
+			payload: body,
+		});
+		expect(res.statusCode).toBe(500);
+		expect(res.json()).toEqual({
+			code: "OPERATION_FAILED",
+			message: "the egress helper failed",
+		});
+	});
+
+	test("a request file that cannot be written is a 500", async () => {
+		rmSync(join(dir, "request"), { recursive: true });
+		const res = await app.inject({
+			method: "PUT",
+			url: "/egress-policy",
+			headers: auth,
+			payload: body,
+		});
+		expect(res.statusCode).toBe(500);
+		expect(res.json().code).toBe("OPERATION_FAILED");
+		expect(res.json().message).toMatch(/^could not write the egress request: /);
+	});
+
 	test("a status for another request is not taken as the answer", async () => {
 		writeFileSync(
 			join(stateDir, "status.json"),
@@ -213,5 +270,75 @@ describe("GET /egress-policy", () => {
 			appliedAt: "2026-09-27T11:00:00.000Z",
 			error: "bad",
 		});
+	});
+
+	const get = async () =>
+		(await app.inject({ method: "GET", url: "/egress-policy", headers: auth })).json();
+	const NONE = { appliedVersion: null, appliedAt: null, error: null };
+
+	test("files that are not JSON, or not objects, answer as if nothing applied", async () => {
+		writeFileSync(join(stateDir, "applied.json"), "{broken");
+		writeFileSync(join(stateDir, "status.json"), "not json");
+		expect(await get()).toEqual(NONE);
+		writeFileSync(join(stateDir, "applied.json"), "null");
+		writeFileSync(join(stateDir, "status.json"), "[1]");
+		expect(await get()).toEqual(NONE);
+		writeFileSync(join(stateDir, "applied.json"), "7");
+		writeFileSync(join(stateDir, "status.json"), '"x"');
+		expect(await get()).toEqual(NONE);
+	});
+
+	test("an applied file with a numeric version and a time is believed even when the rest of the policy is not valid", async () => {
+		writeFileSync(
+			join(stateDir, "applied.json"),
+			JSON.stringify({ policy: { version: 4 }, appliedAt: "2026-09-27T11:00:00.000Z" }),
+		);
+		expect(await get()).toEqual({
+			appliedVersion: 4,
+			appliedAt: "2026-09-27T11:00:00.000Z",
+			error: null,
+		});
+	});
+
+	test("each field of the applied file counts on its own", async () => {
+		writeFileSync(
+			join(stateDir, "applied.json"),
+			JSON.stringify({ policy: { ...body, version: 4 } }),
+		);
+		expect(await get()).toEqual({ appliedVersion: 4, appliedAt: null, error: null });
+		writeFileSync(
+			join(stateDir, "applied.json"),
+			JSON.stringify({
+				policy: { ...body, version: "4" },
+				appliedAt: "2026-09-27T11:00:00.000Z",
+			}),
+		);
+		expect(await get()).toEqual({
+			appliedVersion: null,
+			appliedAt: "2026-09-27T11:00:00.000Z",
+			error: null,
+		});
+		writeFileSync(
+			join(stateDir, "applied.json"),
+			JSON.stringify({ policy: { ...body, version: 4 }, appliedAt: 5 }),
+		);
+		expect(await get()).toEqual({ appliedVersion: 4, appliedAt: null, error: null });
+		writeFileSync(join(stateDir, "applied.json"), JSON.stringify({ appliedAt: "x" }));
+		expect(await get()).toEqual({ appliedVersion: null, appliedAt: "x", error: null });
+	});
+
+	test("only a failed status with a text error is reported", async () => {
+		const status = (s: object) =>
+			writeFileSync(join(stateDir, "status.json"), JSON.stringify(s));
+		status({ ok: true, error: "stale" });
+		expect((await get()).error).toBeNull();
+		status({ ok: false, error: null });
+		expect((await get()).error).toBeNull();
+		status({ ok: false, error: 5 });
+		expect((await get()).error).toBeNull();
+		status({ ok: false });
+		expect((await get()).error).toBeNull();
+		status({ ok: false, error: "bad" });
+		expect((await get()).error).toBe("bad");
 	});
 });
