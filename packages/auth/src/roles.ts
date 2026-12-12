@@ -11,6 +11,41 @@ import type { Role } from "./types.js";
 
 export type RoleChange = { from: Role; to: Role };
 
+/** Why removing the last enabled administrator is refused, as an administrator reads it. */
+export const LAST_ADMINISTRATOR_REFUSAL =
+	"At least one other enabled administrator must remain.";
+
+/**
+ * Lock the account and every enabled administrator, in id order, and return
+ * their rows. Every change that could remove the last enabled administrator
+ * takes its locks here, so two of them at once cannot deadlock or both
+ * succeed (SPEC.md section 24). Run inside the caller's transaction.
+ */
+export async function lockAccountAndAdministrators(
+	trx: Kysely<Database>,
+	userId: string,
+) {
+	return trx
+		.selectFrom("users")
+		.select([
+			"id",
+			"role",
+			"provider_role",
+			"granted_role",
+			"disabled_at",
+			"upstream_issuer",
+		])
+		.where((eb) =>
+			eb.or([
+				eb("id", "=", userId),
+				eb.and([eb("role", "=", "administrator"), eb("disabled_at", "is", null)]),
+			]),
+		)
+		.orderBy("id")
+		.forUpdate()
+		.execute();
+}
+
 /**
  * Grant administrator to an SSO account. Run inside the
  * caller's transaction. When the account is already an administrator,
@@ -67,18 +102,7 @@ export async function revokeAdministrator(
 	  }
 > {
 	if (input.actorId === input.targetId) return { ok: false, reason: "self" };
-	const locked = await trx
-		.selectFrom("users")
-		.select(["id", "role", "provider_role", "granted_role", "disabled_at"])
-		.where((eb) =>
-			eb.or([
-				eb("id", "=", input.targetId),
-				eb.and([eb("role", "=", "administrator"), eb("disabled_at", "is", null)]),
-			]),
-		)
-		.orderBy("id")
-		.forUpdate()
-		.execute();
+	const locked = await lockAccountAndAdministrators(trx, input.targetId);
 	const target = locked.find((u) => u.id === input.targetId);
 	if (!target) return { ok: false, reason: "not_found" };
 	if (target.granted_role !== "administrator") {

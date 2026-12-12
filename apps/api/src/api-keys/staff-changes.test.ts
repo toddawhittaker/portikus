@@ -11,9 +11,10 @@ import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { type Kysely, sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
+import { inLockOrder } from "../testing/lock-order.js";
 import { stubDex } from "../testing/stub-dex.js";
 import { MATRIX_MOCK_USERS, PUBLIC_URL, testConfig } from "../testing/test-support.js";
 import { KEY_STAFF_CHANGE_TITLE } from "./staff-changes.js";
@@ -414,6 +415,115 @@ dbDescribe("revoking or expiring a key lists and undoes its staff changes", () =
 		const res = await post(carol.jar, `/admin/api-keys/${key.id}/revoke`);
 		expect(res.json()).toEqual({ affected: 1, undone: [], notUndone: [] });
 		expect((await roleOf(alice.id)).role).toBe("administrator");
+	});
+
+	describe("the locks an undo takes and its last-administrator refusal", () => {
+		const LAST = "At least one other enabled administrator must remain.";
+
+		async function disable(userId: string) {
+			await testDb.db
+				.updateTable("users")
+				.set({ disabled_at: new Date().toISOString() })
+				.where("id", "=", userId)
+				.execute();
+		}
+
+		test("undoing an administrator grant locks the administrators in id order", async () => {
+			const carol = await signIn("carol");
+			const alice = await signIn("alice");
+			const bob = await signIn("bob");
+			const key = await makeKey(carol.id);
+			await withKey(key.secret, `/admin/users/${alice.id}/promote`);
+			await withKey(key.secret, `/admin/users/${bob.id}/promote`);
+			const grant = (await listKeyStaffChanges(testDb.db, { keyId: key.id })).find(
+				(c) => c.userId === alice.id,
+			);
+			if (!grant) throw new Error("no grant listed");
+			const outcome = await inLockOrder(testDb.db, [carol.id, alice.id, bob.id], () =>
+				undoKeyStaffChanges(testDb.db, { keyId: key.id }, [grant.id], carol.id, {}),
+			);
+			expect(outcome).toEqual({ undone: [grant.id], notUndone: [] });
+		});
+
+		test("undoing a re-enable locks the administrators and the account in id order", async () => {
+			const carol = await signIn("carol");
+			const alice = await signIn("alice");
+			const bob = await signIn("bob");
+			const ivy = await signIn("ivy");
+			const key = await makeKey(carol.id);
+			await post(carol.jar, `/admin/users/${alice.id}/promote`);
+			await post(carol.jar, `/admin/users/${bob.id}/promote`);
+			await post(carol.jar, `/admin/users/${ivy.id}/make-instructor`);
+			await post(carol.jar, `/admin/users/${ivy.id}/disable`);
+			await withKey(key.secret, `/admin/users/${ivy.id}/enable`);
+			const reenable = (await listKeyStaffChanges(testDb.db, { keyId: key.id })).find(
+				(c) => c.kind === "reenable",
+			);
+			if (!reenable) throw new Error("no re-enable listed");
+			const outcome = await inLockOrder(
+				testDb.db,
+				[carol.id, alice.id, bob.id, ivy.id],
+				() =>
+					undoKeyStaffChanges(
+						testDb.db,
+						{ keyId: key.id },
+						[reenable.id],
+						carol.id,
+						{},
+					),
+			);
+			expect(outcome).toEqual({ undone: [reenable.id], notUndone: [] });
+		});
+
+		test("undoing the grant of the last enabled administrator is refused", async () => {
+			const carol = await signIn("carol");
+			const alice = await signIn("alice");
+			const key = await makeKey(carol.id);
+			await withKey(key.secret, `/admin/users/${alice.id}/promote`);
+			const grant = (await listKeyStaffChanges(testDb.db, { keyId: key.id })).find(
+				(c) => c.userId === alice.id,
+			);
+			if (!grant) throw new Error("no grant listed");
+			await disable(carol.id);
+			const outcome = await undoKeyStaffChanges(
+				testDb.db,
+				{ keyId: key.id },
+				[grant.id],
+				carol.id,
+				{},
+			);
+			expect(outcome).toEqual({
+				undone: [],
+				notUndone: [{ id: grant.id, message: LAST }],
+			});
+			expect(await roleOf(alice.id)).toMatchObject({ role: "administrator" });
+		});
+
+		test("undoing the re-enable of the last enabled administrator is refused", async () => {
+			const carol = await signIn("carol");
+			const ivy = await signIn("ivy");
+			const key = await makeKey(carol.id);
+			await post(carol.jar, `/admin/users/${ivy.id}/promote`);
+			await post(carol.jar, `/admin/users/${ivy.id}/disable`);
+			await withKey(key.secret, `/admin/users/${ivy.id}/enable`);
+			const reenable = (await listKeyStaffChanges(testDb.db, { keyId: key.id })).find(
+				(c) => c.kind === "reenable",
+			);
+			if (!reenable) throw new Error("no re-enable listed");
+			await disable(carol.id);
+			const outcome = await undoKeyStaffChanges(
+				testDb.db,
+				{ keyId: key.id },
+				[reenable.id],
+				carol.id,
+				{},
+			);
+			expect(outcome).toEqual({
+				undone: [],
+				notUndone: [{ id: reenable.id, message: LAST }],
+			});
+			expect((await roleOf(ivy.id)).disabled_at).toBeNull();
+		});
 	});
 
 	test("an owner who is not an administrator cannot undo, and sees no one else's key", async () => {

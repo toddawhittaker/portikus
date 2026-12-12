@@ -2,6 +2,7 @@ import {
 	grantAdministrator,
 	grantInstructor,
 	isStaff,
+	LAST_ADMINISTRATOR_REFUSAL,
 	type RoleChange,
 	requireRole,
 	requireUser,
@@ -514,7 +515,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 			provider_administrator:
 				"This administrator comes from the SSO provider's groups.",
 			not_administrator: "This account is not an administrator.",
-			last_administrator: "At least one other enabled administrator must remain.",
+			last_administrator: LAST_ADMINISTRATOR_REFUSAL,
 		},
 	);
 
