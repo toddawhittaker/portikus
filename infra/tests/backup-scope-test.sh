@@ -215,6 +215,8 @@ case "\$cmd" in
     fi
     cat "${work}/volume.tar.gz" ;;
   "incus image show"*) ;;
+  # The delete fails and the instance or volume stays; "|| true" on the VM hides that.
+  *" delete "*"\${FAKE_DELETE_FAILS:-none}"*) [[ "\$cmd" == *"|| true" ]] ;;
   "sudo systemctl stop portikus-api portikus-worker")
     printf 'unchecked indexes left after the checks: %s\n' "\$(find "${work}" -path '*/.restore.*' -name '*.index.raw' | wc -l)" >>"\$FAKE_LOG"
     # The restore is killed outright, as by a power loss, once its checks are done.
@@ -1102,6 +1104,13 @@ fi
 expect "--remove deletes only the set's instance and its three volumes" \
   "[ \$(grep -c 'delete' '$log') = 4 ] && ! grep 'delete' '$log' | grep -v '${INST}'"
 expect "--remove leaves an empty database" "grep -q 'dropdb --if-exists portikus' '$log'"
+: >"$log"
+if FAKE_DELETE_FAILS="${INST}-docker" run_restore --remove --target-name portikus-rehearsal 10.101.0.210 "$newest" >/dev/null 2>&1; then
+  bad "--remove fails when a volume it must delete survives"
+else
+  ok "--remove fails when a volume it must delete survives"
+fi
+expect "and keeps the database that still describes it" "! grep -q 'dropdb' '$log'"
 
 # A set whose workspace had no instance name still lists its volumes.
 sleep 1
