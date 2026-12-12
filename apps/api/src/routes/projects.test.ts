@@ -8,6 +8,7 @@ import {
 import { dbTest } from "@portikus/db/testing";
 import { beforeEach, expect, vi } from "vitest";
 import { AgentCallError, AgentClient } from "../agent-client.js";
+import { releaseHeld } from "../testing/fake-agent/slow-motion.js";
 import { settleOperation, waitForOperation } from "../testing/project-operation.js";
 import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
@@ -1478,6 +1479,60 @@ dbTest(
 		});
 	},
 );
+
+dbTest(
+	"a clone of another url under the same name does not join the running one",
+	async () => {
+		const payload = {
+			name: "lab",
+			source: "clone",
+			url: "https://example.com/held-sameName.git",
+		};
+		const started = await startCreate(alice, workspaceId, payload);
+		expect(started.statusCode).toBe(202);
+
+		// Only a true retry joins (SPEC.md §7.3); these are different requests.
+		for (const other of [
+			{ ...payload, url: "https://example.com/another.git" },
+			{ name: "lab", source: "template", template: "Starter" },
+		]) {
+			const refused = await startCreate(alice, workspaceId, other);
+			expect(refused.statusCode).toBe(409);
+			expect(refused.json().code).toBe("OPERATION_IN_PROGRESS");
+		}
+
+		releaseHeld("sameName");
+		const done = await waitForOperation(
+			world.app,
+			alice.cookieHeader(),
+			workspaceId,
+			started.json().id,
+		);
+		expect(done.state).toBe("succeeded");
+	},
+);
+
+dbTest("a repeated duplicate joins the copy already running", async () => {
+	const project = (
+		await createProject(alice, workspaceId, { name: "held-dupretry", source: "new" })
+	).json();
+	const started = await startDuplicate(alice, workspaceId, project.id, "lab copy");
+	expect(started.statusCode).toBe(202);
+
+	// The copy's row is reserved while it runs; a retry still joins (SPEC.md §7.3).
+	const repeat = await startDuplicate(alice, workspaceId, project.id, "lab copy");
+	expect(repeat.statusCode).toBe(202);
+	expect(repeat.json().id).toBe(started.json().id);
+
+	releaseHeld("dupretry");
+	const done = await waitForOperation(
+		world.app,
+		alice.cookieHeader(),
+		workspaceId,
+		started.json().id,
+	);
+	expect(done.project).toMatchObject({ slug: "lab-copy" });
+});
 
 dbTest("a clone's refusal is the operation's error, with the same text", async () => {
 	const started = await startCreate(alice, workspaceId, {

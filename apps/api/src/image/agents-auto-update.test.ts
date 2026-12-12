@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ImageJobView } from "@portikus/contracts";
 import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import {
 	AUTO_UPDATE_HOUR,
 	decideAgentsAutoUpdate,
@@ -23,6 +23,7 @@ function at(day: number, hour: number, minute = 10): Date {
 }
 
 const TONIGHT = at(14, AUTO_UPDATE_HOUR);
+const log = { error: vi.fn() };
 const NEWER = { claude: null, codex: "0.166.0" };
 
 function job(state: ImageJobView["state"], startedAt: Date): ImageJobView {
@@ -165,13 +166,26 @@ dbDescribe("runAgentsAutoUpdate", () => {
 			.insertInto("settings")
 			.values({ id: 1, shutdown_grace_seconds: 30 })
 			.execute();
-		expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, TONIGHT)).toBe("off");
+		expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT)).toBe(
+			"off",
+		);
 		expect(await requestFiles()).toEqual([]);
+	});
+
+	test("sweeps a temp request file a crash left behind, then queues", async () => {
+		await setting(true);
+		await writeFile(join(jobsDir, ".request-stale.tmp"), "{}");
+		expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT)).toBe(
+			"start",
+		);
+		expect((await readdir(jobsDir)).filter((n) => n.endsWith(".tmp"))).toEqual([]);
 	});
 
 	test("queues agents-update as the system and audits it like a button press", async () => {
 		await setting(true);
-		expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, TONIGHT)).toBe("start");
+		expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT)).toBe(
+			"start",
+		);
 		const [name] = await requestFiles();
 		if (!name) throw new Error("no request file");
 		const file = JSON.parse(await readFile(join(jobsDir, name), "utf8"));
@@ -191,7 +205,7 @@ dbDescribe("runAgentsAutoUpdate", () => {
 			},
 		]);
 		// The request is now queued, and tonight's one attempt is spent.
-		expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, TONIGHT)).toBe(
+		expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT)).toBe(
 			"tried-tonight",
 		);
 		expect(await requestFiles()).toHaveLength(1);
@@ -214,7 +228,9 @@ dbDescribe("runAgentsAutoUpdate", () => {
 				finishedAt: null,
 			}),
 		);
-		expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, TONIGHT)).toBe("busy");
+		expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT)).toBe(
+			"busy",
+		);
 		expect(await requestFiles()).toEqual([]);
 	});
 
@@ -222,7 +238,9 @@ dbDescribe("runAgentsAutoUpdate", () => {
 		await setting(true);
 		imageJobLock.held = true;
 		try {
-			expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, TONIGHT)).toBe("busy");
+			expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT)).toBe(
+				"busy",
+			);
 		} finally {
 			imageJobLock.held = false;
 		}

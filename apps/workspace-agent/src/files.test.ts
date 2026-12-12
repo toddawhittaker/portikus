@@ -2,8 +2,10 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import {
+	type FileHandle,
 	mkdir,
 	mkdtemp,
+	open,
 	readdir,
 	readFile as readFileFs,
 	readlink,
@@ -25,7 +27,7 @@ import {
 	MAX_UPLOAD_BYTES,
 } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { writeFile as writeFileLib } from "./files.js";
 import { buildServer } from "./server.js";
 
@@ -70,6 +72,10 @@ beforeAll(async () => {
 afterAll(async () => {
 	await app.close();
 	await rm(homeDir, { recursive: true, force: true });
+});
+
+afterEach(() => {
+	vi.restoreAllMocks();
 });
 
 beforeEach(async () => {
@@ -612,6 +618,72 @@ test("a body stream that fails mid-write leaves the existing file intact", async
 		}),
 	).rejects.toThrow();
 	expect(await readFileFs(join(project, "notes.txt"), "utf8")).toBe("keep me");
+	expect(await tempLeftovers(project)).toEqual([]);
+});
+
+/**
+ * Make `handle.write` report fewer bytes than it was given, as a full disk or
+ * quota does: `pick(call, remaining)` is how many of the `remaining` bytes
+ * each call (counted from 1) really writes. 0 writes nothing.
+ */
+async function shortenWrites(pick: (call: number, remaining: number) => number) {
+	const probe = await open(join(homeDir, "agent.token"));
+	await probe.close();
+	const proto = Object.getPrototypeOf(probe) as FileHandle;
+	const realWrite = proto.write as (
+		this: FileHandle,
+		...args: unknown[]
+	) => Promise<{ bytesWritten: number; buffer: Buffer }>;
+	let call = 0;
+	vi.spyOn(proto, "write").mockImplementation(async function (
+		this: FileHandle,
+		...args: unknown[]
+	) {
+		call += 1;
+		const buffer = args[0] as Buffer;
+		const position = typeof args[1] === "number" ? args[1] : 0;
+		const remaining = buffer.length - position;
+		const length = Math.min(pick(call, remaining), remaining);
+		return realWrite.apply(this, [buffer, position, length, null]);
+	} as FileHandle["write"]);
+}
+
+test("a short write never replaces the file: STORAGE_FULL, original kept, temp removed", async () => {
+	await writeFileFs(join(project, "notes.txt"), "keep me");
+	await shortenWrites(() => 0);
+	const response = await writeFile("notes.txt", "x".repeat(4096), {
+		"if-match": sha256("keep me"),
+	});
+	expect(response.statusCode).toBe(507);
+	expect(response.json().error.code).toBe("STORAGE_FULL");
+	vi.restoreAllMocks();
+	expect(await readFileFs(join(project, "notes.txt"), "utf8")).toBe("keep me");
+	expect(await tempLeftovers(project)).toEqual([]);
+});
+
+test("a write that stalls partway is STORAGE_FULL, not a truncated file", async () => {
+	await writeFileFs(join(project, "notes.txt"), "keep me");
+	await shortenWrites((call, remaining) =>
+		call === 1 ? Math.floor(remaining / 2) : 0,
+	);
+	const response = await writeFile("notes.txt", "y".repeat(4096), {
+		"if-match": sha256("keep me"),
+	});
+	expect(response.statusCode).toBe(507);
+	expect(response.json().error.code).toBe("STORAGE_FULL");
+	vi.restoreAllMocks();
+	expect(await readFileFs(join(project, "notes.txt"), "utf8")).toBe("keep me");
+	expect(await tempLeftovers(project)).toEqual([]);
+});
+
+test("short writes that keep making progress still save the whole file", async () => {
+	await shortenWrites(() => 1000);
+	const body = "z".repeat(4096);
+	const response = await writeFile("notes.txt", body, { "if-none-match": "*" });
+	expect(response.statusCode).toBe(200);
+	expect(response.json()).toEqual({ etag: sha256(body), size: 4096 });
+	vi.restoreAllMocks();
+	expect(await readFileFs(join(project, "notes.txt"), "utf8")).toBe(body);
 	expect(await tempLeftovers(project)).toEqual([]);
 });
 

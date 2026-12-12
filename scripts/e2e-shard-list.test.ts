@@ -57,6 +57,26 @@ describe("parseTimings", () => {
 			"job\tstep\t2026Z   ✓    5 [terminal-webgl] › e2e/terminal-webgl.spec.ts:20:1 › draws on a canvas (1.5s)";
 		expect(parseTimings(log)).toEqual({ "terminal-webgl.spec.ts": 1.5 });
 	});
+
+	test("reads a duration Playwright prints in minutes", () => {
+		const log = [
+			"job\tstep\t2026Z   ✓    6 [chromium] › e2e/slow.spec.ts:10:1 › long (1.5m)",
+			"job\tstep\t2026Z   ✓    7 [chromium] › e2e/slow.spec.ts:40:1 › longer (2m)",
+		].join("\n");
+		expect(parseTimings(log)).toEqual({ "slow.spec.ts": 210 });
+	});
+
+	test("times the health project", () => {
+		const log =
+			"job\tstep\t2026Z   ✓    8 [health] › e2e/admin-health.spec.ts:12:1 › shows a card (84.2s)";
+		expect(parseTimings(log)).toEqual({ "admin-health.spec.ts": 84.2 });
+	});
+
+	test("times a project it has never heard of", () => {
+		const log =
+			"job\tstep\t2026Z   ✓    9 [future-project] › e2e/new.spec.ts:3:1 › works (4.0s)";
+		expect(parseTimings(log)).toEqual({ "new.spec.ts": 4 });
+	});
 });
 
 describe("ranAllShards", () => {
