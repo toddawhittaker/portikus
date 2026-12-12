@@ -4,30 +4,18 @@
  * stand-in worker answers the stop with what the host saw, the agent is never
  * asked, and nothing names a process or its command line.
  */
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import type { ProcessStopOutcome } from "@portikus/contracts";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { dbTest } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { beforeEach, expect, vi } from "vitest";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { STOP_WAIT_MS } from "../workspaces/process-stop.js";
 import { ADMIN_STOP_NOTIFICATION_TITLE } from "./admin-processes.js";
 
 const AGENT_TOKEN = "fake-agent-token";
 const SECRET_LINE = "node server.js --token=zzsecret";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let lines: Record<string, unknown>[];
 let alice: CookieJar;
 let bob: CookieJar;
@@ -36,13 +24,13 @@ let workspaceId: string;
 
 async function makeWorkspace(jar: CookieJar, running: boolean): Promise<string> {
 	const id = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(jar, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: running ? "running" : "stopped",
@@ -61,7 +49,7 @@ function stop(
 	payload: unknown = { startTicks: 100 },
 	id = workspaceId,
 ) {
-	return app.inject({
+	return world.app.inject({
 		method: "POST",
 		url: `/admin/workspaces/${id}/processes/${pid}/stop`,
 		headers: csrfHeaders(jar, PUBLIC_URL),
@@ -70,32 +58,28 @@ function stop(
 }
 
 async function stopRequests() {
-	return testDb.db.selectFrom("workspace_process_stops").selectAll().execute();
+	return world.db.selectFrom("workspace_process_stops").selectAll().execute();
 }
 
 async function audits() {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", "workspace.process_stopped")
 		.execute();
 }
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
+const world = useApiWorld({
+	agent: AGENT_TOKEN,
+	logger: () => {
+		const collected = collectingLogger("debug");
+		lines = collected.lines;
+		return collected.logger;
+	},
 });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	agent.processes.set("", [
+	world.agent.processes.set("", [
 		{
 			pid: 1,
 			command: "systemd",
@@ -125,29 +109,18 @@ beforeEach(async () => {
 			ignoresTerm: true,
 		},
 	]);
-	const collected = collectingLogger("debug");
-	lines = collected.lines;
-	app = buildTestServer(
-		testDb.db,
-		mock.issuer,
-		{ AGENT_PORT: agent.port },
-		collected.logger,
-	);
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	bob = new CookieJar();
 	carol = new CookieJar();
-	await loginAs(app, "alice", alice);
-	await loginAs(app, "bob", bob);
-	await loginAs(app, "carol", carol);
+	await loginAs(world.app, "alice", alice);
+	await loginAs(world.app, "bob", bob);
+	await loginAs(world.app, "carol", carol);
 	workspaceId = await makeWorkspace(alice, true);
-	return async () => {
-		await app.close();
-	};
 });
 
 function refresh(jar: CookieJar, id = workspaceId) {
-	return app.inject({
+	return world.app.inject({
 		method: "POST",
 		url: `/admin/workspaces/${id}/processes/refresh`,
 		headers: csrfHeaders(jar, PUBLIC_URL),
@@ -155,7 +128,7 @@ function refresh(jar: CookieJar, id = workspaceId) {
 }
 
 function read(jar: CookieJar, id = workspaceId) {
-	return app.inject({
+	return world.app.inject({
 		method: "GET",
 		url: `/admin/workspaces/${id}/processes`,
 		headers: csrfHeaders(jar, PUBLIC_URL),
@@ -163,7 +136,7 @@ function read(jar: CookieJar, id = workspaceId) {
 }
 
 async function ownerOf(id: string): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("workspaces")
 		.select("owner_user_id")
 		.where("id", "=", id)
@@ -172,7 +145,7 @@ async function ownerOf(id: string): Promise<string> {
 }
 
 async function notificationsFor(userId: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("notifications")
 		.selectAll()
 		.where("user_id", "=", userId)
@@ -194,14 +167,14 @@ dbTest("Refresh writes a request row and answers 202 without calling out", async
 	const response = await refresh(carol);
 	expect(response.statusCode).toBe(202);
 	const { requestedAt } = response.json();
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("workspace_process_snapshots")
 		.selectAll()
 		.where("workspace_id", "=", workspaceId)
 		.executeTakeFirstOrThrow();
 	expect(row.requested_at.toISOString()).toBe(requestedAt);
 	expect(row.taken_at).toBeNull();
-	const reads = await testDb.db
+	const reads = await world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", "workspace.processes_read")
@@ -213,7 +186,7 @@ dbTest("Refresh writes a request row and answers 202 without calling out", async
 		metadata: null,
 	});
 	expect(reads[0]?.actor).not.toBe(`user:${await ownerOf(workspaceId)}`);
-	expect(agent.processes.get("")?.map((p) => p.pid)).toEqual([1, 7, 8]);
+	expect(world.agent.processes.get("")?.map((p) => p.pid)).toEqual([1, 7, 8]);
 	const again = await refresh(carol);
 	expect(again.statusCode).toBe(202);
 	const after = await read(carol);
@@ -233,7 +206,7 @@ dbTest("the read returns what the worker wrote", async () => {
 			protected: false,
 		},
 	];
-	await testDb.db
+	await world.db
 		.insertInto("workspace_process_snapshots")
 		.values({
 			workspace_id: workspaceId,
@@ -251,7 +224,7 @@ dbTest("the read returns what the worker wrote", async () => {
 });
 
 dbTest("a stored row carrying a command line is not passed on", async () => {
-	await testDb.db
+	await world.db
 		.insertInto("workspace_process_snapshots")
 		.values({
 			workspace_id: workspaceId,
@@ -307,7 +280,7 @@ async function answerStop(outcome: ProcessStopOutcome) {
 	let id: string | undefined;
 	await expect
 		.poll(async () => {
-			const row = await testDb.db
+			const row = await world.db
 				.selectFrom("workspace_process_stops")
 				.select("id")
 				.where("done_at", "is", null)
@@ -316,7 +289,7 @@ async function answerStop(outcome: ProcessStopOutcome) {
 			return id;
 		})
 		.toBeDefined();
-	return testDb.db
+	return world.db
 		.updateTable("workspace_process_stops")
 		.set({ outcome, done_at: new Date() })
 		.where("id", "=", id as string)
@@ -337,7 +310,7 @@ async function stopAnswered(
 
 /** Requests the fake agent saw to any process route. */
 function agentProcessCalls() {
-	return agent.requests.filter((r) => r.url.startsWith("/processes"));
+	return world.agent.requests.filter((r) => r.url.startsWith("/processes"));
 }
 
 dbTest(
@@ -385,7 +358,7 @@ dbTest("the administrator's stop never calls the workspace agent", async () => {
 dbTest("a hostile agent changes nothing: only the host's answer counts", async () => {
 	// The agent would claim pid 7 is gone and refuse everything else; the
 	// host says pid 8 is still running and pid 7 ended.
-	agent.processes.set("", []);
+	world.agent.processes.set("", []);
 	const survived = await stopAnswered("running", 8, { startTicks: 200 });
 	expect(survived.response.json()).toEqual({ pid: 8, exited: false });
 	const ended = await stopAnswered("exited", 7);
@@ -485,8 +458,8 @@ dbTest(
 );
 
 dbTest("a student's and an administrator's stop share one lock", async () => {
-	const hold = agent.holdNextStop();
-	const first = app.inject({
+	const hold = world.agent.holdNextStop();
+	const first = world.app.inject({
 		method: "POST",
 		url: `/workspaces/${workspaceId}/processes/7/stop`,
 		headers: csrfHeaders(alice, PUBLIC_URL),

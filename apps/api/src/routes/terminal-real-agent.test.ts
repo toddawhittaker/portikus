@@ -5,19 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { promisify } from "node:util";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	AgentTerminalList,
 	MAX_INPUT_FRAME_BYTES,
 	TerminalServerMessage,
 } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { hasTestDb } from "@portikus/db/testing";
 import { createLogger } from "@portikus/observability";
 import { collectingLogger } from "@portikus/observability/testing";
 // @ts-expect-error apps/api does not depend on the agent package; the vitest
@@ -27,7 +21,7 @@ import { buildServer as buildAgentServer } from "@portikus/workspace-agent";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import WebSocketClient, { type WebSocket as WsSocket } from "ws";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * The API in front of the REAL workspace agent: a browser socket, the API's
@@ -59,8 +53,6 @@ async function tmuxAvailable(): Promise<boolean> {
 const haveTmux = await tmuxAvailable();
 const skip = !hasTestDb() || !haveTmux;
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let app: FastifyInstance;
 let alice: CookieJar;
 let workspaceId: string;
@@ -125,7 +117,7 @@ async function makeRunningWorkspace(jar: CookieJar): Promise<string> {
 			headers: csrfHeaders(jar, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -248,40 +240,33 @@ function type(browser: Browser, data: string): void {
 	browser.ws.send(JSON.stringify({ type: "input", data }));
 }
 
+const world = useApiWorld({ server: false });
+
 beforeAll(async () => {
-	if (skip) return;
 	homeDir = await mkdtemp(join(tmpdir(), "portikus-real-home-"));
 	tokenPath = join(homeDir, "agent.token");
 	await writeFile(tokenPath, `${TOKEN}\n`, { mode: 0o600 });
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
 	await startRealAgent();
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await agentApp.close();
 	try {
 		await tmux(["kill-server"]);
 	} catch {
 		// no server left is the normal case
 	}
-	await testDb.close();
-	await mock.close();
 });
 
 beforeEach(async () => {
 	if (skip) return;
 	// The token may have been rotated by a previous test.
 	await writeFile(tokenPath, `${TOKEN}\n`, { mode: 0o600 });
-	await testDb.truncate();
 	const collected = collectingLogger("debug");
 	apiLines = collected.lines;
 	app = buildTestServer(
-		testDb.db,
-		mock.issuer,
+		world.db,
+		world.mock.issuer,
 		{ AGENT_PORT: agentPort },
 		collected.logger,
 	);
@@ -385,7 +370,7 @@ test.skipIf(skip)("DELETE through the API kills the tmux session", async () => {
 	expect(await sessionExists(id)).toBe(false);
 
 	// Closing is a user action, so the row goes with the session (SPEC.md 9.3).
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("terminals")
 		.selectAll()
 		.where("id", "=", id)
@@ -400,7 +385,7 @@ test.skipIf(skip)(
 		expect(response.statusCode).toBe(400);
 		expect(response.json().code).toBe("VALIDATION_FAILED");
 
-		const rows = await testDb.db.selectFrom("terminals").selectAll().execute();
+		const rows = await world.db.selectFrom("terminals").selectAll().execute();
 		expect(rows).toHaveLength(0);
 
 		const sessions = await fetch(`http://127.0.0.1:${agentPort}/terminals`, {

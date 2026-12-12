@@ -4,30 +4,20 @@
  */
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
+import { dbTest } from "@portikus/db/testing";
 import { afterAll, beforeAll, expect } from "vitest";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 const AGENT_TOKEN = "broken-agent-token";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let agent: http.Server;
-let app: FastifyInstance;
+
+const world = useApiWorld({
+	config: () => ({ AGENT_PORT: (agent.address() as AddressInfo).port }),
+});
 
 beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
 	// Promises a long JSON body, sends a few bytes, then drops the connection.
 	agent = http.createServer((_request, response) => {
 		response.writeHead(200, {
@@ -38,31 +28,24 @@ beforeAll(async () => {
 		setTimeout(() => response.destroy(), 20);
 	});
 	await new Promise<void>((resolve) => agent.listen(0, "127.0.0.1", resolve));
-	app = buildTestServer(testDb.db, mock.issuer, {
-		AGENT_PORT: (agent.address() as AddressInfo).port,
-	});
-	await app.listen({ port: 0, host: "127.0.0.1" });
 });
 
 afterAll(async () => {
-	await app.close();
 	agent.closeAllConnections();
 	await new Promise((resolve) => agent.close(resolve));
-	await testDb.close();
-	await mock.close();
 });
 
 dbTest("a usage reply that breaks mid-body answers 503, not 500", async () => {
 	const alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	const id = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(alice, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -73,7 +56,7 @@ dbTest("a usage reply that breaks mid-body answers 503, not 500", async () => {
 		.where("id", "=", id)
 		.execute();
 
-	const response = await app.inject({
+	const response = await world.app.inject({
 		method: "GET",
 		url: `/workspaces/${id}/usage`,
 		headers: { cookie: alice.cookieHeader() },

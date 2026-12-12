@@ -1,10 +1,10 @@
 import type { WorkspaceState } from "@portikus/contracts";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { dbTest } from "@portikus/db/testing";
 import type { Logger, LogLevel } from "@portikus/observability";
 import { collectingLogger } from "@portikus/observability/testing";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { beforeEach, expect } from "vitest";
 import { startLogLevelSync } from "./log-level.js";
-import { type FakeAgent, startFakeAgent } from "./testing/fake-agent/index.js";
+import { useApiWorld } from "./testing/test-support.js";
 
 /** Workspace labels are unique, so each test row needs its own. */
 let labelCounter = 0;
@@ -19,11 +19,8 @@ function testLabel(): string {
 
 const AGENT_TOKEN = "log-level-test-token";
 
-let testDb: TestDb;
-let agent: FakeAgent;
-
 async function setOverride(level: LogLevel | null): Promise<void> {
-	await testDb.db
+	await world.db
 		.updateTable("settings")
 		.set({ log_level: level })
 		.where("id", "=", 1)
@@ -32,7 +29,7 @@ async function setOverride(level: LogLevel | null): Promise<void> {
 
 /** A student, because a workspace row is unique per owner. */
 async function makeOwner(): Promise<string> {
-	const user = await testDb.db
+	const user = await world.db
 		.insertInto("users")
 		.values({
 			oidc_issuer: "http://mock",
@@ -49,7 +46,7 @@ async function makeOwner(): Promise<string> {
 
 /** A workspace in the given state, pointed at the fake agent. */
 async function makeWorkspace(state: WorkspaceState): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("workspaces")
 		.values({
 			label: testLabel(),
@@ -66,29 +63,18 @@ async function makeWorkspace(state: WorkspaceState): Promise<string> {
 function startSync(logger: Logger) {
 	// A long interval, because every test drives the sweep itself.
 	return startLogLevelSync({
-		db: testDb.db,
+		db: world.db,
 		logger,
 		envLevel: "info",
-		agentPort: agent.port,
+		agentPort: world.agent.port,
 		intervalMs: 60_000,
 	});
 }
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN, mock: false, server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	agent.logLevels.length = 0;
-	agent.failLogLevel = false;
-	await testDb.db
+	await world.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 600 })
 		.execute();
@@ -122,11 +108,11 @@ dbTest(
 			await makeWorkspace("running");
 			await setOverride("debug");
 			await sync.tick();
-			expect(agent.logLevels).toEqual(["debug"]);
+			expect(world.agent.logLevels).toEqual(["debug"]);
 
 			await setOverride(null);
 			await sync.tick();
-			expect(agent.logLevels).toEqual(["debug", null]);
+			expect(world.agent.logLevels).toEqual(["debug", null]);
 		} finally {
 			sync.stop();
 		}
@@ -143,10 +129,10 @@ dbTest("each running workspace is pushed once, not every tick", async () => {
 		await setOverride("debug");
 
 		await sync.tick();
-		expect(agent.logLevels).toEqual(["debug", "debug"]);
+		expect(world.agent.logLevels).toEqual(["debug", "debug"]);
 
 		await sync.tick();
-		expect(agent.logLevels).toEqual(["debug", "debug"]);
+		expect(world.agent.logLevels).toEqual(["debug", "debug"]);
 	} finally {
 		sync.stop();
 	}
@@ -159,23 +145,23 @@ dbTest("a workspace that stops and starts again is pushed again", async () => {
 		const id = await makeWorkspace("running");
 		await setOverride("debug");
 		await sync.tick();
-		expect(agent.logLevels).toHaveLength(1);
+		expect(world.agent.logLevels).toHaveLength(1);
 
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ state: "stopped", updated_at: new Date().toISOString() })
 			.where("id", "=", id)
 			.execute();
 		await sync.tick();
-		expect(agent.logLevels).toHaveLength(1);
+		expect(world.agent.logLevels).toHaveLength(1);
 
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ state: "running", updated_at: new Date().toISOString() })
 			.where("id", "=", id)
 			.execute();
 		await sync.tick();
-		expect(agent.logLevels).toEqual(["debug", "debug"]);
+		expect(world.agent.logLevels).toEqual(["debug", "debug"]);
 	} finally {
 		sync.stop();
 	}
@@ -189,9 +175,9 @@ dbTest("a failed push is logged at debug and tried again", async () => {
 		// The override must be debug, or it would filter out the line below.
 		await setOverride("debug");
 
-		agent.failLogLevel = true;
+		world.agent.failLogLevel = true;
 		await sync.tick();
-		expect(agent.logLevels).toEqual([]);
+		expect(world.agent.logLevels).toEqual([]);
 		expect(
 			lines.some(
 				(line) =>
@@ -200,9 +186,9 @@ dbTest("a failed push is logged at debug and tried again", async () => {
 			),
 		).toBe(true);
 
-		agent.failLogLevel = false;
+		world.agent.failLogLevel = false;
 		await sync.tick();
-		expect(agent.logLevels).toEqual(["debug"]);
+		expect(world.agent.logLevels).toEqual(["debug"]);
 	} finally {
 		sync.stop();
 	}
@@ -217,7 +203,7 @@ dbTest("a second sweep started while one runs does nothing", async () => {
 
 		// Both start before either finishes; the guard must drop the second.
 		await Promise.all([sync.tick(), sync.tick()]);
-		expect(agent.logLevels).toEqual(["debug"]);
+		expect(world.agent.logLevels).toEqual(["debug"]);
 	} finally {
 		sync.stop();
 	}

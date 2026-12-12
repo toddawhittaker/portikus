@@ -8,15 +8,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import { BACKUP_KEY_MAX_BYTES } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -32,14 +26,12 @@ import {
 	proveStepUp,
 	sendAs,
 } from "../testing/step-up.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { askKeyHelper } from "./admin-backup-key.js";
 
 const SERVER_KEY = fakeKey("made by setup");
 const OFFSITE_KEY = fakeKey("kept off site");
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let dir: string;
 let helper: FakeBackupKey;
 let app: FastifyInstance;
@@ -64,7 +56,7 @@ function send(
 }
 
 async function audits(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", action)
@@ -75,13 +67,13 @@ async function audits(action: string) {
 /** The key's secret line must appear nowhere but in the download itself. */
 async function expectNoSecretOutsideTheDownload(identity: string) {
 	expect(JSON.stringify(lines)).not.toContain(identity);
-	const rows = await testDb.db.selectFrom("audit_events").selectAll().execute();
+	const rows = await world.db.selectFrom("audit_events").selectAll().execute();
 	expect(JSON.stringify(rows)).not.toContain(identity);
 }
 
+const world = useApiWorld({ server: false });
+
 beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	dir = mkdtempSync(join(tmpdir(), "backup-key-test-"));
 	helper = await startFakeBackupKey(join(dir, "helper.sock"), {
 		identity: null,
@@ -92,19 +84,16 @@ beforeAll(async () => {
 afterAll(async () => {
 	await helper.close();
 	rmSync(dir, { recursive: true, force: true });
-	await testDb.close();
-	await mock.close();
 });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	helper.setState({ identity: SERVER_KEY.identity, handedOut: null });
 	helper.verbs.length = 0;
 	const collected = collectingLogger("debug");
 	lines = collected.lines;
 	app = buildTestServer(
-		testDb.db,
-		mock.issuer,
+		world.db,
+		world.mock.issuer,
 		{ BACKUP_KEY_SOCKET: helper.socketPath },
 		collected.logger,
 	);
@@ -120,7 +109,7 @@ beforeEach(async () => {
 
 dbDescribe("who may use the key routes", () => {
 	test("every route answers 404 on a site whose backups a separate host takes", async () => {
-		const off = buildTestServer(testDb.db, mock.issuer);
+		const off = buildTestServer(world.db, world.mock.issuer);
 		await off.ready();
 		try {
 			const jar = new CookieJar();
@@ -245,7 +234,7 @@ dbDescribe("status and download", () => {
 	});
 
 	test("a download whose audit row cannot be written sends no key", async () => {
-		const restore = await failAuditFor(testDb.db, "backup.key_downloaded");
+		const restore = await failAuditFor(world.db, "backup.key_downloaded");
 		try {
 			const res = await send(carol, "POST", "/admin/backups/key/download");
 			expect(res.statusCode).toBe(500);
@@ -269,7 +258,7 @@ dbDescribe("status and download", () => {
 	});
 
 	test("an unreachable helper is a 503, and nothing is audited", async () => {
-		const gone = buildTestServer(testDb.db, mock.issuer, {
+		const gone = buildTestServer(world.db, world.mock.issuer, {
 			BACKUP_KEY_SOCKET: join(dir, "nobody-listens.sock"),
 		});
 		await gone.ready();
@@ -323,7 +312,7 @@ dbDescribe("upload", () => {
 	});
 
 	test("an upload whose request row cannot be written never reaches the helper", async () => {
-		const restore = await failAuditFor(testDb.db, "backup.key_upload_requested");
+		const restore = await failAuditFor(world.db, "backup.key_upload_requested");
 		try {
 			const res = await send(carol, "POST", "/admin/backups/key", {
 				key: OFFSITE_KEY.file,
@@ -343,7 +332,7 @@ dbDescribe("upload", () => {
 			key: OFFSITE_KEY.file,
 			replace: true,
 		});
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("audit_events")
 			.select(["action", "result", "metadata"])
 			.where("action", "like", "backup.key_upload%")
@@ -478,7 +467,7 @@ dbDescribe("the step-up proof (SPEC.md section 5.3)", () => {
 	const download = "/admin/backups/key/download";
 
 	test("each export needs its own proof, made for the export, and a proof works once", async () => {
-		const admin = await localAdministrator(app, testDb.db);
+		const admin = await localAdministrator(app, world.db);
 		// Enrolling just now opened a window, which is not enough for an export.
 		const refused = await sendAs(app, admin.jar, "POST", download);
 		expect(refused.statusCode).toBe(403);
@@ -503,14 +492,14 @@ dbDescribe("the step-up proof (SPEC.md section 5.3)", () => {
 	});
 
 	test("an export proof lapses after about a minute", async () => {
-		const admin = await localAdministrator(app, testDb.db);
+		const admin = await localAdministrator(app, world.db);
 		await proveStepUp(app, admin, "backup_key_export");
 		vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61_000 });
 		expect((await sendAs(app, admin.jar, "POST", download)).statusCode).toBe(403);
 	});
 
 	test("two proofs made before either is used unlock two exports, each once", async () => {
-		const admin = await localAdministrator(app, testDb.db);
+		const admin = await localAdministrator(app, world.db);
 		await proveStepUp(app, admin, "backup_key_export");
 		await proveStepUp(app, admin, "backup_key_export");
 		expect((await sendAs(app, admin.jar, "POST", download)).statusCode).toBe(200);
@@ -520,7 +509,7 @@ dbDescribe("the step-up proof (SPEC.md section 5.3)", () => {
 
 	test("each proof lapses about a minute after it was made, not after the newest", async () => {
 		const start = Date.now();
-		const admin = await localAdministrator(app, testDb.db);
+		const admin = await localAdministrator(app, world.db);
 		await proveStepUp(app, admin, "backup_key_export");
 		vi.useFakeTimers({ toFake: ["Date"], now: start + 30_000 });
 		await proveStepUp(app, admin, "backup_key_export");
@@ -535,8 +524,8 @@ dbDescribe("the step-up proof (SPEC.md section 5.3)", () => {
 	});
 
 	test("replacing the key needs a proof from the last 30 minutes", async () => {
-		const admin = await localAdministrator(app, testDb.db);
-		await ageProof(testDb.db, admin.id);
+		const admin = await localAdministrator(app, world.db);
+		await ageProof(world.db, admin.id);
 		const body = { key: OFFSITE_KEY.file, replace: true };
 		const refused = await sendAs(app, admin.jar, "POST", "/admin/backups/key", body);
 		expect(refused.statusCode).toBe(403);

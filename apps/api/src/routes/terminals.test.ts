@@ -43,12 +43,6 @@ const world = useApiWorld({ agent: AGENT_TOKEN });
 
 beforeEach(async () => {
 	if (skip) return;
-	world.agent.terminals.clear();
-	world.agent.creates.length = 0;
-	world.agent.baselineReply = { baselineObjectId: null, baselineHead: null };
-	world.agent.received.length = 0;
-	world.agent.failCreateWith = null;
-	world.agent.refusedCwds.clear();
 	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	await loginAs(world.app, "alice", alice);

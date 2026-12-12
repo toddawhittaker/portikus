@@ -32,10 +32,6 @@ let world: MatrixWorld;
 const apiWorld = useApiWorld({ agent: AGENT_TOKEN, users: MATRIX_MOCK_USERS });
 
 beforeEach(async () => {
-	apiWorld.agent.languageServers.received.length = 0;
-	apiWorld.agent.languageServers.closes.length = 0;
-	apiWorld.agent.languageServers.routeMissing = false;
-	apiWorld.agent.requests.length = 0;
 	await apiWorld.app.listen({ port: 0, host: "127.0.0.1" });
 	world = await buildMatrixWorld(apiWorld.app, apiWorld.db, AGENT_TOKEN);
 });

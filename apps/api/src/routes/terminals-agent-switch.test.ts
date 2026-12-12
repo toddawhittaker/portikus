@@ -1,15 +1,8 @@
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
+import { dbTest } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { beforeEach, expect, vi } from "vitest";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * Swapping a chat tab's coding agent (SPEC.md §10.8): the API asks the
@@ -19,29 +12,14 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 
 const AGENT_TOKEN = "fake-agent-token";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
 let app: FastifyInstance;
 let alice: CookieJar;
 let workspaceId: string;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN, server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	agent.terminals.clear();
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
+	app = buildTestServer(world.db, world.mock.issuer, { AGENT_PORT: world.agent.port });
 	await app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	await loginAs(app, "alice", alice);
@@ -52,7 +30,7 @@ beforeEach(async () => {
 			headers: csrfHeaders(alice, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -94,26 +72,27 @@ dbTest(
 		vi.stubEnv("ANTHROPIC_API_KEY", "claude-key");
 		vi.stubEnv("OPENAI_API_KEY", "codex-key");
 		const id = await create({ kind: "chat", agent: "claude" });
-		expect(agent.terminals.get(id)?.institutionalEnv).toEqual({
+		expect(world.agent.terminals.get(id)?.institutionalEnv).toEqual({
 			ANTHROPIC_API_KEY: "claude-key",
 		});
 		const swapped = await patch(id, { agent: "codex" });
 		expect(swapped.statusCode).toBe(200);
 		expect(swapped.json().agent).toBe("codex");
 		// The old agent's key goes along only to start it again should the swap fail.
-		expect(agent.terminals.get(id)).toMatchObject({
+		expect(world.agent.terminals.get(id)).toMatchObject({
 			agent: "codex",
 			institutionalEnv: { OPENAI_API_KEY: "codex-key" },
 			previousInstitutionalEnv: { ANTHROPIC_API_KEY: "claude-key" },
 		});
-		expect(agent.requests).toContainEqual({
+		expect(world.agent.requests).toContainEqual({
 			method: "POST",
 			url: `/terminals/${id}/chat-agent`,
 		});
 		// Asking for the agent it already runs changes nothing on the agent.
 		// Counted by URL because the listening-port watcher polls the same agent on its own.
 		const terminalCalls = () =>
-			agent.requests.filter((request) => request.url.startsWith("/terminals")).length;
+			world.agent.requests.filter((request) => request.url.startsWith("/terminals"))
+				.length;
 		const calls = terminalCalls();
 		expect((await patch(id, { agent: "codex" })).statusCode).toBe(200);
 		expect(terminalCalls()).toBe(calls);
@@ -122,7 +101,7 @@ dbTest(
 
 dbTest("a chat mid-reply refuses the swap and keeps its agent", async () => {
 	const id = await create({ kind: "chat", agent: "claude" });
-	await fetch(`http://127.0.0.1:${agent.port}/__test/chats/${id}/swap`, {
+	await fetch(`http://127.0.0.1:${world.agent.port}/__test/chats/${id}/swap`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ refuse: true }),
@@ -133,7 +112,7 @@ dbTest("a chat mid-reply refuses the swap and keeps its agent", async () => {
 		code: "BUSY",
 		message: "Wait for the reply to finish before switching agents.",
 	});
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("terminals")
 		.select("agent")
 		.where("id", "=", id)
@@ -152,7 +131,7 @@ dbTest("only an open chat tab can change agents", async () => {
 
 dbTest("a stopped workspace cannot swap a chat's agent", async () => {
 	const id = await create({ kind: "chat", agent: "claude" });
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ state: "stopped" })
 		.where("id", "=", workspaceId)
@@ -163,7 +142,7 @@ dbTest("a stopped workspace cannot swap a chat's agent", async () => {
 });
 
 function swapNext(id: string, how: Record<string, unknown>) {
-	return fetch(`http://127.0.0.1:${agent.port}/__test/chats/${id}/swap`, {
+	return fetch(`http://127.0.0.1:${world.agent.port}/__test/chats/${id}/swap`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(how),
@@ -171,7 +150,7 @@ function swapNext(id: string, how: Record<string, unknown>) {
 }
 
 function switchCalls(id: string): number {
-	return agent.requests.filter(
+	return world.agent.requests.filter(
 		(request) => request.url === `/terminals/${id}/chat-agent`,
 	).length;
 }
@@ -185,7 +164,7 @@ dbTest("two swaps at once reach the chat only once", async () => {
 	]);
 	expect(switchCalls(id)).toBe(1);
 	for (const answer of answers) expect([200, 409]).toContain(answer.statusCode);
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("terminals")
 		.select("agent")
 		.where("id", "=", id)
@@ -210,7 +189,7 @@ dbTest("a chat that did not answer in time is not reported as busy", async () =>
 	const answer = await patch(id, { agent: "codex" });
 	expect(answer.statusCode).toBe(503);
 	expect(answer.json().code).toBe("AGENT_UNAVAILABLE");
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("terminals")
 		.select("agent")
 		.where("id", "=", id)

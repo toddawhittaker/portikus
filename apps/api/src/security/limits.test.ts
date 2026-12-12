@@ -1,16 +1,9 @@
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
+import { dbTest } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
 import WebSocketClient, { WebSocketServer } from "ws";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * The API's size and rate limits at its own edge (SPEC.md §9.7, §24): the 1 MiB frame limit on every browser socket, the
@@ -23,9 +16,6 @@ vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 const AGENT_TOKEN = "limits-agent-token";
 const MIB = 1024 * 1024;
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
 /**
  * An agent that accepts every socket, sends one hello and never closes, so
  * only the browser's own frame can end a relay. The fake agent refuses some
@@ -42,12 +32,9 @@ let terminalId: string;
 /** Every `METHOD url` the API registered, seen through `onRoute`. */
 let routes: { method: string; url: string }[];
 
+const world = useApiWorld({ agent: AGENT_TOKEN, server: false });
+
 beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-	agent = await startFakeAgent(AGENT_TOKEN);
 	silentAgent = new WebSocketServer({ port: 0, host: "127.0.0.1" });
 	silentAgent.on("connection", (socket) =>
 		socket.send(JSON.stringify({ type: "hello" })),
@@ -56,16 +43,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
 	for (const client of silentAgent.clients) client.terminate();
 	await new Promise<void>((resolve) => silentAgent.close(() => resolve()));
 });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
+	app = buildTestServer(world.db, world.mock.issuer, { AGENT_PORT: world.agent.port });
 	routes = [];
 	app.addHook("onRoute", (route) => {
 		const methods = Array.isArray(route.method) ? route.method : [route.method];
@@ -83,7 +66,7 @@ beforeEach(async () => {
 			headers: csrfHeaders(alice, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -94,7 +77,7 @@ beforeEach(async () => {
 		.where("id", "=", workspaceId)
 		.execute();
 	projectId = (
-		await testDb.db
+		await world.db
 			.insertInto("projects")
 			.values({
 				workspace_id: workspaceId,
@@ -107,7 +90,7 @@ beforeEach(async () => {
 			.executeTakeFirstOrThrow()
 	).id;
 	terminalId = (
-		await testDb.db
+		await world.db
 			.insertInto("terminals")
 			.values({ workspace_id: workspaceId, name: "Terminal", cwd: "/home/student" })
 			.returning("id")
@@ -167,7 +150,9 @@ for (const pattern of SOCKETS) {
 	dbTest(`a frame over 1 MiB closes ${pattern} with 1009`, async () => {
 		const address = silentAgent.address();
 		const silentPort = typeof address === "object" && address ? address.port : 0;
-		const api = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: silentPort });
+		const api = buildTestServer(world.db, world.mock.issuer, {
+			AGENT_PORT: silentPort,
+		});
 		await api.listen({ port: 0, host: "127.0.0.1" });
 		try {
 			const socket = await open(fill(pattern), api);
@@ -212,7 +197,7 @@ dbTest("a JSON body over 1 MiB is refused on every route that takes one", async 
 	const withBody = jsonBodyRoutes();
 	expect(withBody.length).toBeGreaterThan(10);
 	const accepted: string[] = [];
-	const agentRequestsBefore = agent.requests.length;
+	const agentRequestsBefore = world.agent.requests.length;
 	for (const route of withBody) {
 		const response = await sendOversized(route);
 		if (response.statusCode < 400) accepted.push(`${route.method} ${route.url}`);
@@ -220,7 +205,7 @@ dbTest("a JSON body over 1 MiB is refused on every route that takes one", async 
 	expect(accepted).toEqual([]);
 	// A refused body never reaches the workspace agent. The listening
 	// registry's own socket to the agent is not a relayed request.
-	const relayed = agent.requests
+	const relayed = world.agent.requests
 		.slice(agentRequestsBefore)
 		.filter((request) => request.url !== "/listening/events");
 	expect(relayed).toEqual([]);

@@ -19,13 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOidcClient } from "@portikus/auth";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	CERTIFICATE_JOB_STALE_MS,
 	type CertificateJobRecord,
@@ -33,16 +27,16 @@ import {
 	type CertificateSettingsView,
 	type CertificateStatusFile,
 } from "@portikus/contracts";
-import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { dbDescribe, hasTestDb } from "@portikus/db/testing";
 import { createLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import type { PreflightNet } from "../certificate/preflight.js";
 import { buildServer } from "../server.js";
 import { failAuditFor } from "../testing/fail-audit.js";
-import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import { PUBLIC_URL, testConfig, useApiWorld } from "../testing/test-support.js";
 import { uploadsToCheck } from "./admin-certificate.js";
 
 const skip = !hasTestDb();
@@ -58,8 +52,6 @@ const JOB = "22222222-2222-4222-8222-222222222222";
 const RESET_JOB = "33333333-3333-4333-8333-333333333333";
 const ROOT_PEM = "-----BEGIN CERTIFICATE-----\nROOT\n-----END CERTIFICATE-----\n";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let app: FastifyInstance;
 let root: string;
 let jobsDir: string;
@@ -151,7 +143,7 @@ async function requestFiles() {
 }
 
 async function audits(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", action)
@@ -160,25 +152,14 @@ async function audits(action: string) {
 
 /** Everything a secret could leak into: every log line and every audit row. */
 async function leakSurface(): Promise<string> {
-	const rows = await testDb.db.selectFrom("audit_events").selectAll().execute();
+	const rows = await world.db.selectFrom("audit_events").selectAll().execute();
 	return `${logLines.join("\n")}\n${JSON.stringify(rows)}`;
 }
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ server: false });
 
 beforeEach(async () => {
 	if (skip) return;
-	await testDb.truncate();
 	root = await mkdtemp(join(tmpdir(), "portikus-certificate-"));
 	jobsDir = join(root, "certificate-jobs");
 	statusDir = join(root, "certificate");
@@ -187,7 +168,7 @@ beforeEach(async () => {
 	await putStatus();
 	logLines = [];
 	dnsWorks = true;
-	const config = testConfig(mock.issuer, { CERTIFICATE_JOBS_DIR: jobsDir });
+	const config = testConfig(world.mock.issuer, { CERTIFICATE_JOBS_DIR: jobsDir });
 	const net: PreflightNet = {
 		resolve: async () => (dnsWorks ? ["192.0.2.10"] : []),
 		probe: async (url) => {
@@ -196,7 +177,7 @@ beforeEach(async () => {
 		},
 	};
 	app = buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: createLogger({
 			service: "api",
@@ -340,7 +321,7 @@ dbDescribe("POST /admin/certificate/jobs", () => {
 	});
 
 	test("certificate_audit_failure_does_not_enqueue", async () => {
-		const restore = await failAuditFor(testDb.db, "certificate.job_requested");
+		const restore = await failAuditFor(world.db, "certificate.job_requested");
 		try {
 			const res = await send(carol, "POST", "/admin/certificate/jobs", {
 				kind: "apply",
@@ -402,10 +383,10 @@ dbDescribe("POST /admin/certificate/jobs", () => {
 	test("a second request while one is being written is refused, and nothing more is queued", async () => {
 		// Hold the first request inside its audit insert for a moment.
 		await sql`create or replace function slow_audit() returns trigger language plpgsql as $$
-			begin perform pg_sleep(0.6); return new; end $$`.execute(testDb.db);
+			begin perform pg_sleep(0.6); return new; end $$`.execute(world.db);
 		await sql`create trigger slow_audit before insert on audit_events
 			for each row when (new.action = 'certificate.job_requested')
-			execute function slow_audit()`.execute(testDb.db);
+			execute function slow_audit()`.execute(world.db);
 		try {
 			const results = await Promise.all([
 				send(carol, "POST", "/admin/certificate/jobs", { kind: "check" }),
@@ -418,8 +399,8 @@ dbDescribe("POST /admin/certificate/jobs", () => {
 			expect(results[1]?.json().code).toBe("CERTIFICATE_JOB_BUSY");
 			expect(await requestFiles()).toHaveLength(1);
 		} finally {
-			await sql`drop trigger if exists slow_audit on audit_events`.execute(testDb.db);
-			await sql`drop function if exists slow_audit()`.execute(testDb.db);
+			await sql`drop trigger if exists slow_audit on audit_events`.execute(world.db);
+			await sql`drop function if exists slow_audit()`.execute(world.db);
 		}
 	});
 
@@ -715,7 +696,7 @@ dbDescribe("GET /edge/certificate-ask", () => {
 
 	test("allows the site; a preview host with nothing listening is refused", async () => {
 		const ws = await send(alice, "POST", "/workspaces");
-		const { label } = await testDb.db
+		const { label } = await world.db
 			.selectFrom("workspaces")
 			.select("label")
 			.where("id", "=", ws.json().id)

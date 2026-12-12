@@ -5,13 +5,7 @@
  * stop the loop, and nothing from a conversation reaches the log.
  */
 import type { AddressInfo } from "node:net";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	AI_NOTICE_VERSION,
 	type AssistantServerEvent,
@@ -19,15 +13,10 @@ import {
 	type ConversationSummary,
 	MAX_CHAT_CLIENT_FRAME_BYTES,
 } from "@portikus/contracts";
-import {
-	createTestDb,
-	dbDescribe,
-	insertTestLtiMembership,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbDescribe, insertTestLtiMembership } from "@portikus/db/testing";
 import { createLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import WebSocket from "ws";
 import { createFakeModelClient, type FakeStep } from "../ai/fake-model.js";
 import {
@@ -48,6 +37,7 @@ import {
 	MATRIX_MOCK_USERS,
 	PUBLIC_URL,
 	testConfig,
+	useApiWorld,
 } from "../testing/test-support.js";
 
 const model = vi.hoisted(() => ({ client: null as unknown }));
@@ -76,33 +66,20 @@ vi.mock("../ai/model.js", async (importOriginal) => ({
 	createModelClient: () => model.client,
 }));
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let logLines: string[] = [];
 const ORIGIN = new URL(PUBLIC_URL).origin;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		users: MATRIX_MOCK_USERS,
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ users: MATRIX_MOCK_USERS, server: false });
 
 async function enableAssistant(extra: Record<string, unknown> = {}): Promise<void> {
-	await testDb.db
+	await world.db
 		.updateTable("ai_settings")
 		.set({
 			enabled: true,
 			provider_kind: "openai-compatible",
 			base_url: "https://api.openai.com/v1",
 			model: "gpt-test",
-			key_sealed: sealAiKey(testConfig(mock.issuer), "sk-test-key-1234"),
+			key_sealed: sealAiKey(testConfig(world.mock.issuer), "sk-test-key-1234"),
 			key_hint: "1234",
 			monthly_token_cap: 5_000_000,
 			conversation_token_budget: 200_000,
@@ -113,7 +90,6 @@ async function enableAssistant(extra: Record<string, unknown> = {}): Promise<voi
 }
 
 beforeEach(async () => {
-	await testDb.truncate();
 	await enableAssistant();
 	model.client = null;
 	logLines = [];
@@ -121,8 +97,8 @@ beforeEach(async () => {
 
 async function server(): Promise<FastifyInstance> {
 	const app = buildTestServer(
-		testDb.db,
-		mock.issuer,
+		world.db,
+		world.mock.issuer,
 		{},
 		createLogger({
 			service: "api",
@@ -324,7 +300,7 @@ function fake(steps: FakeStep[]) {
 }
 
 async function storedTypes(id: string): Promise<string[]> {
-	const rows = await testDb.db
+	const rows = await world.db
 		.selectFrom("assistant_events")
 		.select("event")
 		.where("conversation_id", "=", id)
@@ -334,7 +310,7 @@ async function storedTypes(id: string): Promise<string[]> {
 }
 
 async function auditOf(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", action)
@@ -416,7 +392,7 @@ dbDescribe("who may use the assistant", () => {
 					.statusCode,
 			).toBe(204);
 			expect(
-				await testDb.db.selectFrom("assistant_conversations").select("id").execute(),
+				await world.db.selectFrom("assistant_conversations").select("id").execute(),
 			).toEqual([]);
 		}));
 
@@ -445,12 +421,12 @@ dbDescribe("who may use the assistant", () => {
 	test("an instructor may open a conversation only for a course they teach", () =>
 		withApp(async (app) => {
 			const ivy = await signIn(app, "ivy");
-			const taught = await insertTestLtiMembership(testDb.db, ivy.id, {
+			const taught = await insertTestLtiMembership(world.db, ivy.id, {
 				contextId: "taught",
 				role: "instructor",
 			});
 			const carol = await signIn(app, "carol");
-			const other = await insertTestLtiMembership(testDb.db, carol.id, {
+			const other = await insertTestLtiMembership(world.db, carol.id, {
 				contextId: "other",
 				role: "student",
 			});
@@ -474,7 +450,7 @@ dbDescribe("who may use the assistant", () => {
 dbDescribe("the loop", () => {
 	test("the system prompt tells the model the site's account email is on", () =>
 		withApp(async (app) => {
-			await testDb.db
+			await world.db
 				.insertInto("settings")
 				.values({ id: 1, shutdown_grace_seconds: 600, account_email_enabled: true })
 				.onConflict((oc) =>
@@ -529,13 +505,13 @@ dbDescribe("the loop", () => {
 				systemPrompt({ role: "administrator", readOnly: false }, false),
 			);
 
-			const [row] = await testDb.db
+			const [row] = await world.db
 				.selectFrom("assistant_conversations")
 				.selectAll()
 				.execute();
 			expect(row?.tokens_used).toBe("15");
 			expect(row?.title).toBe("hello");
-			const usage = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+			const usage = await world.db.selectFrom("ai_usage_days").selectAll().execute();
 			expect(usage).toMatchObject([
 				{
 					user_id: carol.id,
@@ -599,7 +575,7 @@ dbDescribe("the loop", () => {
 			expect(used).toHaveLength(1);
 			expect(used[0]).toMatchObject({ via: "assistant", actor: `user:${carol.id}` });
 			expect(used[0]?.metadata).toMatchObject({ operation: "users.list", status: 200 });
-			const row = await testDb.db
+			const row = await world.db
 				.selectFrom("assistant_conversations")
 				.select("tokens_used")
 				.executeTakeFirstOrThrow();
@@ -623,7 +599,7 @@ dbDescribe("the loop", () => {
 			});
 			expect(lastToolResults(client.requests[1] as StepRequest)[0]?.isError).toBe(true);
 			expect(
-				await testDb.db.selectFrom("assistant_approvals").selectAll().execute(),
+				await world.db.selectFrom("assistant_approvals").selectAll().execute(),
 			).toEqual([]);
 			expect(await auditOf("assistant.used")).toEqual([]);
 			socket.socket.close();
@@ -672,7 +648,7 @@ dbDescribe("the loop", () => {
 			expect(used.map((r) => r.metadata)).toMatchObject([
 				{ operation: "users.update_settings", status: 200 },
 			]);
-			const [row] = await testDb.db
+			const [row] = await world.db
 				.selectFrom("assistant_approvals")
 				.selectAll()
 				.execute();
@@ -743,7 +719,7 @@ dbDescribe("the loop", () => {
 			await attempt(2, { optionId: "approve" });
 			const disabled = async () =>
 				(
-					await testDb.db
+					await world.db
 						.selectFrom("users")
 						.select("disabled_at")
 						.where("id", "=", alice.id)
@@ -752,7 +728,7 @@ dbDescribe("the loop", () => {
 			expect(await disabled()).toBeNull();
 			await attempt(3, { optionId: "approve", confirmation: "users.disable" });
 			expect(await disabled()).not.toBeNull();
-			const rows = await testDb.db
+			const rows = await world.db
 				.selectFrom("assistant_approvals")
 				.select(["tool_call_id", "status", "confirm_text"])
 				.orderBy("tool_call_id")
@@ -928,7 +904,7 @@ dbDescribe("the loop", () => {
 				confirmation: "users.disable",
 			});
 			expect(await socket.closed).toBe(CloseCode.SESSION_ENDED);
-			const [row] = await testDb.db
+			const [row] = await world.db
 				.selectFrom("assistant_approvals")
 				.selectAll()
 				.execute();
@@ -978,7 +954,7 @@ dbDescribe("the loop", () => {
 			expect(refused).toMatchObject({ message: SECRET_TEXT });
 			expect(client.requests).toHaveLength(0);
 			expect(await storedTypes(conv.id)).toEqual([]);
-			const row = await testDb.db
+			const row = await world.db
 				.selectFrom("assistant_conversations")
 				.select("title")
 				.where("id", "=", conv.id)
@@ -1036,7 +1012,7 @@ dbDescribe("the loop", () => {
 						if (how === "signed out") {
 							await call(app, carol, "POST", "/auth/logout");
 						} else {
-							await testDb.db
+							await world.db
 								.updateTable("users")
 								.set({ disabled_at: new Date().toISOString() })
 								.where("id", "=", carol.id)
@@ -1082,7 +1058,7 @@ dbDescribe("the loop", () => {
 				code: "NOT_FOUND",
 			});
 			expect(
-				await testDb.db.selectFrom("assistant_approvals").selectAll().execute(),
+				await world.db.selectFrom("assistant_approvals").selectAll().execute(),
 			).toEqual([]);
 			socket.socket.close();
 		}));
@@ -1212,7 +1188,7 @@ dbDescribe("the loop", () => {
 		}));
 
 	test("a pending approval survives a restart and is answered on the new server", async () => {
-		await testDb.truncate();
+		await world.testDb.truncate();
 		await enableAssistant();
 		const first = await server();
 		let conv: ConversationSummary;
@@ -1249,7 +1225,7 @@ dbDescribe("the loop", () => {
 			await socket.waitFor(
 				(f) => f.type === "message" && f.markdown === "Disabled after the restart.",
 			);
-			const row = await testDb.db
+			const row = await world.db
 				.selectFrom("users")
 				.select("disabled_at")
 				.where("id", "=", aliceId)
@@ -1262,7 +1238,7 @@ dbDescribe("the loop", () => {
 	test("an instructor's tools leave out administrator operations, and answer as the routes do", () =>
 		withApp(async (app) => {
 			const ivy = await signIn(app, "ivy");
-			const course = await insertTestLtiMembership(testDb.db, ivy.id, {
+			const course = await insertTestLtiMembership(world.db, ivy.id, {
 				contextId: "ivy-course",
 				role: "instructor",
 			});
@@ -1355,7 +1331,7 @@ dbDescribe(
 			[
 				"an account disabled",
 				(_app, carol) =>
-					testDb.db
+					world.db
 						.updateTable("users")
 						.set({ disabled_at: new Date().toISOString() })
 						.where("id", "=", carol.id)
@@ -1364,7 +1340,7 @@ dbDescribe(
 			[
 				"a role lowered straight in the database",
 				(_app, carol) =>
-					testDb.db
+					world.db
 						.updateTable("users")
 						.set({ role: "student" })
 						.where("id", "=", carol.id)
@@ -1373,7 +1349,7 @@ dbDescribe(
 			[
 				"a session that ran out",
 				(_app, carol) =>
-					testDb.db
+					world.db
 						.updateTable("sessions")
 						.set({ expires_at: new Date(Date.now() - 1000).toISOString() })
 						.where("user_id", "=", carol.id)
@@ -1445,7 +1421,7 @@ dbDescribe("bulk work through run_batch", () => {
 			await turnsFinished(socket, 2);
 			expect(outputOf(socket, "call-b1")).toBe(REFUSED_TEXT);
 			expect(
-				await testDb.db
+				await world.db
 					.selectFrom("account_invitations")
 					.select("id")
 					.where("email", "like", "n%@example.edu")
@@ -1489,7 +1465,7 @@ dbDescribe("bulk work through run_batch", () => {
 			expect(table.ok).toBe(2);
 			expect(
 				(
-					await testDb.db
+					await world.db
 						.selectFrom("account_invitations")
 						.select("email")
 						.where("email", "like", "n%@example.edu")
@@ -1509,7 +1485,7 @@ dbDescribe("bulk work through run_batch", () => {
 				isError: true,
 				text: expect.stringContaining('"results"'),
 			});
-			const [row] = await testDb.db
+			const [row] = await world.db
 				.selectFrom("assistant_approvals")
 				.selectAll()
 				.execute();
@@ -1550,7 +1526,7 @@ dbDescribe("bulk work through run_batch", () => {
 			});
 			expect(socket.frames.some((f) => f.type === "permission.requested")).toBe(false);
 			expect(
-				await testDb.db.selectFrom("assistant_approvals").selectAll().execute(),
+				await world.db.selectFrom("assistant_approvals").selectAll().execute(),
 			).toEqual([]);
 			expect(await auditOf("assistant.used")).toEqual([]);
 			socket.socket.close();
@@ -1576,7 +1552,7 @@ dbDescribe("bulk work through run_batch", () => {
 				risk: "destructive",
 				confirmText: "egress.add_entry",
 			});
-			const stored = await testDb.db
+			const stored = await world.db
 				.selectFrom("assistant_approvals")
 				.select("confirm_text")
 				.where("tool_call_id", "=", "call-b5")
@@ -1609,7 +1585,7 @@ dbDescribe("bulk work through run_batch", () => {
 dbDescribe("Diagnose", () => {
 	/** A stopped workspace with no agent, so its agent reads answer with errors the model still sees. */
 	async function makeWorkspace(): Promise<string> {
-		const owner = await testDb.db
+		const owner = await world.db
 			.insertInto("users")
 			.values({
 				oidc_issuer: "http://mock",
@@ -1621,7 +1597,7 @@ dbDescribe("Diagnose", () => {
 			})
 			.returning("id")
 			.executeTakeFirstOrThrow();
-		const row = await testDb.db
+		const row = await world.db
 			.insertInto("workspaces")
 			.values({
 				label: `ws-${crypto.randomUUID().slice(0, 8)}`,
@@ -1698,7 +1674,7 @@ dbDescribe("Diagnose", () => {
 			).toBe(true);
 			expect(socket.frames.some((f) => f.type === "permission.requested")).toBe(false);
 			expect(
-				await testDb.db.selectFrom("assistant_approvals").selectAll().execute(),
+				await world.db.selectFrom("assistant_approvals").selectAll().execute(),
 			).toEqual([]);
 
 			const list = await call(app, carol, "GET", "/assistant/conversations");
@@ -1825,7 +1801,7 @@ dbDescribe("Diagnose", () => {
 			const carol = await signIn(app, "carol");
 			const conv = await newConversation(app, carol, { context: { kind: "health" } });
 			fake([reply("x")]);
-			await testDb.db.deleteFrom("sessions").execute();
+			await world.db.deleteFrom("sessions").execute();
 			const upgrade = await upgradeStatus(
 				app,
 				`/assistant/conversations/${conv.id}/socket`,
@@ -1838,7 +1814,7 @@ dbDescribe("Diagnose", () => {
 
 dbDescribe("listed actions and the step-up proof (SPEC.md section 5.3)", () => {
 	async function role(id: string) {
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("users")
 			.select("role")
 			.where("id", "=", id)
@@ -1848,9 +1824,9 @@ dbDescribe("listed actions and the step-up proof (SPEC.md section 5.3)", () => {
 
 	test("a lapsed window holds the approval open; after a fresh proof a reconnected socket approves it", () =>
 		withApp(async (app) => {
-			const admin = await localAdministrator(app, testDb.db);
+			const admin = await localAdministrator(app, world.db);
 			const alice = await signIn(app, "alice");
-			await ageProof(testDb.db, admin.id);
+			await ageProof(world.db, admin.id);
 			const conv = await newConversation(app, admin);
 			fake([
 				toolCall("call-s1", "run_operation", {
@@ -1876,7 +1852,7 @@ dbDescribe("listed actions and the step-up proof (SPEC.md section 5.3)", () => {
 				(f) => f.type === "error" && "code" in f && f.code === "STEP_UP_REQUIRED",
 			);
 			expect(refused).toMatchObject({ type: "error", code: "STEP_UP_REQUIRED" });
-			const [pending] = await testDb.db
+			const [pending] = await world.db
 				.selectFrom("assistant_approvals")
 				.select("status")
 				.execute();
@@ -1899,9 +1875,9 @@ dbDescribe("listed actions and the step-up proof (SPEC.md section 5.3)", () => {
 
 	test("a socket opened with the old session ID is closed by a proof and never acts in its window", () =>
 		withApp(async (app) => {
-			const admin = await localAdministrator(app, testDb.db);
+			const admin = await localAdministrator(app, world.db);
 			const alice = await signIn(app, "alice");
-			await ageProof(testDb.db, admin.id);
+			await ageProof(world.db, admin.id);
 			const conv = await newConversation(app, admin);
 			fake([
 				toolCall("call-s4", "run_operation", {
@@ -1926,7 +1902,7 @@ dbDescribe("listed actions and the step-up proof (SPEC.md section 5.3)", () => {
 				}),
 			).toBe(401);
 			expect(await role(alice.id)).toBe("student");
-			const [pending] = await testDb.db
+			const [pending] = await world.db
 				.selectFrom("assistant_approvals")
 				.select("status")
 				.execute();
@@ -1953,9 +1929,9 @@ dbDescribe("listed actions and the step-up proof (SPEC.md section 5.3)", () => {
 
 	test("a card for an action off the list carries no flag, even for a local-password administrator", () =>
 		withApp(async (app) => {
-			const admin = await localAdministrator(app, testDb.db);
+			const admin = await localAdministrator(app, world.db);
 			const alice = await signIn(app, "alice");
-			await ageProof(testDb.db, admin.id);
+			await ageProof(world.db, admin.id);
 			const conv = await newConversation(app, admin);
 			fake([
 				toolCall("call-s3", "run_operation", {

@@ -112,10 +112,14 @@ export interface ApiWorldOptions {
 	agent?: string;
 	/** Overrides for the API config; a function runs before each test's server is built, for values known only by then. */
 	config?: Partial<ApiConfig> | (() => Partial<ApiConfig>);
+	/** The logger each test's server gets, made before the server so a test can read the lines it collects. */
+	logger?: () => Logger;
 	/** The mock provider's people, when a test signs in more than alice, bob and carol. */
 	users?: Record<string, MockUser>;
 	/** `false` when tests sign in by session cookie and need no provider. */
 	mock?: false;
+	/** `false` when each test builds its own server, because it needs settings or timing the shared one cannot give. */
+	server?: false;
 }
 
 /** What `useApiWorld` hands a test file. Reads fail loudly when the part was not asked for. */
@@ -124,15 +128,20 @@ export interface ApiWorld {
 	readonly db: Kysely<Database>;
 	readonly mock: MockOidcProvider;
 	readonly agent: FakeAgent;
-	/** A fresh server for each test, closed after it. */
-	readonly app: FastifyInstance;
+	/**
+	 * A fresh server for each test, closed after it. A test that needs one with
+	 * other settings closes this one and assigns its own; whichever is current at
+	 * the end is closed.
+	 */
+	app: FastifyInstance;
 }
 
 /**
  * The setup most API test files repeat: a database of the file's own, the mock
  * provider, optionally a fake agent, and before each test a truncated
- * database and a new server. Call it once at the top of the file or group; a
- * hook of the file's own registered after it runs after the server is built.
+ * database, a fake agent reset to new and a new server. Call it once at the
+ * top of the file or group; a hook of the file's own registered after it runs
+ * after the server is built, so seed the fake agent there, not in a `beforeAll`.
  */
 export function useApiWorld(options: ApiWorldOptions = {}): ApiWorld {
 	let testDb: TestDb | undefined;
@@ -157,7 +166,10 @@ export function useApiWorld(options: ApiWorldOptions = {}): ApiWorld {
 			return part(agent, "fake agent (pass agent: token)");
 		},
 		get app() {
-			return part(app, "server");
+			return part(app, "server (server: false, or the database is skipped)");
+		},
+		set app(value: FastifyInstance) {
+			app = value;
 		},
 	};
 
@@ -185,16 +197,23 @@ export function useApiWorld(options: ApiWorldOptions = {}): ApiWorld {
 	beforeEach(async () => {
 		if (!testDb) return;
 		await testDb.truncate();
+		agent?.reset();
+		if (options.server === false) return;
 		const config =
 			typeof options.config === "function" ? options.config() : options.config;
-		const server = buildTestServer(testDb.db, mock?.issuer ?? UNUSED_ISSUER, {
-			...(agent ? { AGENT_PORT: agent.port } : {}),
-			...config,
-		});
+		const server = buildTestServer(
+			testDb.db,
+			mock?.issuer ?? UNUSED_ISSUER,
+			{
+				...(agent ? { AGENT_PORT: agent.port } : {}),
+				...config,
+			},
+			options.logger?.(),
+		);
 		app = server;
 		await server.ready();
 		return async () => {
-			await server.close();
+			await app?.close();
 		};
 	});
 

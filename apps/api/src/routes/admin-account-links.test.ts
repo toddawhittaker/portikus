@@ -1,24 +1,16 @@
 import { createOidcClient, createSession, type LtiPlatform } from "@portikus/auth";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import {
-	createTestDb,
 	dbDescribe,
 	insertTestLtiMembership,
 	insertTestLtiUser,
-	type TestDb,
 } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
-import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import { PUBLIC_URL, testConfig, useApiWorld } from "../testing/test-support.js";
 
 /**
  * An administrator links and unlinks accounts for someone else (SPEC.md
@@ -36,25 +28,14 @@ const platform: LtiPlatform = {
 	mock: true,
 };
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let app: FastifyInstance;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	const config = testConfig(mock.issuer);
+	const config = testConfig(world.mock.issuer);
 	app = buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: collectingLogger("debug").logger,
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -67,7 +48,7 @@ beforeEach(async () => {
 async function signIn(user: string): Promise<{ id: string; jar: CookieJar }> {
 	const jar = new CookieJar();
 	await loginAs(app, user, jar);
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("users")
 		.select("id")
 		.where("oidc_subject", "=", user)
@@ -77,13 +58,13 @@ async function signIn(user: string): Promise<{ id: string; jar: CookieJar }> {
 
 /** A course account with a workspace and a live session. */
 async function courseAccount(subject = "course-sub-1") {
-	const id = await insertTestLtiUser(testDb.db, LMS, {
+	const id = await insertTestLtiUser(world.db, LMS, {
 		oidc_subject: subject,
 		display_name: "Sam Student",
 		email: "sam@example.edu",
 	});
-	await insertTestLtiMembership(testDb.db, id, { issuer: LMS });
-	const workspace = await testDb.db
+	await insertTestLtiMembership(world.db, id, { issuer: LMS });
+	const workspace = await world.db
 		.insertInto("workspaces")
 		.values({
 			owner_user_id: id,
@@ -93,7 +74,7 @@ async function courseAccount(subject = "course-sub-1") {
 		})
 		.returning("id")
 		.executeTakeFirstOrThrow();
-	await createSession(testDb.db, id, 43200, { method: "lti", courseUserId: null });
+	await createSession(world.db, id, 43200, { method: "lti", courseUserId: null });
 	return { id, workspaceId: workspace.id };
 }
 
@@ -112,7 +93,7 @@ function call(
 }
 
 async function audits(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.select(["actor", "target", "result", "metadata"])
 		.where("action", "=", action)
@@ -121,7 +102,7 @@ async function audits(action: string) {
 }
 
 async function notices(userId: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("notifications")
 		.select(["title", "body", "kept"])
 		.where("user_id", "=", userId)
@@ -133,12 +114,12 @@ dbDescribe("Administrator linking", () => {
 		const carol = await signIn("carol");
 		const alice = await signIn("alice");
 		const course = await courseAccount();
-		const membership = await testDb.db
+		const membership = await world.db
 			.selectFrom("lti_memberships")
 			.select("context_id")
 			.where("user_id", "=", course.id)
 			.executeTakeFirstOrThrow();
-		await testDb.db
+		await world.db
 			.insertInto("lti_membership_removals")
 			.values({ context_id: membership.context_id, user_id: alice.id })
 			.execute();
@@ -147,7 +128,7 @@ dbDescribe("Administrator linking", () => {
 			courseUserId: course.id,
 		});
 		expect(res.statusCode).toBe(200);
-		expect(await testDb.db.selectFrom("lti_memberships").selectAll().execute()).toEqual(
+		expect(await world.db.selectFrom("lti_memberships").selectAll().execute()).toEqual(
 			[],
 		);
 		const [linked] = await audits("user.linked");
@@ -167,14 +148,14 @@ dbDescribe("Administrator linking", () => {
 			{ courseUserId: course.id, platformName: "Test LMS", displayName: "Sam Student" },
 		]);
 
-		const workspace = await testDb.db
+		const workspace = await world.db
 			.selectFrom("workspaces")
 			.select(["archived_at", "desired_state"])
 			.where("id", "=", course.workspaceId)
 			.executeTakeFirstOrThrow();
 		expect(workspace.archived_at).not.toBeNull();
 		expect(workspace.desired_state).toBe("stopped");
-		const sessions = await testDb.db
+		const sessions = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", course.id)
@@ -226,7 +207,7 @@ dbDescribe("Administrator linking", () => {
 		await call(carol.jar, "POST", `/admin/users/${alice.id}/links`, {
 			courseUserId: course.id,
 		});
-		await createSession(testDb.db, alice.id, 3600, {
+		await createSession(world.db, alice.id, 3600, {
 			method: "lti",
 			courseUserId: course.id,
 		});
@@ -239,14 +220,14 @@ dbDescribe("Administrator linking", () => {
 		expect(res.statusCode).toBe(200);
 		expect(res.json().links).toEqual([]);
 
-		const workspace = await testDb.db
+		const workspace = await world.db
 			.selectFrom("workspaces")
 			.select(["archived_at", "desired_state"])
 			.where("id", "=", course.workspaceId)
 			.executeTakeFirstOrThrow();
 		expect(workspace.archived_at).toBeNull();
 		expect(workspace.desired_state).toBe("stopped");
-		const launched = await testDb.db
+		const launched = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", alice.id)
@@ -274,7 +255,7 @@ dbDescribe("Administrator linking", () => {
 		await call(carol.jar, "POST", `/admin/users/${alice.id}/links`, {
 			courseUserId: course.id,
 		});
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ role: "administrator", disabled_at: new Date().toISOString() })
 			.where("id", "=", alice.id)
@@ -349,7 +330,7 @@ dbDescribe("Administrator linking", () => {
 	test("refuses an SSO account whose role is above the course account's last launch", async () => {
 		const carol = await signIn("carol");
 		const alice = await signIn("alice");
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ role: "instructor", granted_role: "instructor" })
 			.where("id", "=", alice.id)
@@ -362,11 +343,11 @@ dbDescribe("Administrator linking", () => {
 		expect(refused.json().message).toContain("higher role");
 		const [denied] = (await audits("user.linked")).filter((a) => a.result === "denied");
 		expect(denied?.metadata).toMatchObject({ reason: "role_higher" });
-		const links = await testDb.db.selectFrom("account_links").selectAll().execute();
+		const links = await world.db.selectFrom("account_links").selectAll().execute();
 		expect(links).toEqual([]);
 
 		// The same person launching as an instructor may be linked.
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ provider_role: "instructor", role: "instructor" })
 			.where("id", "=", course.id)
