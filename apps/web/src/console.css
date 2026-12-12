@@ -47,9 +47,13 @@
 		min-height: var(--size-control-lg);
 		align-items: center;
 	}
-	/* A box or a radio takes the tap across its whole label, at least 44 px tall. */
+	/* A box or a radio takes the tap across its whole label, at least 44 px tall;
+	   a switch's box sits in a span beside its thumb. */
 	:is(.pk-adminframe-scroll, .pk-course-main)
-		label:has(> input:is([type="checkbox"], [type="radio"])) {
+		label:is(
+			:has(> input:is([type="checkbox"], [type="radio"])),
+			:has(> span > input[role="switch"])
+		) {
 		min-block-size: var(--size-control-lg);
 	}
 	/* A row's box: the whole 44 px square around it takes the tap. */
@@ -91,7 +95,10 @@
 		min-height: var(--size-control-lg);
 	}
 	[data-controls="console"]:is([role="dialog"], [role="alertdialog"])
-		label:has(> input:is([type="checkbox"], [type="radio"])) {
+		label:is(
+			:has(> input:is([type="checkbox"], [type="radio"])),
+			:has(> span > input[role="switch"])
+		) {
 		min-block-size: var(--size-control-lg);
 	}
 	.pk-menu :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]) {
