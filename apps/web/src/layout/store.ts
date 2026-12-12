@@ -300,7 +300,12 @@ export function createLayoutStore(projectId: string | null = null) {
 			const follow = (id: string) => tree.followTab(state.layout, layout, id, paneNow);
 			const history = pruneHistory(state.tabHistory.map(follow), layout);
 			const current = state.activeTabId === null ? null : follow(state.activeTabId);
-			const activeTabId = tree.pickActive(layout, current, history);
+			// With no history, as after a reload, go left then right, as closeTab does.
+			const index = state.layout.tabs.findIndex((tab) => tab.id === state.activeTabId);
+			const neighbours = [state.layout.tabs[index - 1], state.layout.tabs[index + 1]]
+				.map((tab) => (tab === undefined ? null : follow(tab.id)))
+				.filter((id): id is string => layout.tabs.some((tab) => tab.id === id));
+			const activeTabId = tree.pickActive(layout, current, [...history, ...neighbours]);
 			return { activeTabId, tabHistory: remember(history, activeTabId) };
 		}
 
@@ -360,7 +365,11 @@ export function createLayoutStore(projectId: string | null = null) {
 			loadRemote: (saved, version) =>
 				set((state) => {
 					if (state.version !== null && version <= state.version) return state;
-					if (state.dragging) return { heldRemote: { layout: saved, version } };
+					if (state.dragging) {
+						// Reads can answer out of order; keep the newest one held.
+						if (state.heldRemote && version <= state.heldRemote.version) return state;
+						return { heldRemote: { layout: saved, version } };
+					}
 					const layout = tree.mergeRemote(
 						state.layout,
 						saved,

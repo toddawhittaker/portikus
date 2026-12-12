@@ -204,3 +204,34 @@ for (const colorScheme of ["light", "dark"] as const) {
 		});
 	}
 }
+
+test("headings in the box are the size they will be in a reply", async ({
+	page,
+	context,
+}) => {
+	const { box } = await open(page, context);
+	await page.keyboard.type("# Plan");
+	await newLine(page);
+	await page.keyboard.type("## Steps");
+	await newLine(page);
+	await page.keyboard.type("### Detail");
+	await expect(box.locator("h3")).toHaveText("Detail");
+	const typed = await box.evaluate((root) =>
+		["h1", "h2", "h3"].map(
+			(tag) => getComputedStyle(root.querySelector(tag) as Element).fontSize,
+		),
+	);
+	// A reply's headings, read from the same stylesheet a reply uses.
+	const reply = await page.evaluate(() => {
+		const md = document.createElement("div");
+		md.className = "pk-markdown pk-chat-md";
+		md.innerHTML = "<h1>a</h1><h2>b</h2><h3>c</h3>";
+		document.body.append(md);
+		const sizes = ["h1", "h2", "h3"].map(
+			(tag) => getComputedStyle(md.querySelector(tag) as Element).fontSize,
+		);
+		md.remove();
+		return sizes;
+	});
+	expect(typed).toEqual(reply);
+});

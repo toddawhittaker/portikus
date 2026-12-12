@@ -33,7 +33,7 @@ export const UNREACHABLE_MESSAGE =
 const UNREACHABLE = "OPERATION_UNREACHABLE";
 
 /** True when checks kept failing, so the outcome is still unknown. */
-const isUnreachable = (error: unknown) =>
+export const isUnreachable = (error: unknown) =>
 	error instanceof ApiError && error.code === UNREACHABLE;
 
 const operationUrl = (workspaceId: string) =>

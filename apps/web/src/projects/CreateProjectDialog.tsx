@@ -63,8 +63,15 @@ export function CreateProjectDialog({
 			: []),
 	];
 
+	const ready =
+		slug !== "" &&
+		!clash &&
+		(mode !== "clone" || url.trim() !== "") &&
+		(mode !== "template" || template !== "");
+
 	function submit() {
-		if (submitting.current) return;
+		// Enter submits the form, so it must honour the button's disabled state.
+		if (submitting.current || !ready) return;
 		submitting.current = true;
 		create.mutate(
 			{
@@ -84,12 +91,6 @@ export function CreateProjectDialog({
 			},
 		);
 	}
-
-	const ready =
-		slug !== "" &&
-		!clash &&
-		(mode !== "clone" || url.trim() !== "") &&
-		(mode !== "template" || template !== "");
 
 	return (
 		<DialogRoot open onOpenChange={(open) => !open && onClose()}>

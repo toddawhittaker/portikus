@@ -827,3 +827,45 @@ describe("a dialog saves against the version it opened with (SPEC.md section 20.
 		expect(calls[1]?.body).toEqual({ version: 4, ports: [443] });
 	});
 });
+
+test.each([
+	["egress-add", "egress-entry"],
+	["egress-block-add", "egress-block"],
+])(
+	"a second Enter while %s's dialog saves sends nothing more",
+	async (opener, prefix) => {
+		const view = egressView({
+			mode: prefix === "egress-block" ? "open" : "allow-list",
+		});
+		let posts = 0;
+		let answer: (response: Response) => void = () => {};
+		stubFetch((url, init) => {
+			if (url === "/admin/proxy-hosts") {
+				return json(404, { code: "NOT_FOUND", message: "Not found." });
+			}
+			if ((init?.method ?? "GET") === "GET") return json(200, view);
+			posts += 1;
+			return new Promise<Response>((resolve) => {
+				answer = resolve;
+			});
+		});
+		renderWithQuery(<NetworkTab />);
+		await shown();
+		fireEvent.click(screen.getByTestId(opener));
+		const dialog = await screen.findByTestId(`${prefix}-dialog`);
+		const value = within(dialog).getByTestId(`${prefix}-value`);
+		fireEvent.change(value, { target: { value: "example.org" } });
+		fireEvent.keyDown(value, { key: "Enter" });
+		await waitFor(() => expect(posts).toBe(1));
+		await waitFor(() =>
+			expect(
+				within(dialog).getByTestId(`${prefix}-save`).getAttribute("aria-busy"),
+			).toBe("true"),
+		);
+		fireEvent.keyDown(value, { key: "Enter" });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(posts).toBe(1);
+		answer(json(200, { ...view, version: view.version + 1 }));
+		await waitFor(() => expect(screen.queryByTestId(`${prefix}-dialog`)).toBeNull());
+	},
+);
