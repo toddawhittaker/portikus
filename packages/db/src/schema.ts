@@ -277,6 +277,8 @@ interface WorkspacesTable {
 	keep_running_until: ColumnType<Date | null, string | null | undefined, string | null>;
 	/** Start retries spent since the last good start (SPEC.md section 6). */
 	start_retries: Generated<number>;
+	/** When the workspace last went into error; start retries wait from it. */
+	errored_at: ColumnType<Date | null, string | null | undefined, string | null>;
 	/** The UTC day the package survey last read this workspace (ADR 0042). */
 	package_surveyed_on: ColumnType<
 		Date | null,

@@ -1138,7 +1138,7 @@ test.skipIf(skip)("an errored workspace is not retried every second", async () =
 		state: "error",
 		desired_state: "running",
 		error_code: "STORAGE_FULL",
-		updated_at: now.toISOString(),
+		errored_at: now.toISOString(),
 	});
 
 	await sweep(tdb.db, fake, cfg, now, { lastRefreshAt: now });
@@ -3048,5 +3048,81 @@ test.skipIf(skip)(
 			(a) => a.action === "workspace.observed_running",
 		);
 		expect(audit?.metadata).toEqual({ resolvedFromList: true });
+	},
+);
+
+// SPEC.md section 6.4: a hold keeps the workspace running, even one set while
+// the sweep is past its deadline maths and about to stop the workspace.
+test.skipIf(skip)(
+	"a hold committed while the grace stop waits on the row is not overridden",
+	async () => {
+		const now = new Date();
+		const id = await insertWorkspace({
+			state: "running",
+			desired_state: "running",
+			last_activity_at: now.toISOString(),
+			disconnected_at: new Date(now.getTime() - 700_000).toISOString(),
+			shutdown_deadline: new Date(now.getTime() - 100_000).toISOString(),
+		});
+
+		let swept: Promise<unknown> | undefined;
+		await tdb.db.transaction().execute(async (trx) => {
+			// As the API sets a hold: the deadline is left for the next sweep.
+			await trx
+				.updateTable("workspaces")
+				.set({ keep_running_until: new Date(now.getTime() + HOUR).toISOString() })
+				.where("id", "=", id)
+				.execute();
+			// The grace stop blocks on the row lock until this transaction commits.
+			swept = sweepHeld(now);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+		});
+		await swept;
+
+		expect((await getWorkspace(id)).state).toBe("running");
+		await sweepHeld(now);
+		const ws = await getWorkspace(id);
+		expect(ws.state).toBe("running");
+		expect(ws.shutdown_deadline).toBeNull();
+	},
+);
+
+// SPEC.md section 6.3: retries wait from the failure, so a browser that
+// reconnects while the workspace is in error does not push them back.
+test.skipIf(skip)("a reconnect does not push back a start retry", async () => {
+	const now = new Date();
+	const failedAt = new Date(now.getTime() - 90_000).toISOString();
+	const id = await insertWorkspace({
+		state: "error",
+		desired_state: "running",
+		start_retries: 2,
+		errored_at: failedAt,
+		updated_at: failedAt,
+	});
+	// As the API's presence does on every connect.
+	await tdb.db
+		.updateTable("workspaces")
+		.set({ desired_state: "running", updated_at: now.toISOString() })
+		.where("id", "=", id)
+		.execute();
+
+	await sweep(tdb.db, fake, cfg, now, { lastRefreshAt: now });
+
+	expect(fake.calls.filter((c) => c.method === "start")).toHaveLength(1);
+	expect((await getWorkspace(id)).state).toBe("running");
+});
+
+test.skipIf(skip)(
+	"a failed start stamps when the workspace went into error",
+	async () => {
+		fake.startResult = new ControllerClientError("OPERATION_FAILED", "ln exited 1");
+		const id = await insertWorkspace({ state: "stopped", desired_state: "running" });
+		const before = Date.now();
+
+		await sweepHeld(new Date());
+
+		const ws = await getWorkspace(id);
+		expect(ws.state).toBe("error");
+		expect(ws.errored_at?.getTime()).toBeGreaterThanOrEqual(before - 1000);
 	},
 );

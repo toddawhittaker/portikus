@@ -186,9 +186,19 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 		caller: AbortSignal | undefined,
 		fn: (signal: AbortSignal) => Promise<T>,
 	): Promise<T> {
+		if (caller?.aborted) return Promise.reject(caller.reason);
 		const existing = inflight.get(key);
 		if (existing?.controller.signal.aborted) {
-			return existing.settled.then(() => singleFlight(key, caller, fn));
+			if (!caller) return existing.settled.then(() => singleFlight(key, caller, fn));
+			// A caller that gives up during the wait is answered now and starts nothing.
+			return new Promise<T>((resolve, reject) => {
+				const onAbort = (): void => reject(caller.reason);
+				caller.addEventListener("abort", onAbort, { once: true });
+				void existing.settled.then(() => {
+					caller.removeEventListener("abort", onAbort);
+					singleFlight(key, caller, fn).then(resolve, reject);
+				});
+			});
 		}
 		let flight = existing;
 		if (!flight) {

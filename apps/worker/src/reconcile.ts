@@ -410,6 +410,8 @@ async function stopAfterGrace(ctx: SweepContext): Promise<void> {
 		})
 		.where("state", "=", "running")
 		.where("shutdown_deadline", "<=", now)
+		// A hold set since the deadline was computed wins; the next sweep clears the deadline.
+		.where("keep_running_until", "is", null)
 		.where(notInFlight())
 		.where(noConnections)
 		.returning(["id", "incus_instance_name"])
@@ -492,7 +494,7 @@ async function retryErrored(ctx: SweepContext): Promise<void> {
 			"label",
 			"quota_config",
 			"start_retries",
-			"updated_at",
+			"errored_at",
 		])
 		.where("state", "=", "error")
 		.where("desired_state", "in", ["running", "restarting"])
@@ -504,7 +506,8 @@ async function retryErrored(ctx: SweepContext): Promise<void> {
 
 	for (const ws of errorRetryStart) {
 		const wait = retryWaitMs(ws.start_retries);
-		if (wait === null || ws.updated_at.getTime() + wait > now.getTime()) continue;
+		const since = ws.errored_at?.getTime() ?? 0;
+		if (wait === null || since + wait > now.getTime()) continue;
 		const attempt = ws.start_retries + 1;
 		record(ws.id, "retry start");
 		log.info({ workspaceId: ws.id, attempt }, "retrying a failed start");

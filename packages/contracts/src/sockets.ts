@@ -7,6 +7,9 @@ import {
 import { ListeningService } from "./listening.js";
 import { Workspace } from "./workspace.js";
 
+/** How often a browser sends a heartbeat; presence must outlast it (SPEC.md §6.4). */
+export const PRESENCE_HEARTBEAT_MS = 15_000;
+
 /**
  * Messages a browser sends on the workspace WebSocket (SPEC.md §5.4, §6.4).
  * The heartbeat keeps the connection counted as present; activity is a key
