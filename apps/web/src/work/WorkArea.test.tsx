@@ -870,6 +870,87 @@ test("closing a tab that holds a file with unsaved edits asks first", async () =
 	await waitFor(() => expect(screen.queryByTestId(`tab-file:${lone}`)).toBeNull());
 });
 
+/** Closing a file's pane from its menu asks as its tab would (SPEC.md §8.3). */
+test("Close in an unsaved file pane's menu asks first, and only then closes", async () => {
+	const path = "src/app.ts";
+	stubFetch({
+		layout: {
+			tabs: [
+				{
+					id: "tab1",
+					root: {
+						type: "split",
+						direction: "row",
+						sizes: [50, 50],
+						children: [
+							{ type: "leaf", terminalId: ONE },
+							{ type: "file", path },
+						],
+					},
+				},
+			],
+		},
+		terminals: [terminal(ONE, "zsh")],
+	});
+	const { store } = renderArea();
+	const actions = await screen.findByTestId(`file-frame-actions-${path}`);
+	act(() => store.getState().setTabUnsaved(`file:${path}`, true));
+	const closeFromMenu = () => {
+		actions.focus();
+		fireEvent.keyDown(actions, { key: "Enter" });
+		fireEvent.click(screen.getByTestId("file-frame-close"));
+	};
+
+	closeFromMenu();
+	const dialog = await screen.findByRole("alertdialog");
+	expect(dialog.textContent).toContain("Close this file?");
+	expect(dialog.textContent).toContain(
+		"app.ts has changes that are not saved. Closing the file discards them.",
+	);
+	fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+	await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+	expect(screen.getByTestId(`file-frame-${path}`)).toBeTruthy();
+
+	closeFromMenu();
+	fireEvent.click(await screen.findByRole("button", { name: "Close file" }));
+	await waitFor(() => expect(screen.queryByTestId(`file-frame-${path}`)).toBeNull());
+	expect(screen.queryByRole("alertdialog")).toBeNull();
+	expect(screen.getByTestId("terminal-group-tab1")).toBeTruthy();
+	await waitFor(() =>
+		expect(document.activeElement).toBe(screen.getByTestId(`fake-input-${ONE}`)),
+	);
+});
+
+test("Close in a saved file pane's menu closes it without asking", async () => {
+	const path = "src/app.ts";
+	stubFetch({
+		layout: {
+			tabs: [
+				{
+					id: "tab1",
+					root: {
+						type: "split",
+						direction: "row",
+						sizes: [50, 50],
+						children: [
+							{ type: "leaf", terminalId: ONE },
+							{ type: "file", path },
+						],
+					},
+				},
+			],
+		},
+		terminals: [terminal(ONE, "zsh")],
+	});
+	renderArea();
+	const actions = await screen.findByTestId(`file-frame-actions-${path}`);
+	actions.focus();
+	fireEvent.keyDown(actions, { key: "Enter" });
+	fireEvent.click(screen.getByTestId("file-frame-close"));
+	await waitFor(() => expect(screen.queryByTestId(`file-frame-${path}`)).toBeNull());
+	expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
 test("the empty screen's agent buttons are named as chats, and their visible text is the agent's name", async () => {
 	stubFetch({ terminals: [] });
 	renderArea();

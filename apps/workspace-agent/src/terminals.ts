@@ -237,10 +237,17 @@ export class TerminalRegistry {
 		// tall as the screen tmux is about to repaint over them, or the
 		// repaint erases the newest history. The browser's first resize can
 		// arrive before the PTY exists, and it wins when it does.
-		const cols = attachment.pendingResize?.cols ?? options.cols ?? DEFAULT_COLS;
-		const rows = attachment.pendingResize?.rows ?? options.rows ?? DEFAULT_ROWS;
+		const early = attachment.pendingResize;
+		const cols = early?.cols ?? options.cols ?? DEFAULT_COLS;
+		const rows = early?.rows ?? options.rows ?? DEFAULT_ROWS;
 		// A helper sees only the current screen and what follows (SPEC.md §9.7).
 		if (!options.mode) await this.sendHistory(id, socket, rows);
+		// The browser sends its size straight after connecting, so it often
+		// lands during the capture. The PTY still starts at the size the
+		// history was padded for, and the newest size is applied once it
+		// exists, through the same path as any later resize.
+		const late = attachment.pendingResize === early ? null : attachment.pendingResize;
+		attachment.pendingResize = null;
 
 		// Check again: the capture is another await, and a PTY started for an
 		// attachment that has already been forgotten would never be killed.
@@ -249,7 +256,7 @@ export class TerminalRegistry {
 		// The size in the connect URL may come from a pane that was hidden or
 		// still settling, so it does not size the window until the browser
 		// sends a measured size (SPEC.md §9.7).
-		const waitForSize = !options.mode && attachment.pendingResize === null;
+		const waitForSize = !options.mode && early === null;
 		attachment.sized = !waitForSize;
 		if (!waitForSize && !options.mode) this.claimers.set(id, attachment);
 		const pty = this.spawnPty(
@@ -263,13 +270,16 @@ export class TerminalRegistry {
 				env: { ...studentEnv(), TERM: "xterm-256color" },
 			},
 		);
-		attachment.pendingResize = null;
 
 		attachment.pty = pty;
 		this.log.debug(
 			{ terminalId: id, pid: pty.pid, cols: pty.cols, rows: pty.rows },
 			"pty spawned",
 		);
+		if (late) {
+			if (options.mode) this.resizeHelper(attachment, late.cols, late.rows);
+			else this.onResize(attachment, late.cols, late.rows);
+		}
 
 		// tmux is only ready to accept input once it has drawn something, so
 		// release the queue on the first output or on the timer.

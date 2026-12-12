@@ -212,13 +212,14 @@ export function useFileBuffer({
 	const file = useFile(workspaceId, projectId, path);
 	const save = useSaveFile(workspaceId, projectId, path);
 	const [state, dispatch] = useReducer(bufferReducer, INITIAL_BUFFER);
-	const { text, etag, dirty, status, conflict, deleted } = state;
+	const { text, etag, dirty, conflict, deleted } = state;
 
-	// The tab strip shows a dot while the file has edits not on disk; a closed
-	// tab reports clean so it leaves nothing behind.
+	// The tab strip shows a dot while the file has edits not on disk, which a
+	// failed or refused save leaves in place; a closed tab reports clean so it
+	// leaves nothing behind (SPEC.md §8.3).
 	const reportUnsaved = useRef(onUnsavedChange);
 	reportUnsaved.current = onUnsavedChange;
-	const unsaved = status === "unsaved" || status === "saving";
+	const unsaved = dirty;
 	useEffect(() => {
 		reportUnsaved.current?.(unsaved);
 	}, [unsaved]);

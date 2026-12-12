@@ -468,7 +468,7 @@ async function copyBody(
 		}
 		size += buffer.length;
 		hash.update(buffer);
-		await handle.write(buffer);
+		await writeAll(handle, buffer);
 	}
 	if (overLimit) {
 		// Stop pulling bytes; the caller decides when to close the socket.
@@ -476,6 +476,27 @@ async function copyBody(
 		throw new AgentFailure("FILE_TOO_LARGE", "that file is too large");
 	}
 	return size;
+}
+
+/**
+ * Write the whole buffer. A write may take fewer bytes than it was given when
+ * the disk or quota fills (SPEC.md §13.5), so keep going with the rest; one
+ * that takes none is a full disk, and the caller must not keep the file.
+ */
+async function writeAll(handle: FileHandle, buffer: Buffer): Promise<void> {
+	let offset = 0;
+	while (offset < buffer.length) {
+		const { bytesWritten } = await handle.write(
+			buffer,
+			offset,
+			buffer.length - offset,
+			null,
+		);
+		if (bytesWritten <= 0) {
+			throw new AgentFailure("STORAGE_FULL", "no space left in the home folder");
+		}
+		offset += bytesWritten;
+	}
 }
 
 /** Put the finished temporary file in place, under the write's condition. */
