@@ -471,11 +471,15 @@ def move_aliases(moves, aliases, job):
             set_alias(name, fingerprint, aliases, job)
             done.append((name, old))
     except JobFailed:
+        # The first error is the one the page shows; a failed undo only goes to the log.
         for name, old in reversed(done):
-            if old:
-                set_alias(name, old, aliases, job)
-            elif incus("image", "alias", "delete", name, log=job)[0] == 0:
-                aliases.pop(name, None)
+            try:
+                if old:
+                    set_alias(name, old, aliases, job)
+                elif incus("image", "alias", "delete", name, log=job)[0] == 0:
+                    aliases.pop(name, None)
+            except JobFailed as err:
+                job.line(f"Could not put back the alias {name}: {err}")
         raise
 
 
