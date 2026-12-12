@@ -191,6 +191,38 @@ dbTest("concurrent creates cannot overshoot the budget", async () => {
 	expect(await rowCount()).toBe(MAX_PROJECT_ROWS);
 });
 
+dbTest("a create the budget refuses leaves no folder without a row", async () => {
+	await seedRows(MAX_PROJECT_ROWS - 1);
+	const names = ["a", "b", "c", "d"];
+	const made = await Promise.all(
+		names.map((name) =>
+			post(`/workspaces/${workspaceId}/projects`, { name, source: "new" }),
+		),
+	);
+	expect(made.filter((reply) => reply.statusCode === 201)).toHaveLength(1);
+	// Every folder on disk has its row, so none is stranded past the budget.
+	const rows = await world.db
+		.selectFrom("projects")
+		.select("slug")
+		.where("slug", "in", names)
+		.execute();
+	expect(names.filter((name) => world.agent.projects.has(name))).toEqual(
+		rows.map((row) => row.slug),
+	);
+});
+
+dbTest("a create whose folder the agent refuses leaves no row", async () => {
+	world.agent.projects.set("taken", { isGitRepo: false });
+	// The folder is not a repository, so no listing has made it a project.
+	const refused = await post(`/workspaces/${workspaceId}/projects`, {
+		name: "taken",
+		source: "new",
+	});
+	expect(refused.statusCode).toBe(409);
+	expect(refused.json().code).toBe("PROJECT_EXISTS");
+	expect(await rowCount()).toBe(0);
+});
+
 dbTest(
 	"a listing records when a directory went missing and when it came back",
 	async () => {
