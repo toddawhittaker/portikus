@@ -33,6 +33,21 @@ export function createPreviewRequestLimit(): PreviewRequestLimit {
 	return (userId) => !check(counter, userId).allowed;
 }
 
+/**
+ * The refusal once the preview budget is spent. Stopping a service comes out
+ * of the same budget, but opens nothing, so it gets its own sentence.
+ */
+export function sendPreviewRateLimited(reply: FastifyReply, asked: "open" | "stop") {
+	return sendError(
+		reply,
+		429,
+		"PREVIEW_RATE_LIMITED",
+		asked === "stop"
+			? "Too many services were stopped just now. Wait a moment."
+			: "Too many previews were opened just now. Wait a moment.",
+	);
+}
+
 /** The main session's row id, which is the hash of its cookie token. */
 function sessionIdOf(request: FastifyRequest): string {
 	const token = request.sessionToken;
@@ -83,12 +98,7 @@ export async function issuePreviewGrant(
 	}
 	if (overPreviewLimit(grant.userId)) {
 		request.log.warn({ workspaceId: workspace.id }, "preview grant rate limit reached");
-		sendError(
-			reply,
-			429,
-			"PREVIEW_RATE_LIMITED",
-			"Too many previews were opened just now. Wait a moment.",
-		);
+		sendPreviewRateLimited(reply, "open");
 		return null;
 	}
 

@@ -6,6 +6,7 @@ import {
 	MAX_LAYOUT_BYTES_PER_USER,
 } from "@portikus/contracts";
 import { dbTest } from "@portikus/db/testing";
+import { sql } from "kysely";
 import { beforeEach, expect, vi } from "vitest";
 import { AgentCallError, AgentClient } from "../agent-client.js";
 import { releaseHeld } from "../testing/fake-agent/slow-motion.js";
@@ -1032,6 +1033,51 @@ dbTest("a save past the user's total layout limit is refused", async () => {
 	// Replacing the big layout itself frees its bytes, so that save fits.
 	expect((await put(big.id)).statusCode).toBe(204);
 	expect((await put(small.id)).statusCode).toBe(204);
+});
+
+dbTest("a saved layout is measured as the limit later counts it", async () => {
+	const big = (
+		await createProject(alice, workspaceId, { name: "big", source: "new" })
+	).json();
+	const small = (
+		await createProject(alice, workspaceId, { name: "small", source: "new" })
+	).json();
+	const layout = {
+		tabs: [{ id: "tab-1", root: { type: "leaf", terminalId: crypto.randomUUID() } }],
+	};
+	// The other layouts leave exactly the request body's length free.
+	const free = Buffer.byteLength(JSON.stringify(layout));
+	await world.db
+		.updateTable("projects")
+		.set({ layout: JSON.stringify({ pad: "" }) })
+		.where("id", "=", big.id)
+		.execute();
+	const total = async () =>
+		Number(
+			(
+				await sql<{
+					n: string;
+				}>`select coalesce(sum(octet_length(layout::text)), 0) as n
+					from projects`.execute(world.db)
+			).rows[0]?.n,
+		);
+	const padding = MAX_LAYOUT_BYTES_PER_USER - free - (await total());
+	await world.db
+		.updateTable("projects")
+		.set({ layout: JSON.stringify({ pad: "x".repeat(padding) }) })
+		.where("id", "=", big.id)
+		.execute();
+	expect(await total()).toBe(MAX_LAYOUT_BYTES_PER_USER - free);
+
+	const saved = await world.app.inject({
+		method: "PUT",
+		url: `/workspaces/${workspaceId}/projects/${small.id}/layout`,
+		headers: { ...csrfHeaders(alice, PUBLIC_URL), "if-match": '"0"' },
+		payload: layout,
+	});
+	// Whatever the answer, what is stored stays within the limit.
+	expect([204, 413]).toContain(saved.statusCode);
+	expect(await total()).toBeLessThanOrEqual(MAX_LAYOUT_BYTES_PER_USER);
 });
 
 dbTest("the listing still works when the agent is down", async () => {

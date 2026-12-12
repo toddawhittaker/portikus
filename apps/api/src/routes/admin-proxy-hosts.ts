@@ -26,13 +26,16 @@ export function registerAdminProxyHostRoutes(
 ): void {
 	const jobsDir = config.SITE_JOBS_DIR;
 
-	app.get("/admin/proxy-hosts", adminOnly, async (_request, reply) => {
+	app.get("/admin/proxy-hosts", adminOnly, async (request, reply) => {
 		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
 		const jobs = await allSiteJobs(jobsDir);
 		await noteSiteJobsFinished(db, jobs);
 		const out: AdminProxyHosts = {
-			operatorHosts: await readProxyHostsFile(config.OPERATOR_PROXY_HOSTS_FILE),
-			hosts: await readProxyHostsFile(config.PROXY_HOSTS_FILE),
+			operatorHosts: await readProxyHostsFile(
+				config.OPERATOR_PROXY_HOSTS_FILE,
+				request.log,
+			),
+			hosts: await readProxyHostsFile(config.PROXY_HOSTS_FILE, request.log),
 			job: currentJob(jobs, SITE_JOB_STALE_MS),
 		};
 		return reply.header("cache-control", "no-store").send(out);

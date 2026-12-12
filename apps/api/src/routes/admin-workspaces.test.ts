@@ -14,7 +14,7 @@ import {
 } from "@portikus/contracts";
 import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { sql } from "kysely";
+import { type KyselyPlugin, sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { type ImageFacts, toImageVersion } from "../admin/workspace-summary.js";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
@@ -591,6 +591,60 @@ dbTest("archive stops the workspace and refuses start and restart", async () => 
 	);
 	expect(archiveRow?.actor).toBe(`user:${await carolId()}`);
 });
+
+dbTest(
+	"a start that read the workspace before an archive does not undo it",
+	async () => {
+		await start();
+		// The start's read of the workspace is held while an administrator archives it.
+		let held = false;
+		const archiveDuringRead: KyselyPlugin = {
+			transformQuery: (args) => args.node,
+			transformResult: async (args) => {
+				const row = args.result.rows[0] as
+					| { id?: unknown; archived_at?: unknown }
+					| undefined;
+				if (!held && row?.id === workspaceId && row?.archived_at === null) {
+					held = true;
+					const archived = await post(
+						carol,
+						`/admin/workspaces/${workspaceId}/archive`,
+					);
+					expect(archived.statusCode).toBe(200);
+				}
+				return args.result;
+			},
+		};
+		const racing = buildTestServer(
+			testDb.db.withPlugin(archiveDuringRead),
+			mock.issuer,
+			{
+				AGENT_PORT: agent.port,
+			},
+		);
+		await racing.ready();
+		try {
+			const res = await racing.inject({
+				method: "POST",
+				url: `/workspaces/${workspaceId}/start`,
+				headers: csrfHeaders(alice, PUBLIC_URL),
+			});
+			expect(held).toBe(true);
+			expect(res.statusCode).toBe(409);
+			expect(res.json().code).toBe("WORKSPACE_ARCHIVED");
+		} finally {
+			await racing.close();
+		}
+		const row = await testDb.db
+			.selectFrom("workspaces")
+			.select("desired_state")
+			.where("id", "=", workspaceId)
+			.executeTakeFirstOrThrow();
+		expect(row.desired_state).toBe("stopped");
+		const actions = (await auditActions()).map((r) => r.action);
+		expect(actions).not.toContain("workspace.start_requested");
+	},
+);
 
 dbTest("archive and unarchive of an unknown workspace are 404", async () => {
 	await start();

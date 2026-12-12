@@ -483,6 +483,9 @@ dbTest(
 		const refused = await stop(alice, workspaceId, 5173);
 		expect(refused.statusCode).toBe(429);
 		expect(refused.json().code).toBe("PREVIEW_RATE_LIMITED");
+		// The refusal names what was asked for: a stop opens no preview.
+		expect(refused.json().message).not.toMatch(/previews were opened/);
+		expect(refused.json().message).toMatch(/stop/i);
 		// The listener is untouched, and another student's budget is their own.
 		await untilPorts([5173]);
 	},
