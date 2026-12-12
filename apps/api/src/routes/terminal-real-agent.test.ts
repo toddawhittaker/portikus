@@ -12,9 +12,12 @@ import {
 	type MockOidcProvider,
 	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { AgentTerminalList, MAX_INPUT_FRAME_BYTES } from "@portikus/contracts";
+import {
+	AgentTerminalList,
+	MAX_INPUT_FRAME_BYTES,
+	TerminalServerMessage,
+} from "@portikus/contracts";
 import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import { TerminalServerMessage } from "@portikus/events";
 import { createLogger } from "@portikus/observability";
 import { collectingLogger } from "@portikus/observability/testing";
 // @ts-expect-error apps/api does not depend on the agent package; the vitest

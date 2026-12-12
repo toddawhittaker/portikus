@@ -1,7 +1,10 @@
 import type { WebSocket } from "@fastify/websocket";
-import type { TerminalAttachMode } from "@portikus/contracts";
+import type {
+	TerminalAttachMode,
+	TerminalGoneReason,
+	TerminalServerMessage,
+} from "@portikus/contracts";
 import type { Database } from "@portikus/db";
-import type { TerminalGoneReason, TerminalServerMessage } from "@portikus/events";
 import type { FastifyBaseLogger } from "fastify";
 import type { Kysely } from "kysely";
 import type { RawData } from "ws";

@@ -14,7 +14,6 @@
 		"@fastify/websocket": "11.3.7",
 		"@portikus/config": "workspace:*",
 		"@portikus/contracts": "workspace:*",
-		"@portikus/events": "workspace:*",
 		"@portikus/observability": "workspace:*",
 		"chokidar": "6.0.0",
 		"fastify": "5.12.8",

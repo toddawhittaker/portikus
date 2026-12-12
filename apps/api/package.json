@@ -20,7 +20,6 @@
 		"@portikus/config": "workspace:*",
 		"@portikus/contracts": "workspace:*",
 		"@portikus/db": "workspace:*",
-		"@portikus/events": "workspace:*",
 		"@portikus/observability": "workspace:*",
 		"ai": "7.0.184",
 		"fastify": "5.12.8",

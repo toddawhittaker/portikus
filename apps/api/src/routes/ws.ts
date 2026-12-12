@@ -1,7 +1,12 @@
 import type { WebSocket } from "@fastify/websocket";
 import { sessionGate } from "@portikus/auth";
-import { CloseCode, type ListeningService, type Workspace } from "@portikus/contracts";
-import { ClientMessage, type ServerMessage } from "@portikus/events";
+import {
+	ClientMessage,
+	CloseCode,
+	type ListeningService,
+	type ServerMessage,
+	type Workspace,
+} from "@portikus/contracts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { recordActivity } from "../activity.js";
 import type { ServerDeps } from "../deps.js";

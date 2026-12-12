@@ -10,7 +10,7 @@
  * for answers that are mostly the same.
  */
 import type { WebSocket } from "@fastify/websocket";
-import type { TerminalServerMessage } from "@portikus/events";
+import type { TerminalServerMessage } from "@portikus/contracts";
 import { listPanes, type PaneState, type TmuxServer } from "./tmux.js";
 
 /**

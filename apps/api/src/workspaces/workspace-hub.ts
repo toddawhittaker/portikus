@@ -1,4 +1,4 @@
-import type { ServerMessage } from "@portikus/events";
+import type { ServerMessage } from "@portikus/contracts";
 
 /** Tells one owner socket a project's layout moved to `version`. */
 export type LayoutListener = (projectId: string, version: number) => void;
