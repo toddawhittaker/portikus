@@ -165,7 +165,7 @@ jobs:
           # The package version counts commits, so the full history is needed.
           fetch-depth: 0
           persist-credentials: false
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       # No pnpm cache here: its key names only the OS, so it would restore the
       # store the ubuntu-26.04 CI jobs saved, whose side-effects cache holds a
       # pty.node built against glibc 2.42, and node-pty would not be rebuilt.

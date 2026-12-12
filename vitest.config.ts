@@ -7,7 +7,6 @@ const workspaceAliases = [
 	"config",
 	"contracts",
 	"db",
-	"events",
 	"observability",
 	"ui",
 ].map((name) => ({
