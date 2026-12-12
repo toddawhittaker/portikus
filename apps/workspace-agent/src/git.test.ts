@@ -223,6 +223,28 @@ test("a deleted tracked file shows the HEAD version only", async () => {
 	expect(diff.after).toBeNull();
 });
 
+test("a tracked file inside a deleted folder shows its deletion", async () => {
+	await initRepo(project);
+	await mkdir(join(project, "src", "deep"), { recursive: true });
+	await writeFile(join(project, "src", "deep", "a.txt"), "one\n");
+	await commitAll(project, "first");
+	await rm(join(project, "src"), { recursive: true });
+
+	const diff = await gitDiff(homeDir, SLUG, "src/deep/a.txt");
+	expect(diff.status).toBe("D");
+	expect(diff.before).toBe("one\n");
+	expect(diff.after).toBeNull();
+});
+
+test("a path that climbs out after a missing folder is refused, not read", async () => {
+	await initRepo(project);
+	await symlink("gone/../../../outside.txt", join(project, "sneaky"));
+
+	await expect(gitDiff(homeDir, SLUG, "sneaky")).rejects.toMatchObject({
+		code: "PATH_INVALID",
+	});
+});
+
 test("a rename carries the old path and reads before from it", async () => {
 	await initRepo(project);
 	await writeFile(join(project, "old.txt"), "same\n");

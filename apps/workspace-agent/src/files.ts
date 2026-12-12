@@ -68,14 +68,20 @@ export async function resolveInProject(
 	},
 ): Promise<ResolvedPath> {
 	return withProject(homeDir, slug, async (project) => {
+		// A file that may be absent can be below a folder that is gone too.
+		const absentBelowMissing = !options.mustExist;
 		const target = await locate(project, relPath, {
 			follow: false,
 			noLinks: options.noLinks,
+			absentBelowMissing,
 		});
 		const path = join(await readlink(fdPath(project.dir)), target.rel);
 		let exists = target.info !== null;
 		if (target.info?.isSymbolicLink()) {
-			const followed = await locate(project, relPath, { follow: true });
+			const followed = await locate(project, relPath, {
+				follow: true,
+				absentBelowMissing,
+			});
 			exists = followed.info !== null;
 		}
 		if (!exists && options.mustExist) throw notFound();
