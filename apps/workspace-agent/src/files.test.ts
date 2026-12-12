@@ -439,6 +439,28 @@ test("a directory past the cap is truncated", async () => {
 	expect(rest.next).toBeUndefined();
 });
 
+test("a page token on a name that sorts equal to another skips neither", async () => {
+	const twins = join(project, "twins");
+	await mkdir(twins);
+	// Precomposed and decomposed é: different names the collator ranks equal.
+	const names = ["\u00e9", "e\u0301"];
+	for (const name of names) await writeFileFs(join(twins, name), "");
+	const first = (await tree("twins")).json();
+	expect(first.entries).toHaveLength(2);
+	for (const [index, entry] of first.entries.entries()) {
+		const rest = (
+			await app.inject({
+				method: "GET",
+				url: `/projects/alpha/tree?path=twins&after=${encodeURIComponent(`f/${entry.name}`)}`,
+				headers: auth(),
+			})
+		).json();
+		expect(rest.entries.map((e: { name: string }) => e.name)).toEqual(
+			first.entries.slice(index + 1).map((e: { name: string }) => e.name),
+		);
+	}
+});
+
 test("a malformed listing token is refused", async () => {
 	const response = await app.inject({
 		method: "GET",
@@ -518,6 +540,28 @@ test("move with replace overwrites a file but never a directory", async () => {
 	const dirOnFile = await move({ from: "other", to: "b.txt" });
 	expect(dirOnFile.json().error.code).toBe("FILE_EXISTS");
 	expect((await stat(join(project, "other"))).isDirectory()).toBe(true);
+});
+
+test("two moves to one new name at once: one lands, the other is refused (SPEC.md §11.2)", async () => {
+	for (let round = 0; round < 5; round++) {
+		await writeFileFs(join(project, "race-a.txt"), "a");
+		await writeFileFs(join(project, "race-b.txt"), "b");
+		const move = (from: string) =>
+			app.inject({
+				method: "POST",
+				url: "/projects/alpha/move",
+				headers: auth(),
+				payload: { from, to: "race-c.txt" },
+			});
+		const results = await Promise.all([move("race-a.txt"), move("race-b.txt")]);
+		expect(results.map((r) => r.statusCode).sort()).toEqual([204, 409]);
+		const loser = results[0]?.statusCode === 409 ? "race-a.txt" : "race-b.txt";
+		const winner = loser === "race-a.txt" ? "b" : "a";
+		expect(await readFileFs(join(project, "race-c.txt"), "utf8")).toBe(winner);
+		expect(await readFileFs(join(project, loser), "utf8")).toBe(loser.slice(5, 6));
+		await rm(join(project, "race-c.txt"));
+		await rm(join(project, loser));
+	}
 });
 
 test("move renames within the project", async () => {

@@ -19,7 +19,7 @@ const failing = vi.hoisted(() => ({
 
 vi.mock("./git-runner.js", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("./git-runner.js")>();
-	const fails = (args: string[]) =>
+	const fails = (args: readonly string[]) =>
 		failing.prefixes.some((prefix) => prefix.every((arg, i) => args[i] === arg));
 	return {
 		...actual,
