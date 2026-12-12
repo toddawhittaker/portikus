@@ -169,45 +169,76 @@ jobs:
     needs: changes
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Detect application code
-        id: detect
-        run: |
-          if [ -f pnpm-workspace.yaml ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "No pnpm workspace yet; skipping."; fi
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-        if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+        if: needs.changes.outputs.app == 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+        if: needs.changes.outputs.app == 'true'
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+      - if: needs.changes.outputs.app == 'true'
         run: pnpm install --frozen-lockfile
-      - if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+      - if: needs.changes.outputs.app == 'true'
         run: pnpm typecheck
-      - if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+      - if: needs.changes.outputs.app == 'true'
         run: pnpm lint
-      - if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+      - if: needs.changes.outputs.app == 'true'
         run: pnpm build
       - name: Cache nfpm
-        if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+        if: needs.changes.outputs.app == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/portikus/nfpm
           key: nfpm-${{ runner.os }}-${{ hashFiles('scripts/build-deb.sh') }}
       # A build-only check: the package is not kept, so the version does not matter.
       - name: Build Debian package
-        if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+        if: needs.changes.outputs.app == 'true'
         run: pnpm build:deb
         env:
           PORTIKUS_VERSION: 0.0.0+ci
       # make smoke-test runs the mock LMS from the checkout right after a build.
       - name: Dev tools survive the package build
-        if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+        if: needs.changes.outputs.app == 'true'
         run: pnpm --dir packages/mock-lms build && test -x node_modules/.bin/tsc
       # Needs Node 22 or newer for its WebSocket client; this job already has the .nvmrc Node.
       - name: Smoke test chat probe
-        if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+        if: needs.changes.outputs.app == 'true'
         run: bash infra/tests/run-checks.sh chat-probe
+
+  # A native module built on a newer glibc than Debian 13's 2.41 loads on the
+  # runner but not on the VM, so this builds the package on ubuntu-24.04 (glibc
+  # 2.39), as the release workflow does, and fails before the merge instead of
+  # after it. The one job off ubuntu-26.04, whose glibc is 2.42. No pnpm cache:
+  # its key names only the OS, so it would restore the store the 26.04 jobs
+  # saved, whose side-effects cache holds a pty.node built against glibc 2.42.
+  glibc:
+    name: Package glibc check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Cache nfpm
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/portikus/nfpm
+          key: nfpm-${{ runner.os }}-${{ hashFiles('scripts/build-deb.sh') }}
+      # A build-only check: the package is not kept, so the version does not matter.
+      - name: Build Debian package
+        run: pnpm build:deb
+        env:
+          PORTIKUS_VERSION: 0.0.0+ci
+      - name: Check the package needs no glibc newer than Debian 13's
+        run: |
+          dpkg-deb -x dist/deb/*.deb "$RUNNER_TEMP/deb"
+          bash scripts/check-glibc.sh "$RUNNER_TEMP/deb"
 
   # The slowest check, so it runs in two shards alongside the build.
   unit-shard:
@@ -234,38 +265,34 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Detect application code
-        id: detect
-        run: |
-          if [ -f pnpm-workspace.yaml ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "No pnpm workspace yet; skipping."; fi
       # The workspace-agent tests need a real tmux for terminals, zip for the
       # project archive, and ripgrep for project search, none of which the
       # runner image ships.
       - name: Install tmux, zip, and ripgrep
-        if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+        if: needs.changes.outputs.app == 'true'
         timeout-minutes: 5
         uses: ./.github/actions/apt-install
         with:
           packages: tmux zip unzip ripgrep
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-        if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+        if: needs.changes.outputs.app == 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+        if: needs.changes.outputs.app == 'true'
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+      - if: needs.changes.outputs.app == 'true'
         run: pnpm install --frozen-lockfile
       # Some tests import other packages from their dist, which typecheck emits.
-      - if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+      - if: needs.changes.outputs.app == 'true'
         run: pnpm typecheck
-      - if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+      - if: needs.changes.outputs.app == 'true'
         run: pnpm exec vitest run --coverage --shard=${{ matrix.shard }}/2 --reporter=default --reporter=blob
         env:
           COVERAGE_SHARD: "true"
           TEST_DATABASE_URL: postgres://postgres:portikus@127.0.0.1:5432/portikus_test
       - name: Upload the shard's test report
-        if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+        if: needs.changes.outputs.app == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: vitest-blob-${{ matrix.shard }}
@@ -358,21 +385,17 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Detect end-to-end tests
-        id: detect
-        run: |
-          if [ -f pnpm-workspace.yaml ] && grep -q '"test:e2e"' package.json; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "No test:e2e script yet; skipping."; fi
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-        if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+        if: needs.changes.outputs.app == 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+        if: needs.changes.outputs.app == 'true'
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+      - if: needs.changes.outputs.app == 'true'
         run: pnpm install --frozen-lockfile
       - name: Cache Playwright browsers
-        if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+        if: needs.changes.outputs.app == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/ms-playwright
@@ -381,7 +404,7 @@ jobs:
       # skip --with-deps: it runs apt-get update, which stalls when Ubuntu's
       # mirrors are slow. The image lacks only extra fonts for non-Latin
       # scripts, which no test needs; the check fails if a library goes missing.
-      - if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+      - if: needs.changes.outputs.app == 'true'
         timeout-minutes: 5
         run: |
           pnpm exec playwright install --only-shell chromium
@@ -396,10 +419,10 @@ jobs:
       # ui package's theme and fonts from its dist, so build both first. The
       # stand-in preview gateway serves the built wrapper page, so build that
       # too (the web app itself runs from the dev server).
-      - if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+      - if: needs.changes.outputs.app == 'true'
         run: pnpm typecheck && pnpm --filter @portikus/ui build && pnpm --filter @portikus/web exec vite build --config vite.frame.config.ts
       - id: run
-        if: steps.detect.outputs.present == 'true' && needs.changes.outputs.app == 'true'
+        if: needs.changes.outputs.app == 'true'
         # Shards are packed by measured time from e2e/shard-timings.json, not by test count.
         run: |
           node scripts/e2e-shard-list.mjs ${{ matrix.shard }} 7 e2e-shard-list.txt
@@ -687,6 +710,7 @@ jobs:
       - name: Sign in through Dex's oidc connector and its entra preset
         env:
           DEX_TEST_UPSTREAM_ISSUER: http://127.0.0.1:5566/dex
+          TEST_DATABASE_URL: postgres://postgres:portikus@127.0.0.1:5432/portikus_test
         run: |
           set -euo pipefail
           for upstream in oidc entra; do
@@ -745,44 +769,37 @@ jobs:
     needs: changes
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Detect infrastructure code
-        id: detect
-        run: |
-          [ -d infra/tofu ] && echo "tofu=true" >> "$GITHUB_OUTPUT"
-          [ -d infra/ansible ] && echo "ansible=true" >> "$GITHUB_OUTPUT"
-          find . -name '*.sh' -not -path './node_modules/*' -not -path './dist/*' -not -path './.claude/*' | grep -q . && echo "shell=true" >> "$GITHUB_OUTPUT"
-          true
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2
-        if: steps.detect.outputs.tofu == 'true' && needs.changes.outputs.infra == 'true'
-      - if: steps.detect.outputs.tofu == 'true' && needs.changes.outputs.infra == 'true'
+        if: needs.changes.outputs.infra == 'true'
+      - if: needs.changes.outputs.infra == 'true'
         run: bash infra/tests/run-checks.sh tofu
       - name: Cache Ansible collections
         id: collections
-        if: steps.detect.outputs.ansible == 'true' && needs.changes.outputs.infra == 'true'
+        if: needs.changes.outputs.infra == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.ansible/collections
           key: ansible-collections-${{ hashFiles('infra/ansible/requirements.yml') }}
       - name: Install Ansible collections
-        if: steps.detect.outputs.ansible == 'true' && needs.changes.outputs.infra == 'true' && steps.collections.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.infra == 'true' && steps.collections.outputs.cache-hit != 'true'
         run: ansible-galaxy collection install -r infra/ansible/requirements.yml
       # The ansible.utils address filters need netaddr, as
       # infra/host/dev-libvirt/bootstrap.sh gives the host's Ansible.
       - name: Install ansible-lint and netaddr
-        if: steps.detect.outputs.ansible == 'true' && needs.changes.outputs.infra == 'true'
+        if: needs.changes.outputs.infra == 'true'
         run: pipx install ansible-lint && pipx inject ansible-core netaddr==1.3.0
       - name: Ansible lint and render tests
-        if: steps.detect.outputs.ansible == 'true' && needs.changes.outputs.infra == 'true'
+        if: needs.changes.outputs.infra == 'true'
         run: bash infra/tests/run-checks.sh ansible
       - name: Install shellcheck and age
-        if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
+        if: needs.changes.outputs.infra == 'true'
         # age is for the backup scope test below.
         timeout-minutes: 5
         uses: ./.github/actions/apt-install
         with:
           packages: shellcheck age
       - name: shellcheck and shell tests
-        if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
+        if: needs.changes.outputs.infra == 'true'
         run: bash infra/tests/run-checks.sh shell
       # Under a few seconds each; the system commands the jobs call are stubbed.
       - name: Python tests
@@ -792,7 +809,7 @@ jobs:
       # from the Ansible variables so the live preview checks run what the VM runs.
       - name: Read the Caddy version
         id: caddy-version
-        if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
+        if: needs.changes.outputs.infra == 'true'
         run: |
           version=$(sed -n 's/^ *caddy_version: v//p' infra/ansible/site.yml)
           test -n "$version"
@@ -802,13 +819,13 @@ jobs:
           echo "sha512=$sha512" >> "$GITHUB_OUTPUT"
       - name: Cache Caddy
         id: caddy
-        if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
+        if: needs.changes.outputs.infra == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/caddy-${{ steps.caddy-version.outputs.version }}
           key: caddy-${{ steps.caddy-version.outputs.version }}-linux-amd64
       - name: Caddy preview routes
-        if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
+        if: needs.changes.outputs.infra == 'true'
         env:
           CADDY_VERSION: ${{ steps.caddy-version.outputs.version }}
           CADDY_SHA512: ${{ steps.caddy-version.outputs.sha512 }}
@@ -826,7 +843,7 @@ jobs:
       # Pebble, Let's Encrypt's test ACME server, pinned by version and checksum.
       - name: Cache Pebble
         id: pebble
-        if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
+        if: needs.changes.outputs.infra == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/pebble-2.10.1
@@ -834,7 +851,7 @@ jobs:
       # About 25 seconds: the job's unit tests, then HTTP-01, on-demand previews
       # and EAB against Pebble with the cached Caddy (ADR 0046).
       - name: Certificate job
-        if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
+        if: needs.changes.outputs.infra == 'true'
         env:
           CADDY_VERSION: ${{ steps.caddy-version.outputs.version }}
         run: |
@@ -855,17 +872,17 @@ jobs:
           PEBBLE="$dir/pebble" PEBBLE_CHALLTESTSRV="$dir/pebble-challtestsrv" CADDY="$HOME/.cache/caddy-${CADDY_VERSION}/caddy" \
             bash infra/tests/run-checks.sh certificate
       - name: LTI platforms file, backups and the scheduled rehearsal run, with fakes
-        if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
+        if: needs.changes.outputs.infra == 'true'
         run: bash infra/tests/run-checks.sh backup
       - name: Install openssh-server and rsync
-        if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
+        if: needs.changes.outputs.infra == 'true'
         timeout-minutes: 5
         uses: ./.github/actions/apt-install
         with:
           packages: openssh-server rsync
       # A throwaway sshd on 127.0.0.1, run as the runner's own account.
       - name: Off-server backup copy
-        if: steps.detect.outputs.shell == 'true' && needs.changes.outputs.infra == 'true'
+        if: needs.changes.outputs.infra == 'true'
         run: bash infra/tests/run-checks.sh offsite
 
   apt-repo:
@@ -897,7 +914,7 @@ jobs:
     name: Record a passing tree
     runs-on: ubuntu-26.04
     timeout-minutes: 5
-    needs: [reuse, secrets, docs, changes, app, unit-shard, unit, e2e-shard, e2e, dex-signin, debconf, infra, apt-repo]
+    needs: [reuse, secrets, docs, changes, app, glibc, unit-shard, unit, e2e-shard, e2e, dex-signin, debconf, infra, apt-repo]
     if: >-
       always() && github.event_name == 'pull_request' &&
       needs.e2e-shard.result != 'skipped' &&

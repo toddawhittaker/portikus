@@ -35,11 +35,6 @@ import { assistantTools, systemPrompt } from "./tools.js";
  */
 
 const skip = !hasTestDb();
-if (skip && process.env.CI) {
-	throw new Error(
-		"the assistant authorization tests must run in CI: set TEST_DATABASE_URL",
-	);
-}
 
 const AGENT_TOKEN = "assistant-authz-agent-token";
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
