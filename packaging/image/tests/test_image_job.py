@@ -72,6 +72,8 @@ class FakeHost:
         self.aliases = {}
         # Alias names whose move (a PUT) fails, as when Incus stops answering mid-change.
         self.alias_put_fails = set()
+        # Alias names whose first move works and whose later moves fail.
+        self.alias_put_fails_later = set()
         self.instances = set()
         # Workspace instance name to the fingerprint Incus records as its volatile.base_image.
         self.bases = {}
@@ -175,6 +177,8 @@ class FakeHost:
             name = args[-1].split("/")[-1].split("?")[0]
             if name in self.alias_put_fails:
                 return 1, ""
+            if name in self.alias_put_fails_later:
+                self.alias_put_fails.add(name)
             self.aliases[name] = json.loads(args[4])["target"]
             return 0, ""
         if args[:2] == ["query", "/1.0/images/" + args[1][len("/1.0/images/"):]] and len(args) == 2:
@@ -814,6 +818,18 @@ class RollbackTest(Base):
         self.assertEqual(self.status()["state"], "failed")
         self.assertEqual(self.host.aliases["portikus"], FP["2026.09.12"])
         self.assertEqual(self.host.aliases["portikus-previous"], FP["2026.09.11"])
+
+    def test_a_failed_undo_keeps_the_first_error(self):
+        self.put_image("2026.09.11")
+        self.put_image("2026.09.12")
+        self.set_default("2026.09.12", previous="2026.09.11")
+        self.host.alias_put_fails.add("portikus-previous")
+        self.host.alias_put_fails_later.add("portikus")
+        self.request({"kind": "rollback"})
+        self.go()
+        self.assertEqual(self.status()["state"], "failed")
+        self.assertEqual(self.status()["message"], "Could not move the alias portikus-previous.")
+        self.assertIn("Could not put back the alias portikus", self.log())
 
     def test_rollback_with_no_previous_is_refused(self):
         self.put_image("2026.09.12")
