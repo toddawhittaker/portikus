@@ -1182,7 +1182,9 @@ Terminal panes must additionally support splitting. A file pane can join a
 terminal's split, by dragging its name onto a pane's edge or through its
 actions menu's "Move into"; resting a drag on a tab opens that tab. A tab
 shows the unsaved dot when any file in it has unsaved edits, and closing a
-tab that holds unsaved edits asks first.
+tab that holds unsaved edits asks first. Closing a single file pane from its
+menu asks the same way, and Cancel keeps the pane and its text. A file whose
+save failed or conflicted still counts as unsaved.
 
 A file pane has one header line, alone in its tab or in a split. The name, which is the drag handle, is at the start, followed by its parent folder in muted text. The save state and the view buttons come next, then the microphone (§25.10), and the actions menu is at the end. An image, a PDF, or a file that cannot be edited has no view buttons, and it shows itself even when its diff is asked for. The whole bar drags the pane, as a terminal's bar does, except its buttons, fields and menus and the folder path, which a student can select and copy. The editor's zoom buttons are at least 24 px by 24 px however long the name is (§25.8). Added by Epic 40.
 
@@ -1445,8 +1447,11 @@ clicking or typing in a terminal makes that browser's size win at once:
 the browser sends its size again and the agent makes that attachment
 tmux's latest client. A claim that would change nothing, because the
 attachment already holds the size or is the only one, runs no tmux command,
-so a screen reader hears no repaint. The area outside a smaller window is
-filled with spaces (`fill-character`), not dots.
+so a screen reader hears no repaint. A size the browser sends while the
+attachment is still capturing its history is applied once the capture ends,
+and the attachment counts as sized only once its claim has succeeded. The
+area outside a smaller window is filled with spaces (`fill-character`), not
+dots.
 
 The tmux server listens on a private socket named `portikus`
 (`/tmp/tmux-<uid>/portikus`, in tmux's own mode-0700 directory) and is
@@ -1674,7 +1679,7 @@ Added by Epic 66: subagents. Codex's collaboration tools draw as rows like Claud
 
 Added by Epic 73: a Codex subagent panel is titled by the first line of the prompt the parent sent it, cut to 60 characters with an ellipsis, and numbered, as in "Find dead code (2)", when one call starts several. A panel opened from the left pane looks that prompt up in the loaded chat and falls back to the subagent's type, then to "Subagent", when the chat does not hold the row. Claude's panels keep their description as the title.
 
-Added by Epic 66: switching agents in a chat. Choosing the other agent in the Agent picker swaps it in place after a warning, as a model change does ("Codex starts fresh with this conversation as context; the cache is lost"); an empty chat swaps with no warning, by replacing the tab. The swap is a handoff, because each agent keeps its own history, and the transcript shows a divider where it happened, kept on reattach and reload; the handoff text itself is hidden on replay. The browser asks the API (`PATCH` of the terminal's agent), never the chat socket: the relay drops an `agent.switch` message from a browser. The API calls the workspace agent, which asks the host to prepare the swap and then restarts the chat process in the same tmux session (`respawn-pane`) with the new agent's driver and only the new agent's institutional key (sections 10.6 and 24); the old key is removed from the session environment. A swap is refused while a reply, a card or a `!` command is running. Before the restart, a switch makes the `agent-session` recovery point, as launching an agent does (sections 15.6 and 15.10). Two switches of one chat at once are refused with 409. A host still waiting a minute after it prepared a swap was never replaced, so it drops the pending handoff and takes the chat back. If the new agent's host cannot start, the old agent is started again with its own key and ignores the handoff. If the handoff itself fails, the divider is marked failed. From Claude to Codex, the earlier messages go into a new Codex thread through `thread/inject_items`. To Claude, they go in as text with the next prompt, and Claude resumes its own session whenever the tab has one, even in a chat that began on Codex, and then receives only the turns since it last spoke. Tool calls pass as a one-line summary and their output is never passed on. The oldest turns are dropped when the handoff would not fit half of the new agent's context window (200k tokens when the window is not yet known); the warning says the oldest turns may be left out and the divider gives the count. The tab keeps a session id for each agent, so swapping back resumes. `/clear` forgets the swap history. Nothing of the handoff is logged (STACK.md section 15).
+Added by Epic 66: switching agents in a chat. Choosing the other agent in the Agent picker swaps it in place after a warning, as a model change does ("Codex starts fresh with this conversation as context; the cache is lost"); an empty chat swaps with no warning, by replacing the tab. The swap is a handoff, because each agent keeps its own history, and the transcript shows a divider where it happened, kept on reattach and reload; the handoff text itself is hidden on replay. The browser asks the API (`PATCH` of the terminal's agent), never the chat socket: the relay drops an `agent.switch` message from a browser. The API calls the workspace agent, which asks the host to prepare the swap and then restarts the chat process in the same tmux session (`respawn-pane`) with the new agent's driver and only the new agent's institutional key (sections 10.6 and 24); the old key is removed from the session environment. A swap is refused while a reply, a card or a `!` command is running. Before the restart, a switch makes the `agent-session` recovery point, as launching an agent does (sections 15.6 and 15.10). Two switches of one chat at once are refused with 409. A host still waiting a minute after it prepared a swap was never replaced, so it drops the pending handoff and takes the chat back. If the new agent's host cannot start, the old agent is started again with its own key and ignores the handoff. If the handoff itself fails, the divider is marked failed. From Claude to Codex, the earlier messages go into a new Codex thread through `thread/inject_items`. To Claude, they go in as text with the next prompt, and Claude resumes its own session whenever the tab has one, even in a chat that began on Codex, and then receives only the turns since it last spoke. A tab with no Claude session of its own, such as one cleared with `/clear` or started fresh under Codex, starts a new Claude session, so a cleared conversation never comes back. Tool calls pass as a one-line summary and their output is never passed on. The oldest turns are dropped when the handoff would not fit half of the new agent's context window (200k tokens when the window is not yet known); the warning says the oldest turns may be left out and the divider gives the count. The tab keeps a session id for each agent, so swapping back resumes. `/clear` forgets the swap history. Nothing of the handoff is logged (STACK.md section 15).
 
 Added by Epic 66: what Codex cannot match, which Help says too. A question Codex asks in a terminal tab gets no browser question card, because Codex's hook can mark the tab but cannot hold the question open for an answer; the tab shows needs input (section 10.8) and the student answers in the terminal. "Allowed for this chat" grants live inside Codex and cannot be revoked from the rules list; a new chat clears them. The context meter shows tokens only, with no cache countdown, because Codex reports no cache timing. Its row is there from the start, as "0 / 475k": Codex gives no window before a turn, so the host takes it from the last report for that model, else from Codex's own model cache file (`models_cache.json` in the Codex home), and shows the count alone when neither knows. A project's MCP servers load only after the project is trusted in a terminal. Reasoning text stays hidden for both agents.
 
@@ -2122,6 +2127,8 @@ The diff view must update when relevant filesystem or Git state changes. If a co
 
 The platform must place reasonable limits on interactive diff generation. Very large files, generated files, unusually large diffs, or binary content must not freeze the browser or control-plane service. When an interactive diff exceeds configured limits, the UI should explain the limitation and offer an appropriate raw-file or download path.
 
+Added by Epic 96: a diff reply is capped at two side limits (1 MiB each) plus 64 KiB, counted after JSON escaping; every other agent reply keeps its 1 MiB cap (section 24.6). A tracked file inside a folder that was deleted shows as deleted, with an empty working-tree side.
+
 P0 does **not** require graphical controls for:
 
 - stage/unstage;
@@ -2271,7 +2278,9 @@ relays it as such. A failed save then says "Your home folder is full. Delete
 files, then save again."; upload, new folder, move and project create say
 "Your home folder is full. Delete files, then try again." Clone, template,
 `git init` and duplicate answer `STORAGE_FULL` too when git or the copy reports
-a full disk or quota, and the clone dialog says the home folder is full.
+a full disk or quota, and the clone dialog says the home folder is full. A
+write that stops short because the disk or quota filled is `STORAGE_FULL` too,
+and the original file is kept; a truncated copy never replaces it.
 
 An explicit keyboard save command such as `Ctrl/Cmd+S` may force an immediate save (it saves the latest edit, even one typed in the same instant), but students should not need to remember to save manually for normal operation.
 
@@ -2452,10 +2461,9 @@ portikus.example.edu
 *.portikus-preview.net
 ```
 
-ADR 0018 defers that separate registrable domain until a later task tests
-it across the supported browsers, so the first deployments use the
-same-registrable-domain arrangement below with the protections listed
-under it.
+A preview suffix on a registrable domain of its own is supported (Epic 76,
+ADR 0085, section 24.3), and keeps previews a separate site from the
+application. ADR 0018 had deferred it; ADR 0085 replaces that.
 
 Many institutions cannot issue a second domain, so a deployment may put
 previews under the same registrable domain:
@@ -2493,7 +2501,10 @@ therefore not rely on SameSite or on origin separation alone:
   same-site or cross-site, checks `Origin` exactly when the browser sends no
   such mark, and checks `Origin` exactly on every WebSocket upgrade
   (docs/BROWSER-HANDLING.md section 16.1);
-- the workspace application reads no cookie other than its own session
+- the workspace application reads only its own cookies, the session
+  cookie, the sign-in cookies (login, connector and LTI state) and the
+  known-device cookie, and each carries the `__Host-` prefix, so none can
+  be set from a preview host; a preview host reads only the preview
   cookie.
 
 The exact DNS names are deployment-specific. A preview application must
@@ -3628,7 +3639,11 @@ built to the frame rules above.
   `/presets` and `/ports`, `POST`, `PUT` and `DELETE
   /admin/egress/entries`, and `POST`, `PUT` and `DELETE
   /admin/egress/blocked-sites`. Every write carries the `egress_version`
-  it was based on and answers 409 when that is stale.
+  it was based on and answers 409 when that is stale. A dialog or
+  confirmation sends the version it was opened with, not the latest polled
+  one, so another administrator's change made meanwhile is refused with the
+  conflict message; the dialog stays open with the edit, and the next Save
+  carries the reloaded version.
 - **Backups** shows recent backup sets (when, complete or not, size, the
   workspaces covered), the next scheduled run, the last failure, and
   whether the host has reported in the last 3 minutes. **Back up now**
@@ -6221,6 +6236,8 @@ All file APIs must prevent:
 - cross-project access unless deliberately supported;
 - cross-user access.
 
+Added by Epic 96: the workspace agent reads a small student file (the clone name files, `.workspaceignore`, the terminals exit record and the home instruction files) through one bounded reader: non-blocking, following no link, with a size cap. A pipe, device, folder, link or oversize file is skipped, so none can hang the agent. The home instruction files are rewritten the same way.
+
 Added by Epic 42 (ADR 0057): shared reads are stricter than the owner's.
 The API hides secret-looking paths in the tree, file, status and diff:
 any `.git` segment, `.env` and `.env.*` except `.env.example`, `*.pem`,
@@ -6752,6 +6769,8 @@ Audit events must include:
 - break-glass administrative actions where practical.
 
 Audit logs must not contain secrets or full agent prompts by default.
+
+Added by Epic 96: every root job (site, certificate, notification alerts, image and Docker) is submitted in one order: take the job's write lock, refuse with the job's busy code while one runs, remove stale requests, write the audit row, sweep leftover temporary request files, then write the request file. The audit row comes before the request file, so a job never runs without a record, and a failed write leaves a failed row with the same request ID.
 
 Added by the 2026-12 security review (#2508): the events this section lists must be audited. Every audit row carries the request ID that also appears on that request's journal log lines, so the two can be joined in central logging. Role grants, credential resets, trust and sign-in settings, backup-key access and the root shell write their audit row in the same transaction as the action, and the action does not happen if the row cannot be written. The authorization test matrix includes a valid staff API key and uses real IDs belonging to another user (section 30, Gate C).
 
@@ -7852,6 +7871,8 @@ Requirements:
 Added by Epic 66 (section 10.8): the workspace agent's chat-switch errors are structured codes. `CHAT_BUSY` (409) means a reply, a card or a `!` command is running; the API shows it as 409 `BUSY`. `CHAT_SAME_AGENT` (409) means the chat already runs that agent; the API treats the switch as done. `CHAT_SWITCH_TIMEOUT` (504) means the host did not prepare the swap in time; the API shows it as 503 `AGENT_UNAVAILABLE`, "could not switch", not as busy. A second switch of the same chat while one is in progress gets 409 `BUSY` from the API.
 
 Added by the 2026-12 security review: `TOO_MANY_RELAYS` (429) means the workspace already has four file relays streaming through the API (section 24.2). `PROJECT_LIMIT` (409) means the workspace holds its 500 project rows (section 7.6). The workspace agent sorts a failed clone, template or `git init` into `GIT_AUTH_REQUIRED`, `GIT_REPO_NOT_FOUND`, `GIT_UNREACHABLE`, `GIT_TIMED_OUT`, `GIT_OUTPUT_TOO_LARGE` or `GIT_FAILED`; these are the agent's codes, and the API answers each as `GIT_FAILED` with a fixed message for that code (sections 7.6 and 24.8). A full disk stays `STORAGE_FULL`.
+
+Added by Epic 96: `COPY_FAILED` (500) means a project duplicate failed for a reason other than a full disk. The message is fixed, "The project could not be copied. A file or folder in it could not be read.", and names no path (the agent's codes are in `packages/contracts/src/agent.ts` and the API's in `workspace.ts`).
 
 OpenAPI or an equivalent machine-readable schema is strongly preferred for HTTP APIs.
 
@@ -9998,6 +10019,23 @@ Includes:
 - Health heat map owner links at the 24 px target size, and stable heat map and pool chart tests.
 
 Acceptance: each issue's tests pass, and the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass, and a Vite dev server started from a login shell or with only the agent's environment answers its preview.
+
+### Epic 96 — Fix batch 96: code audit defects and docs
+
+Built on `epic/96-audit-defects`. It closes no GitHub issues: the findings came from the 2026-12-11 code audit, and its leftovers were filed as #2920 to #2935. No migrations. See sections 5.1, 5.2, 6.4, 7.3, 7.6, 8.3, 8.5, 9.7, 10.2, 10.8, 11.6, 12.6, 13.5, 14, 15.10, 16.6, 19.4, 20.1, 20.4, 21.12, 24.2, 24.3, 24.6, 24.9, 24.11, 25.3, 25.8, 25.10 and 27.
+
+Includes:
+
+- unsaved edits kept after a failed or conflicted save and asked about when a file pane closes, and file saves that never replace the original with a short write;
+- the agent's small-file reads in one bounded reader, so a pipe at `~/.codex/AGENTS.md` cannot hang it, and a Claude chat cleared under Codex that no longer comes back after a swap;
+- one root job submit order that writes the audit row before the request file, for the site, certificate, alerts, image and Docker jobs;
+- Codex chats that keep handoff notices across a reload and wait for the start-up handshake, diffs with two near-limit sides or a file in a deleted folder, a `COPY_FAILED` message for a failed copy, and a terminal resize that arrives during the history capture;
+- a workspace socket dropped during setup that leaks nothing, project retries that join only a true retry, worker limits and idle stop that follow a change, and a 3.5-second wait for a port probe;
+- network dialogs that save against the version they opened with, and the upload Replace toast, usage help, Trends range and voice wording fixes;
+- deploy, package and CI fixes, and four flaky tests fixed, one of them a submenu that reopened after Escape;
+- SPEC.md, the ADRs, the operator docs, the guides and Help made to match the code.
+
+Acceptance: each finding's tests pass, and the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
 
 ### Estimated total
 

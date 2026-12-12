@@ -36,11 +36,16 @@ them locally, start a throwaway container and export the URL:
 ```sh
 docker run --rm -d --name portikus-test-pg \
   -e POSTGRES_PASSWORD=portikus -e POSTGRES_DB=portikus_test \
-  -p 55432:5432 postgres:17
+  -p 55432:5432 --shm-size=512m postgres:17 \
+  -c max_locks_per_transaction=512
 export TEST_DATABASE_URL=postgres://postgres:portikus@127.0.0.1:55432/portikus_test
 pnpm test
 docker rm -f portikus-test-pg
 ```
+
+The two extra settings matter when several test files migrate at once: with
+Docker's default 64 MB of shared memory and PostgreSQL's default lock table, a
+parallel run ran out of shared memory during migrations.
 
 CI sets `TEST_DATABASE_URL` automatically via a `postgres:17` service
 container, so database tests always run there.
