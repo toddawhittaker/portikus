@@ -270,3 +270,75 @@ test("unreachable is an unavailable agent with no status", () => {
 		undefined,
 	]);
 });
+
+/** A JSON string literal of exactly `bytes` bytes. */
+function jsonOfBytes(bytes: number): string {
+	return `"${"x".repeat(bytes - 2)}"`;
+}
+
+test("readCapped keeps a body exactly at the cap and refuses one byte more", async () => {
+	expect((await readCapped(new Response("abcd"), 4))?.toString()).toBe("abcd");
+	await expect(readCapped(new Response("abcde"), 4)).resolves.toBeNull();
+});
+
+test("readCapped throws a stream error for a body that breaks mid-stream", async () => {
+	const broken = new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.enqueue(new TextEncoder().encode("{"));
+			controller.error(new Error("reset"));
+		},
+	});
+	await expect(readCapped(new Response(broken), 64)).rejects.toBeInstanceOf(
+		AgentStreamError,
+	);
+});
+
+test("readJson reads a body exactly at its cap and refuses one byte more", async () => {
+	await expect(readJson(new Response(jsonOfBytes(64)), 64)).resolves.toHaveLength(62);
+	const error = await failure(readJson(new Response(jsonOfBytes(65)), 64));
+	expect(error).not.toBeInstanceOf(AgentStreamError);
+	expect(error.code).toBe("AGENT_UNAVAILABLE");
+	expect(error.message).toBe("agent response too large");
+	expect(error.status).toBeUndefined();
+});
+
+test("readJson's default cap is the agent JSON limit", async () => {
+	await expect(
+		readJson(new Response(jsonOfBytes(AGENT_JSON_LIMIT_BYTES))),
+	).resolves.toHaveLength(AGENT_JSON_LIMIT_BYTES - 2);
+	expect(
+		(await failure(readJson(new Response(jsonOfBytes(AGENT_JSON_LIMIT_BYTES + 1)))))
+			.message,
+	).toBe("agent response too large");
+});
+
+test("a call whose reply is exactly at the cap succeeds", async () => {
+	handler = (_req, res) => {
+		res.writeHead(200, { "content-type": "application/json" });
+		res.end(jsonOfBytes(AGENT_JSON_LIMIT_BYTES));
+	};
+	await expect(call()).resolves.toHaveLength(AGENT_JSON_LIMIT_BYTES - 2);
+});
+
+test("a call whose reply is empty or not JSON resolves as undefined", async () => {
+	handler = (_req, res) => {
+		res.writeHead(200);
+		res.end("");
+	};
+	await expect(call()).resolves.toBeUndefined();
+	handler = (_req, res) => {
+		res.writeHead(200);
+		res.end("not json");
+	};
+	await expect(call()).resolves.toBeUndefined();
+});
+
+test("an error reply past the cap is refused as too large, without the status", async () => {
+	handler = (_req, res) => {
+		res.writeHead(500, { "content-type": "application/json" });
+		res.end(jsonOfBytes(AGENT_JSON_LIMIT_BYTES + 1));
+	};
+	const error = await failure(call());
+	expect(error.message).toBe("agent response too large");
+	expect(error.status).toBeUndefined();
+});
