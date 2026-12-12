@@ -110,6 +110,9 @@ printf '{"version":1,"platforms":[{"name":"a"},"x"]}' >"${work}/malformed.json"
 accepts "a malformed file is left for the API's parser" "${work}/malformed.json" '{"on": true, "egress": []}'
 printf '{"version":1,' >"${work}/broken.json"
 refuses "a file that is not JSON is refused" "${work}/broken.json"
+# null parses, but would read as "no file" and remove the installed platforms.
+printf 'null\n' >"${work}/null.json"
+refuses "a file holding JSON null is refused, not read as LTI off" "${work}/null.json"
 
 echo ""
 echo "--- Installing and removing the file on the VM ---"
