@@ -823,6 +823,24 @@ describe("the file tree", () => {
 		expect([field.selectionStart, field.selectionEnd]).toEqual([7, 7]);
 	});
 
+	it("keeps a name typed straight away in a rename dialog opened by right-click", async () => {
+		renderPane();
+		const row = await screen.findByTestId("file-row-README.md");
+		row.focus();
+		fireEvent.contextMenu(screen.getByText("README.md"));
+		await screen.findByRole("menu", { name: "Actions for README.md" });
+		fireEvent.click(await screen.findByTestId("row-rename"));
+		const field = screen.getByTestId("field-file-name") as HTMLInputElement;
+		field.focus();
+		fireEvent.change(field, { target: { value: "notes.m" } });
+		field.setSelectionRange(7, 7);
+
+		await new Promise((resolve) => setTimeout(resolve, 20));
+
+		expect(document.activeElement).toBe(field);
+		expect([field.selectionStart, field.selectionEnd]).toEqual([7, 7]);
+	});
+
 	it("downloads a file from its menu after the size check", async () => {
 		renderPane();
 		const click = vi

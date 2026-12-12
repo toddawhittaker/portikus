@@ -5,6 +5,7 @@ import {
 	expectConnected,
 	newTerminal,
 	readSeededFile,
+	recordPasteUploads,
 	seedFile,
 	type TestStudent,
 	terminalIds,
@@ -198,6 +199,7 @@ test.describe("file drop on a terminal", () => {
 		const student = await createStudent(context);
 		const { project, terminalId } = await setUp(page, student);
 
+		const uploads = recordPasteUploads(page);
 		await dropFiles(page, terminalId, [
 			{ name: "fine.png", content: "ok" },
 			{ name: "bad\u001b[2Jname.png", content: "no" },
@@ -205,6 +207,7 @@ test.describe("file drop on a terminal", () => {
 
 		await expect(toast(page, "cannot be dropped")).toBeVisible({ timeout: 15_000 });
 		await waitForTerminalEcho(page, terminalId);
+		expect(uploads).toEqual([]);
 		await expect(rows(page, terminalId)).not.toContainText(".portikus/pastes");
 		// Not even the fine file was saved.
 		await expect(
@@ -219,6 +222,7 @@ test.describe("file drop on a terminal", () => {
 		const student = await createStudent(context);
 		const { terminalId } = await setUp(page, student);
 
+		const uploads = recordPasteUploads(page);
 		await dropFiles(page, terminalId, [
 			{ name: "huge.bin", content: "x", size: 50 * 1024 * 1024 + 1 },
 		]);
@@ -227,6 +231,7 @@ test.describe("file drop on a terminal", () => {
 			timeout: 15_000,
 		});
 		await waitForTerminalEcho(page, terminalId);
+		expect(uploads).toEqual([]);
 		await expect(rows(page, terminalId)).not.toContainText(".portikus/pastes");
 	});
 
