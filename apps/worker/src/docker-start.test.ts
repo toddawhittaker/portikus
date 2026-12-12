@@ -1,4 +1,4 @@
-import type { EgressPolicy } from "@portikus/contracts";
+import { DOCKER_GHCR_ENABLED_DEFAULT, type EgressPolicy } from "@portikus/contracts";
 import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { dockerConfigFor, dockerStartConfig } from "./docker-start.js";
@@ -93,5 +93,43 @@ describe.skipIf(skip)("dockerStartConfig", () => {
 			])
 			.execute();
 		expect(await dockerStartConfig(tdb.db)).toEqual({ hubMirror: true, ghcr: false });
+	});
+
+	test("a site with no settings row is open mode with the default ghcr switch", async () => {
+		expect(await dockerStartConfig(tdb.db)).toEqual({
+			hubMirror: true,
+			ghcr: DOCKER_GHCR_ENABLED_DEFAULT,
+		});
+	});
+
+	test("a saved preset counts, an unknown preset name is ignored, a range entry names no host", async () => {
+		await tdb.db
+			.insertInto("settings")
+			.values({
+				id: 1,
+				shutdown_grace_seconds: 600,
+				egress_mode: "allow-list",
+				egress_presets: ["docker-hub", "no-such-preset"],
+				docker_ghcr_enabled: true,
+			})
+			.execute();
+		expect(await dockerStartConfig(tdb.db)).toEqual({ hubMirror: true, ghcr: false });
+		await tdb.db
+			.insertInto("egress_entries")
+			.values({ kind: "range", value: "203.0.113.0/24", label: "" })
+			.execute();
+		expect(await dockerStartConfig(tdb.db)).toEqual({ hubMirror: true, ghcr: false });
+	});
+
+	test("a blocked site in open mode leaves its cache out", async () => {
+		await tdb.db
+			.insertInto("settings")
+			.values({ id: 1, shutdown_grace_seconds: 600, docker_ghcr_enabled: true })
+			.execute();
+		await tdb.db
+			.insertInto("egress_blocked_entries")
+			.values({ value: "docker.io", label: "" })
+			.execute();
+		expect(await dockerStartConfig(tdb.db)).toEqual({ hubMirror: false, ghcr: true });
 	});
 });

@@ -34,6 +34,24 @@ export async function join(
 	);
 }
 
+/**
+ * A course of its own with these members, instructors first. The names are
+ * options so a student's id cannot be passed where an instructor's goes.
+ */
+export async function course(members: {
+	students?: string[];
+	instructors?: string[];
+}): Promise<{ id: string; title: string }> {
+	const made = await newCourse("agentic");
+	for (const userId of members.instructors ?? []) {
+		await join(made.id, userId, "instructor");
+	}
+	for (const userId of members.students ?? []) {
+		await join(made.id, userId, "student");
+	}
+	return made;
+}
+
 export async function profileOf(courseId: string): Promise<string | undefined> {
 	const [row] = await query<{ profile: string }>(
 		"select profile from lti_contexts where id = $1",

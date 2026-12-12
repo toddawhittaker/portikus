@@ -6,6 +6,7 @@
  * and the whole flow works from the keyboard alone.
  */
 import { expect, type Page, test } from "@playwright/test";
+import { course } from "./course-profile-helpers";
 import {
 	createProject,
 	createStudent,
@@ -26,23 +27,6 @@ async function instructor(displayName: string): Promise<string> {
 	);
 	if (!user) throw new Error("could not create the instructor");
 	return user.id;
-}
-
-/** A course the student belongs to, taught by `instructorId`. */
-async function courseWith(studentId: string, instructorId: string): Promise<string> {
-	const tag = instructorId.slice(0, 8);
-	const [course] = await query<{ id: string }>(
-		`insert into lti_contexts (platform_issuer, context_id, title, platform_name)
-		 values ('e2e-live-help', $1, $2, 'E2E LMS') returning id`,
-		[`live-${tag}`, `Live ${tag}`],
-	);
-	if (!course) throw new Error("could not create the course");
-	await query(
-		`insert into lti_memberships (context_id, user_id, role, last_launch_at)
-		 values ($1, $2, 'instructor', now()), ($1, $3, 'student', now())`,
-		[course.id, instructorId, studentId],
-	);
-	return course.id;
 }
 
 async function openStart(page: Page, projectId: string) {
@@ -67,7 +51,7 @@ test("start with consent, let them type, stop typing, then End", async ({
 	const student = await createStudent(context);
 	const project = await createProject(student.workspaceId, { name: "Help Me" });
 	const ivy = await instructor("Ivy Helper");
-	await courseWith(student.userId, ivy);
+	await course({ students: [student.userId], instructors: [ivy] });
 	await page.goto(workspacePath(student.workspaceId, project.id));
 
 	const dialog = await openStart(page, project.id);
@@ -157,7 +141,7 @@ test("an end from the instructor's side reaches the bar within a poll", async ({
 	const student = await createStudent(context);
 	const project = await createProject(student.workspaceId, { name: "Ends Elsewhere" });
 	const ivy = await instructor("Ivy Leaver");
-	await courseWith(student.userId, ivy);
+	await course({ students: [student.userId], instructors: [ivy] });
 	await page.goto(workspacePath(student.workspaceId, project.id));
 	const dialog = await openStart(page, project.id);
 	await dialog.getByTestId("live-help-start").click();
@@ -181,7 +165,7 @@ test("an End pressed in another tab is announced as the student's own", async ({
 	const student = await createStudent(context);
 	const project = await createProject(student.workspaceId, { name: "Two Tabs" });
 	const ivy = await instructor("Ivy Tabs");
-	await courseWith(student.userId, ivy);
+	await course({ students: [student.userId], instructors: [ivy] });
 	await page.goto(workspacePath(student.workspaceId, project.id));
 	const dialog = await openStart(page, project.id);
 	await dialog.getByTestId("live-help-start").click();
@@ -212,7 +196,10 @@ test("a second session is refused plainly while one is open", async ({
 	const first = await createProject(student.workspaceId, { name: "First" });
 	const second = await createProject(student.workspaceId, { name: "Second" });
 	const ivy = await instructor("Ivy Busy");
-	const courseId = await courseWith(student.userId, ivy);
+	const { id: courseId } = await course({
+		students: [student.userId],
+		instructors: [ivy],
+	});
 	await page.goto(workspacePath(student.workspaceId, second.id));
 
 	// The dialog is already open when another browser starts a session.
@@ -242,7 +229,10 @@ test("an instructor who stopped teaching the course is refused with what to do n
 	const student = await createStudent(context);
 	const project = await createProject(student.workspaceId, { name: "Refused" });
 	const ivy = await instructor("Ivy Gone");
-	const courseId = await courseWith(student.userId, ivy);
+	const { id: courseId } = await course({
+		students: [student.userId],
+		instructors: [ivy],
+	});
 	await page.goto(workspacePath(student.workspaceId, project.id));
 	const dialog = await openStart(page, project.id);
 	await expect(dialog.getByTestId("live-help-start")).toBeVisible();
@@ -279,7 +269,7 @@ test("the whole flow works from the keyboard alone", async ({ page, context }) =
 	const student = await createStudent(context);
 	const project = await createProject(student.workspaceId, { name: "Keys" });
 	const ivy = await instructor("Ivy Keys");
-	await courseWith(student.userId, ivy);
+	await course({ students: [student.userId], instructors: [ivy] });
 	await page.goto(workspacePath(student.workspaceId, project.id));
 
 	await page.getByTestId(`project-menu-${project.id}`).focus();
@@ -325,7 +315,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 		const student = await createStudent(context);
 		const project = await createProject(student.workspaceId, { name: "Axe" });
 		const ivy = await instructor("Ivy Axe");
-		await courseWith(student.userId, ivy);
+		await course({ students: [student.userId], instructors: [ivy] });
 		await page.goto(workspacePath(student.workspaceId, project.id));
 
 		const dialog = await openStart(page, project.id);
