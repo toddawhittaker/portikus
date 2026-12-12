@@ -10,7 +10,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import WebSocketClient, { WebSocketServer } from "ws";
 import type { AgentClient } from "../agent-client.js";
 import { pipeMessages } from "./message-pipe.js";
-import { agentSocketFailure, pipeTerminal } from "./terminal-pipe.js";
+import { agentSocketFailure } from "./socket-relay.js";
+import { pipeTerminal } from "./terminal-pipe.js";
 
 vi.mock("@portikus/auth", () => ({
 	loadSession: async () => ({}),

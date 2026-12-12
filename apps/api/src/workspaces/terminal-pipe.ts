@@ -9,9 +9,6 @@ import type { AgentClient } from "../agent-client.js";
 import { dropPresence, PRESENCE_INTERVAL_MS, touchPresence } from "./presence.js";
 import { startRelay } from "./socket-relay.js";
 
-// Other modules and tests reach these through the terminal pipe.
-export { agentSocketFailure, pipeBackpressure } from "./socket-relay.js";
-
 /**
  * The largest frame the API accepts from a workspace agent's terminal. The
  * agent's output chunks and its 256 KiB history replay are far smaller; the
