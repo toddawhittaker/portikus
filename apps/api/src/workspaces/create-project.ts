@@ -131,6 +131,41 @@ export async function planProject(
 	return { agent, slug, url, input };
 }
 
+async function slugHasRow(
+	trx: Kysely<Database>,
+	workspaceId: string,
+	slug: string,
+): Promise<boolean> {
+	const row = await trx
+		.selectFrom("projects")
+		.select("id")
+		.where("workspace_id", "=", workspaceId)
+		.where("slug", "=", slug)
+		.executeTakeFirst();
+	return row !== undefined;
+}
+
+async function removeRefusedFolder(
+	agent: AgentClient,
+	directoryId: string | undefined,
+	slug: string,
+	workspaceId: string,
+	log: FastifyBaseLogger,
+): Promise<void> {
+	await agent
+		.forDirectory(directoryId ?? null)
+		.deleteProject(slug)
+		.catch((error: unknown) => {
+			log.error(
+				{
+					workspaceId,
+					code: error instanceof AgentCallError ? error.code : "INTERNAL",
+				},
+				"folder of a project the budget refused could not be removed",
+			);
+		});
+}
+
 /**
  * The slow half of a create: the agent makes the directory, which it
  * refuses when one is already there so nothing is overwritten, then the row
@@ -154,7 +189,22 @@ async function makeProject(
 	if (!created) return null;
 
 	const row = await db.transaction().execute(async (trx) => {
-		if ((await lockedProjectRoom(trx, workspaceId)) <= 0) return null;
+		if ((await lockedProjectRoom(trx, workspaceId)) <= 0) {
+			// A create racing this one took the last place after the early
+			// check; the folder just made must not stay on disk without a row
+			// (SPEC.md §24.2). Discovery takes the same lock, so a row it wrote
+			// for this folder is seen here and the folder is then left alone.
+			if (!(await slugHasRow(trx, workspaceId, slug))) {
+				await removeRefusedFolder(
+					plan.agent,
+					created.directoryId,
+					slug,
+					workspaceId,
+					log,
+				);
+			}
+			return null;
+		}
 		return await trx
 			.insertInto("projects")
 			.values({
@@ -171,20 +221,6 @@ async function makeProject(
 			.executeTakeFirstOrThrow();
 	});
 	if (!row) {
-		// A create racing this one took the last place after the early check;
-		// the folder just made must not stay on disk without a row (SPEC.md §24.2).
-		await plan.agent
-			.forDirectory(created.directoryId ?? null)
-			.deleteProject(slug)
-			.catch((error: unknown) => {
-				log.error(
-					{
-						workspaceId,
-						code: error instanceof AgentCallError ? error.code : "INTERNAL",
-					},
-					"folder of a project the budget refused could not be removed",
-				);
-			});
 		sendProjectLimit(reply);
 		return null;
 	}

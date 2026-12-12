@@ -209,6 +209,45 @@ dbTest("a create the budget refuses leaves no folder without a row", async () =>
 	);
 });
 
+dbTest(
+	"a refused create keeps its folder once a listing has made it a project",
+	async () => {
+		await seedRows(MAX_PROJECT_ROWS - 2);
+		const create = AgentClient.prototype.createProject;
+		// Between the folder appearing and the locked check, a listing adds it
+		// as a row and the last place is taken.
+		const spy = vi
+			.spyOn(AgentClient.prototype, "createProject")
+			.mockImplementation(async function (this: AgentClient, request) {
+				const made = await create.call(this, request);
+				await seedRows(1, "filler");
+				await world.db
+					.insertInto("projects")
+					.values({
+						workspace_id: workspaceId,
+						slug: request.slug,
+						name: "Raced",
+						path: `/home/student/projects/${request.slug}`,
+						source: "discovered",
+					})
+					.execute();
+				return made;
+			});
+		try {
+			const refused = await post(`/workspaces/${workspaceId}/projects`, {
+				name: "raced",
+				source: "new",
+			});
+			expect(refused.statusCode).toBe(409);
+			expect(refused.json().code).toBe("PROJECT_LIMIT");
+		} finally {
+			spy.mockRestore();
+		}
+		// The row the listing wrote still has its directory.
+		expect(world.agent.projects.has("raced")).toBe(true);
+	},
+);
+
 dbTest("a create whose folder the agent refuses leaves no row", async () => {
 	world.agent.projects.set("taken", { isGitRepo: false });
 	// The folder is not a repository, so no listing has made it a project.
