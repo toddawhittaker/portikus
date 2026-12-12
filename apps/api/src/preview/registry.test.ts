@@ -455,13 +455,19 @@ test("a closed agent connection clears the listener list until the agent reconne
 /**
  * A registry watching one workspace whose agent is a bare socket server that
  * sends `frames` services lists, each naming a different port, as fast as it
- * can once the registry connects. It stands in for an agent the student has
- * replaced (SPEC.md §24.1, §24.2).
+ * can once the registry connects, and once the registry has read them all,
+ * `tinyFrames` frames of two bytes each. It stands in for an agent the
+ * student has replaced (SPEC.md §24.1, §24.2).
  */
-async function floodingAgent(workspaceId: string, frames: number) {
+async function floodingAgent(
+	workspaceId: string,
+	frames: number,
+	{ tinyFrames = 0 }: { tinyFrames?: number } = {},
+) {
 	const server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
 	await new Promise<void>((resolve) => server.once("listening", () => resolve()));
 	let closedByApi = false;
+	let sendTiny = (): void => undefined;
 	server.on("connection", (socket) => {
 		socket.on("close", () => {
 			closedByApi = true;
@@ -484,6 +490,9 @@ async function floodingAgent(workspaceId: string, frames: number) {
 				}),
 			);
 		}
+		sendTiny = () => {
+			for (let n = 0; n < tinyFrames; n += 1) socket.send("{}");
+		};
 	});
 	const db = {
 		selectFrom: () => ({
@@ -516,6 +525,7 @@ async function floodingAgent(workspaceId: string, frames: number) {
 	let read = 0;
 	registry.subscribe(workspaceId, (services) => {
 		if (services.length > 0) read += 1;
+		if (read === frames && tinyFrames > 0) setImmediate(sendTiny);
 	});
 	const close = async (): Promise<void> => {
 		await registry.stop();
@@ -540,7 +550,12 @@ async function floodingAgent(workspaceId: string, frames: number) {
  */
 test("a single read of thousands of tiny frames ends the agent connection", async () => {
 	const WORKSPACE = "66666666-6666-4666-8666-666666666666";
-	const agent = await floodingAgent(WORKSPACE, 5000);
+	// Tiny frames, sent once the burst is spent, so the read that pauses the
+	// socket holds thousands. A services list is about 250 bytes, and one read
+	// under a flood can hold as little as 24 KB: fewer lists than the burst.
+	const agent = await floodingAgent(WORKSPACE, AGENT_FRAME_RATE.burst, {
+		tinyFrames: 5000,
+	});
 	try {
 		const started = Date.now();
 		agent.registry.start();
