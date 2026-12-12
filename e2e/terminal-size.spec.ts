@@ -4,12 +4,12 @@ import {
 	createStudent,
 	expectConnected,
 	newTerminal,
+	printLines,
 	type TestStudent,
 	terminalIds,
 	WEB_ORIGIN,
 	workspacePath,
 } from "./helpers";
-import { FAKE_AGENT_URL } from "./ports";
 
 /**
  * One terminal shown in two browsers has one size, and it is the size of the
@@ -59,19 +59,6 @@ async function rowsOnScreen(page: Page, terminalId: string): Promise<number> {
 async function open(page: Page, workspaceId: string, projectId: string) {
 	await page.goto(workspacePath(workspaceId, projectId));
 	await expect(page.getByTestId("work-tabs")).toBeVisible({ timeout: 15_000 });
-}
-
-/** Earlier output, so a new attachment's first frame arrives at once. */
-async function printLines(terminalId: string, lines: string[]) {
-	const response = await fetch(
-		`${FAKE_AGENT_URL}/__test/terminals/${terminalId}/output`,
-		{
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ lines }),
-		},
-	);
-	if (!response.ok) throw new Error(`could not print lines: ${response.status}`);
 }
 
 async function projectWithTerminals(page: Page, workspaceId: string, count: number) {

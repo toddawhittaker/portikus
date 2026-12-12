@@ -853,11 +853,13 @@ test.describe("the preview in a real browser", () => {
 		// The same thing a logout does to the session row.
 		await deleteSessions(student.userId);
 		// The gateway may reuse the session's rows for up to 2 seconds
-		// (ADR 0034 ruling 11), so wait that out first.
-		await page.waitForTimeout(2_100);
-
-		await page.goto(`${origin}/`);
-		await expect(page.locator("h1")).toHaveText("Preview session ended");
+		// (ADR 0034 ruling 11), so reload until the page says it ended.
+		await expect(async () => {
+			await page.goto(`${origin}/`);
+			await expect(page.locator("h1")).toHaveText("Preview session ended", {
+				timeout: 1_000,
+			});
+		}).toPass({ timeout: 10_000 });
 		await app.close();
 	});
 

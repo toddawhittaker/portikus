@@ -202,10 +202,14 @@ export interface TestStudent {
  */
 export async function createSignedInUser(
 	context: BrowserContext,
-	role: "student" | "administrator",
+	role: "student" | "instructor" | "administrator",
 ): Promise<{ userId: string; sessionToken: string }> {
 	const subject = `e2e-${crypto.randomUUID()}`;
-	const name = role === "student" ? "E2E Student" : "E2E Admin";
+	const name = {
+		student: "E2E Student",
+		instructor: "E2E Instructor",
+		administrator: "E2E Admin",
+	}[role];
 	const [user] = await query<{ id: string }>(
 		`insert into users (oidc_issuer, oidc_subject, email, display_name, role)
 		 values ($1, $2, $3, $4, $5) returning id`,
@@ -214,6 +218,20 @@ export async function createSignedInUser(
 	if (!user) throw new Error("could not create the test user");
 	const sessionToken = await addSession(context, user.id);
 	return { userId: user.id, sessionToken };
+}
+
+/**
+ * A fresh page for a signed-in instructor, in a browser context of its own.
+ * With `workspace`, the instructor also owns a running workspace.
+ */
+export async function instructorPage(
+	browser: Browser,
+	options: { workspace?: boolean } = {},
+): Promise<Page> {
+	const context = await browser.newContext({ baseURL: WEB_ORIGIN });
+	if (options.workspace) await createStudent(context, { role: "instructor" });
+	else await createSignedInUser(context, "instructor");
+	return context.newPage();
 }
 
 /** Give `userId` a session and put its cookie in the browser context. */
@@ -373,9 +391,12 @@ export async function enrolSecondFactor(
  */
 export async function createStudent(
 	context: BrowserContext,
-	options: { state?: string } = {},
+	options: { state?: string; role?: "student" | "instructor" } = {},
 ): Promise<TestStudent> {
-	const { userId, sessionToken } = await createSignedInUser(context, "student");
+	const { userId, sessionToken } = await createSignedInUser(
+		context,
+		options.role ?? "student",
+	);
 
 	const workspaceId = crypto.randomUUID();
 	await query(
@@ -926,6 +947,35 @@ export async function expectReflowAt320(page: Page): Promise<void> {
 		};
 	});
 	expect(overflow).toEqual({ page: 0, main: 0 });
+}
+
+/**
+ * Wait until a terminal has echoed a marker typed now. Input frames reach the
+ * agent in order, so anything an earlier action typed shows before the marker
+ * does; an assertion that something was not typed is safe after this returns.
+ */
+export async function waitForTerminalEcho(
+	page: Page,
+	terminalId: string,
+): Promise<void> {
+	const marker = `settled-${crypto.randomUUID().slice(0, 8)}`;
+	const pane = page.locator(`[data-testid=terminal-pane-${terminalId}]`);
+	await pane.locator(".xterm-screen").click();
+	await page.keyboard.insertText(marker);
+	await expect(pane.locator(".xterm-rows")).toContainText(marker);
+}
+
+/** Put lines on a fake-agent terminal's screen without typing for them. */
+export async function printLines(terminalId: string, lines: string[]): Promise<void> {
+	const response = await fetch(
+		`${FAKE_AGENT_URL}/__test/terminals/${terminalId}/output`,
+		{
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ lines }),
+		},
+	);
+	if (!response.ok) throw new Error(`could not print lines: ${response.status}`);
 }
 
 /** The WCAG 2 contrast ratio between two rgb() colours. */

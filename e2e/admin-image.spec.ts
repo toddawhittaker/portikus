@@ -175,6 +175,8 @@ test("the job log is polled every two seconds while the job runs", async ({ page
 		{ timeout: 5_000 },
 	);
 	const settled = times.length;
+	// Real time on purpose: that the polling stops is what is under test, and
+	// 4.5 s is past two of its 2.5 s intervals.
 	await page.waitForTimeout(4_500);
 	expect(times.length).toBeLessThanOrEqual(settled + 1);
 });

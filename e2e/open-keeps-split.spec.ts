@@ -127,8 +127,6 @@ test("a browser that lists a terminal before its split is placed does not save i
 	page,
 	context,
 }) => {
-	// The other browser's list poll comes every 15 seconds.
-	test.setTimeout(120_000);
 	const student = await createStudent(context);
 	const project = await createProject(student.workspaceId, { name: "Slow split" });
 	await page.goto(workspacePath(student.workspaceId, project.id));
@@ -148,16 +146,22 @@ test("a browser that lists a terminal before its split is placed does not save i
 	};
 	await expect.poll(version).toBe(1);
 	const b = await secondPage(browser, student);
+	// B's terminal list poll comes every 15 seconds; B's clock is run past it below.
+	await b.clock.install();
 	try {
 		await b.goto(workspacePath(student.workspaceId, project.id));
 		await expect(pane(b, first)).toBeVisible({ timeout: 15_000 });
 
 		// The API lists a new terminal before its create call answers; on a
-		// real host that answer can take seconds. Hold it past B's next poll.
+		// real host that answer can take seconds. Hold it until B has listed it.
+		let answer!: () => void;
+		const answered = new Promise<void>((resolve) => {
+			answer = resolve;
+		});
 		await page.route(/\/terminals$/, async (route) => {
 			if (route.request().method() !== "POST") return route.fallback();
 			const response = await route.fetch();
-			await new Promise((resolve) => setTimeout(resolve, 20_000));
+			await answered;
 			await route.fulfill({ response });
 		});
 		await splitPane(page, first, "right");
@@ -166,11 +170,14 @@ test("a browser that lists a terminal before its split is placed does not save i
 			.toBe(2);
 		const [, second] = await terminalIds(student.workspaceId, project.id);
 		if (!second) throw new Error("the split terminal was not created");
+		await b.clock.runFor(15_000);
 		await expect(b.getByTestId(`tab-${second}`)).toBeVisible({ timeout: 20_000 });
-		// B shows the terminal in a tab of its own but saves nothing.
-		await b.waitForTimeout(2_000);
+		// B shows the terminal in a tab of its own but saves nothing: run its
+		// clock past the delayed save and the layout version must not move.
+		await b.clock.runFor(2_000);
 		expect(await version()).toBe(1);
 
+		answer();
 		await expect.poll(() => splitSaved(project.id), { timeout: 20_000 }).toBe(true);
 		for (const each of [page, b]) {
 			await expect(workTabs(each).getByRole("tab")).toHaveCount(1);

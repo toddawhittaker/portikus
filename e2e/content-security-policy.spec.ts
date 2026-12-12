@@ -126,8 +126,10 @@ test.describe("content security policy", () => {
 		await page.keyboard.press("End");
 		await page.keyboard.type(' "edited"');
 		await expect(lines).toContainText('"edited"');
-		// Hovering runs the JSON worker and shows a Monaco widget.
+		// Hovering runs the JSON worker.
 		await page.getByText('"port"').hover();
+		// Real time on purpose: a violation is reported after the worker's reply, and
+		// this hover shows no widget to wait for.
 		await page.waitForTimeout(500);
 		expect(violations()).toEqual([]);
 	});
@@ -169,6 +171,8 @@ test.describe("content security policy", () => {
 
 		await openFileTab(page, student, "Csp pdf", "brief.pdf", pdf());
 		await expect(page.getByTitle("brief.pdf, PDF")).toBeVisible({ timeout: 15_000 });
+		// Real time on purpose: a violation is reported after the viewer loads, and
+		// the browser gives no event for a document that finished loading quietly.
 		await page.waitForTimeout(500);
 		expect(violations()).toEqual([]);
 	});

@@ -9,6 +9,7 @@ import {
 	type TestStudent,
 	terminalIds,
 	toast,
+	waitForTerminalEcho,
 	workspacePath,
 	workTabs,
 } from "./helpers";
@@ -203,7 +204,7 @@ test.describe("file drop on a terminal", () => {
 		]);
 
 		await expect(toast(page, "cannot be dropped")).toBeVisible({ timeout: 15_000 });
-		await page.waitForTimeout(1000);
+		await waitForTerminalEcho(page, terminalId);
 		await expect(rows(page, terminalId)).not.toContainText(".portikus/pastes");
 		// Not even the fine file was saved.
 		await expect(
@@ -225,7 +226,7 @@ test.describe("file drop on a terminal", () => {
 		await expect(toast(page, "must be 50 MB or smaller")).toBeVisible({
 			timeout: 15_000,
 		});
-		await page.waitForTimeout(1000);
+		await waitForTerminalEcho(page, terminalId);
 		await expect(rows(page, terminalId)).not.toContainText(".portikus/pastes");
 	});
 
@@ -271,7 +272,7 @@ test.describe("file drop on a terminal", () => {
 			timeout: 15_000,
 		});
 		await expect(workTabs(page).getByRole("tab")).toHaveCount(1);
-		await page.waitForTimeout(1000);
+		await waitForTerminalEcho(page, terminalId);
 		await expect(rows(page, terminalId)).not.toContainText("notes.md");
 	});
 	test("a drop that only claims to be a tree drag types nothing", async ({
@@ -300,7 +301,7 @@ test.describe("file drop on a terminal", () => {
 		}, terminalId);
 
 		await expect(page.getByTestId(`file-drop-target-${terminalId}`)).toHaveCount(0);
-		await page.waitForTimeout(1000);
+		await waitForTerminalEcho(page, terminalId);
 		await expect(rows(page, terminalId)).not.toContainText("passwd");
 	});
 

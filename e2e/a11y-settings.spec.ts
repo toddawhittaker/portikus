@@ -5,6 +5,7 @@
  */
 import { expect, type Page, test } from "@playwright/test";
 import {
+	contrast,
 	createProject,
 	createStudent,
 	expectConnected,
@@ -588,16 +589,7 @@ test("the unfilled slider track colour keeps 3:1 against the dialog in dark (WCA
 	const dialog = await openSettings(page);
 	const volume = dialog.getByRole("slider", { name: "Read-aloud volume" });
 	await expect(volume).toBeVisible();
-	const ratio = await volume.evaluate((slider) => {
-		const channels = (color: string) =>
-			(color.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
-		const luminance = ([r = 0, g = 0, b = 0]: number[]) => {
-			const part = (value: number) => {
-				const unit = value / 255;
-				return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
-			};
-			return 0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b);
-		};
+	const colours = await volume.evaluate((slider) => {
 		// A browser does not report a track's own colours, so this checks the
 		// token settings.css paints the unfilled track with, and that the
 		// slider is drawn from it rather than by the browser.
@@ -606,15 +598,12 @@ test("the unfilled slider track colour keeps 3:1 against the dialog in dark (WCA
 		document.body.append(probe);
 		const unfilled = getComputedStyle(probe).color;
 		probe.remove();
-		if (getComputedStyle(slider).appearance !== "none") return 0;
+		if (getComputedStyle(slider).appearance !== "none") return null;
 		const surface = getComputedStyle(
 			slider.closest("[data-testid=dialog-editor-settings]") as Element,
 		).backgroundColor;
-		const [lighter = 0, darker = 0] = [
-			luminance(channels(unfilled)),
-			luminance(channels(surface)),
-		].sort((a, b) => b - a);
-		return (lighter + 0.05) / (darker + 0.05);
+		return { unfilled, surface };
 	});
+	const ratio = colours ? contrast(colours.unfilled, colours.surface) : 0;
 	expect(ratio).toBeGreaterThanOrEqual(3);
 });

@@ -190,6 +190,8 @@ test("nothing saves on a click or a keystroke in any section", async ({ page }) 
 			/^\d+ unsaved changes?$/,
 		);
 	}
+	// Real time on purpose: nothing should be saved, so there is no event to
+	// wait for; longer than the delay of any autosave.
 	await page.waitForTimeout(1500);
 	expect(writes).toEqual([]);
 	expect(await row()).toEqual(stored);

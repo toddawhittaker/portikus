@@ -15,8 +15,8 @@ import {
 } from "./backup-channel";
 import {
 	addAuthenticatorApp,
-	addSession,
 	createLocalPasswordAdmin,
+	createSignedInUser,
 	DEX_ACCOUNT_ISSUER,
 	expectNoViolations,
 	gotoAdmin,
@@ -326,13 +326,8 @@ test("an instructor's assistant refuses an administrator's operation and draws n
 	browser,
 }) => {
 	const tag = randomUUID().slice(0, 8);
-	const subject = `e2e-${randomUUID()}`;
-	const [instructor] = await query<{ id: string }>(
-		`insert into users (oidc_issuer, oidc_subject, email, display_name, role)
-		 values ($1, $2, $3, 'E2E Instructor', 'instructor') returning id`,
-		[DEX_ACCOUNT_ISSUER, subject, `${subject}@example.edu`],
-	);
-	if (!instructor) throw new Error("could not create the instructor");
+	const context = await browser.newContext({ baseURL: WEB_ORIGIN });
+	const { userId: instructorId } = await createSignedInUser(context, "instructor");
 	await script(`e2e-refused-${tag}`, [
 		{
 			toolCalls: [
@@ -356,16 +351,14 @@ test("an instructor's assistant refuses an administrator's operation and draws n
 					name: "run_operation",
 					arguments: {
 						operation: "users.disable",
-						input: { path: { id: instructor.id } },
+						input: { path: { id: instructorId } },
 					},
 				},
 			],
 		},
 		{ text: `Neither is mine to run ${tag}.` },
 	]);
-	const context = await browser.newContext({ baseURL: WEB_ORIGIN });
 	try {
-		await addSession(context, instructor.id);
 		const created = await context.request.post("/assistant/conversations", {
 			headers: { origin: WEB_ORIGIN },
 			data: {},
@@ -416,15 +409,15 @@ test("an instructor's assistant refuses an administrator's operation and draws n
 		expect(entries).toEqual([]);
 		const still = await query<{ disabled_at: string | null }>(
 			"select disabled_at from users where id = $1",
-			[instructor.id],
+			[instructorId],
 		);
 		expect(still[0]?.disabled_at).toBeNull();
 	} finally {
 		await context.close();
 		await query("delete from assistant_conversations where user_id = $1", [
-			instructor.id,
+			instructorId,
 		]);
-		await query("delete from sessions where user_id = $1", [instructor.id]);
+		await query("delete from sessions where user_id = $1", [instructorId]);
 	}
 	// The administrator's own panel is untouched by all of this.
 	await expect(

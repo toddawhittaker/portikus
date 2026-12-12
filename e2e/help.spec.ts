@@ -4,6 +4,7 @@ import {
 	createStudent,
 	expectNoViolations,
 	expectReflowAt320,
+	instructorPage,
 	loginAs,
 	query,
 	settledAxe,
@@ -46,11 +47,9 @@ async function adminHelpHeadings(page: Page): Promise<string[]> {
 
 /** A fresh signed-in page for one role, in its own browser context. */
 async function pageAs(browser: Browser, role: "student" | "instructor"): Promise<Page> {
+	if (role === "instructor") return instructorPage(browser);
 	const context = await browser.newContext({ baseURL: WEB_ORIGIN });
-	const { userId } = await createSignedInUser(context, "student");
-	if (role === "instructor") {
-		await query("update users set role = 'instructor' where id = $1", [userId]);
-	}
+	await createSignedInUser(context, "student");
 	return context.newPage();
 }
 

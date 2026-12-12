@@ -557,7 +557,8 @@ test("restore into a side copy, then replace home with a typed confirmation", as
 	const title = `Home folder replace for ${name} finished`;
 	await expect(toast(page, title)).toBeVisible(SOON);
 	await expect(page.getByRole("heading", { name: "Backups", level: 2 })).toBeVisible();
-	// A later poll brings no second toast.
+	// A later poll brings no second toast. Real time on purpose: the page's poll
+	// is what is under test, and nothing marks a poll that does nothing.
 	await page.waitForTimeout(6000);
 	expect((await shownToasts()).filter((text) => text.includes(title))).toHaveLength(1);
 });

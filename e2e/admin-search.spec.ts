@@ -382,7 +382,8 @@ for (const colorScheme of ["dark", "light"] as const) {
 		}) => {
 			await openAdmin(page, "/admin/settings#admin-title");
 			await expect(page.locator("[data-admin-heading]")).toHaveText("Settings");
-			// Long enough for a jump to have landed, had there been one.
+			// Real time on purpose: nothing should happen, so there is no event to
+			// wait for. Long enough for a jump to have landed, had there been one.
 			await page.waitForTimeout(1500);
 			await expect(page.locator("[id='admin-title']")).not.toBeFocused();
 		});
