@@ -83,7 +83,13 @@ export function BlockedSiteDialog({
 							loading={write.isPending}
 							onClick={save}
 						>
-							{editing ? "Save" : "Block"}
+							{write.isPending
+								? editing
+									? "Saving…"
+									: "Blocking…"
+								: editing
+									? "Save"
+									: "Block"}
 						</Button>
 					</>
 				}

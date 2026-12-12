@@ -110,7 +110,13 @@ export function EntryDialog({
 							loading={write.isPending}
 							onClick={save}
 						>
-							{editing ? "Save" : "Add"}
+							{write.isPending
+								? editing
+									? "Saving…"
+									: "Adding…"
+								: editing
+									? "Save"
+									: "Add"}
 						</Button>
 					</>
 				}

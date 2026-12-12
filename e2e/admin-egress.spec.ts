@@ -277,6 +277,65 @@ test("hosts and ranges are added, edited and removed, with validation", async ({
 	).toBeFocused();
 });
 
+test("each dialog button changes its words while the save runs", async ({ page }) => {
+	await reset("allow-list");
+	await query(
+		"insert into egress_entries (kind, value, label) values ('host', $1, '')",
+		[`saving.${SUFFIX}`],
+	);
+	await query("insert into egress_blocked_entries (value, label) values ($1, '')", [
+		`saving.${SUFFIX}`,
+	]);
+	await open(page);
+	const cases = [
+		{
+			prefix: "egress-entry",
+			path: "/admin/egress/entries",
+			add: page.getByTestId("egress-add"),
+			addWords: ["Add", "Adding…"],
+			edit: page.getByRole("button", { name: `Edit saving.${SUFFIX}` }).first(),
+		},
+		{
+			prefix: "egress-block",
+			path: "/admin/egress/blocked-sites",
+			add: page.getByTestId("egress-block-add"),
+			addWords: ["Block", "Blocking…"],
+			edit: page
+				.getByRole("region", { name: "Blocked sites" })
+				.getByRole("button", { name: `Edit saving.${SUFFIX}` }),
+		},
+	];
+	for (const { prefix, path, add, addWords, edit } of cases) {
+		for (const [index, opener] of [add, edit].entries()) {
+			const [idle, busy] = index === 0 ? addWords : ["Save", "Saving…"];
+			let release: () => void = () => {};
+			const held = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			// Hold the write, so the dialog is read while it is still saving.
+			await page.route(`**${path}**`, async (route) => {
+				if (route.request().method() === "GET") return route.fallback();
+				await held;
+				await route.abort();
+			});
+			await opener.click();
+			const dialog = page.getByTestId(`${prefix}-dialog`);
+			const save = dialog.getByTestId(`${prefix}-save`);
+			await expect(save).toHaveText(idle as string);
+			await dialog.getByTestId(`${prefix}-value`).fill(`words-${index}.${SUFFIX}`);
+			await save.click();
+			await expect(save).toHaveText(busy as string);
+			await expect(save).toHaveAttribute("aria-busy", "true");
+			release();
+			await expect(save).toHaveText(idle as string);
+			await page.unroute(`**${path}**`);
+			await dialog.getByRole("button", { name: "Cancel" }).click();
+			await expect(dialog).toBeHidden();
+		}
+	}
+	await reset();
+});
+
 test("a second Enter while a dialog saves sends nothing more, in both dialogs", async ({
 	page,
 }) => {

@@ -108,3 +108,13 @@ test("a next page that fails ends the lookup instead of asking again", async () 
 	await new Promise((resolve) => setTimeout(resolve, 100));
 	expect(trees).toHaveLength(2);
 });
+
+test("the wait for the folder listing is announced as a status", async () => {
+	stubFetch((url) => {
+		if (url.includes("/tree?")) return new Promise<Response>(() => {});
+		return settings(url) ?? tooLarge();
+	});
+	renderLeaf();
+	const note = await screen.findByText("Loading…");
+	expect(note.getAttribute("role")).toBe("status");
+});
