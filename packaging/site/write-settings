@@ -54,13 +54,21 @@ def words(name):
     return answer(name).replace(",", " ").split()
 
 
+class NotSettings(Exception):
+    """A settings file that parses but is not key: value lines, which writing would destroy."""
+
+
 def load(path):
     try:
         with open(path) as f:
             data = yaml.safe_load(f)
     except FileNotFoundError:
         return {}
-    return data if isinstance(data, dict) else {}
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise NotSettings(path + " does not hold key: value settings; fix or remove it. Nothing was written.")
+    return data
 
 
 def write(path, data, mode, header):
@@ -749,4 +757,8 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    try:
+        sys.exit(main(sys.argv))
+    except NotSettings as e:
+        print(e, file=sys.stderr)
+        sys.exit(1)

@@ -191,6 +191,25 @@ class WriteSettings(unittest.TestCase):
         self.write(answers, "--public-port", "443")
         self.assertNotIn("portikus_public_port", Path(self.etc, "portikus.yaml").read_text())
 
+    def test_a_file_that_is_yaml_but_not_a_mapping_is_refused_and_kept(self):
+        """Hand-edited settings that parse as a list or a word are not overwritten (SPEC.md section 21.12)."""
+        for name in ("portikus.yaml", "secrets.yaml"):
+            for text in ("- a\n- b\n", "just words\n"):
+                with self.subTest(name=name, text=text):
+                    shutil.rmtree(self.etc)
+                    os.makedirs(self.etc)
+                    self.lay_out({name: text})
+                    with self.assertRaises(subprocess.CalledProcessError) as caught:
+                        self.write(self.BASE)
+                    self.assertIn(name, caught.exception.stderr)
+                    self.assertNotIn("Traceback", caught.exception.stderr)
+                    self.assertEqual(Path(self.etc, name).read_text(), text)
+
+    def test_an_empty_file_counts_as_no_settings(self):
+        self.lay_out({"portikus.yaml": "", "secrets.yaml": "# nothing yet\n"})
+        self.write(self.BASE)
+        self.assertIn("portikus_public_host: portikus.example.edu\n", self.config())
+
 
 if __name__ == "__main__":
     unittest.main()
