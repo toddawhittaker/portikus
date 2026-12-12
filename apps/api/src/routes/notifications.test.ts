@@ -1,10 +1,4 @@
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	MAX_NOTIFICATION_BODY_LENGTH,
 	MAX_NOTIFICATION_TITLE_LENGTH,
@@ -12,51 +6,32 @@ import {
 	NotificationList,
 } from "@portikus/contracts";
 import { recordNotification } from "@portikus/db";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { notifyCredentialReset, RESET_NOTICE_TITLES } from "../admin/reset-notice.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { NOTIFICATION_RECORDS_PER_MINUTE } from "./notifications.js";
 
 // SPEC.md section 8.5 and ADR 0033: a user's own notification history.
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let app: FastifyInstance;
 let logs: Record<string, unknown>[];
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
-
-beforeEach(async () => {
-	await testDb.truncate();
-	const collected = collectingLogger("debug");
-	logs = collected.lines;
-	app = buildTestServer(testDb.db, mock.issuer, {}, collected.logger);
-	await app.ready();
-	return async () => {
-		await app.close();
-	};
+const world = useApiWorld({
+	logger: () => {
+		const collected = collectingLogger("debug");
+		logs = collected.lines;
+		return collected.logger;
+	},
 });
 
 async function signIn(name: string): Promise<CookieJar> {
 	const jar = new CookieJar();
-	await loginAs(app, name, jar);
+	await loginAs(world.app, name, jar);
 	return jar;
 }
 
 function record(jar: CookieJar, payload: Record<string, unknown>) {
-	return app.inject({
+	return world.app.inject({
 		method: "POST",
 		url: "/me/notifications",
 		headers: csrfHeaders(jar, PUBLIC_URL),
@@ -65,7 +40,7 @@ function record(jar: CookieJar, payload: Record<string, unknown>) {
 }
 
 async function list(jar: CookieJar, query = ""): Promise<NotificationList> {
-	const res = await app.inject({
+	const res = await world.app.inject({
 		method: "GET",
 		url: `/me/notifications${query}`,
 		headers: { cookie: jar.cookieHeader() },
@@ -76,7 +51,7 @@ async function list(jar: CookieJar, query = ""): Promise<NotificationList> {
 
 dbDescribe("notifications API", () => {
 	test("signed out, every route is 401", async () => {
-		const res = await app.inject({ method: "GET", url: "/me/notifications" });
+		const res = await world.app.inject({ method: "GET", url: "/me/notifications" });
 		expect(res.statusCode).toBe(401);
 	});
 
@@ -119,7 +94,7 @@ dbDescribe("notifications API", () => {
 		await record(jar, { tone: "warning", title: "two" });
 		await record(jar, { tone: "success", title: "three" });
 
-		const patched = await app.inject({
+		const patched = await world.app.inject({
 			method: "PATCH",
 			url: `/me/notifications/${one.id}`,
 			headers: csrfHeaders(jar, PUBLIC_URL),
@@ -129,7 +104,7 @@ dbDescribe("notifications API", () => {
 		expect(patched.json().readAt).not.toBeNull();
 		expect((await list(jar)).unreadCount).toBe(2);
 
-		const all = await app.inject({
+		const all = await world.app.inject({
 			method: "POST",
 			url: "/me/notifications/read-all",
 			headers: csrfHeaders(jar, PUBLIC_URL),
@@ -143,7 +118,7 @@ dbDescribe("notifications API", () => {
 	test("clears the list", async () => {
 		const jar = await signIn("alice");
 		await record(jar, { tone: "neutral", title: "gone soon" });
-		const res = await app.inject({
+		const res = await world.app.inject({
 			method: "DELETE",
 			url: "/me/notifications",
 			headers: csrfHeaders(jar, PUBLIC_URL),
@@ -155,13 +130,13 @@ dbDescribe("notifications API", () => {
 	// SPEC.md section 24.13: the holder of a reset account is always told.
 	test("clearing leaves a credential reset notice, which can still be read", async () => {
 		const jar = await signIn("alice");
-		const user = await testDb.db
+		const user = await world.db
 			.selectFrom("users")
 			.select("id")
 			.executeTakeFirstOrThrow();
-		await notifyCredentialReset(testDb.db, user.id, "password");
+		await notifyCredentialReset(world.db, user.id, "password");
 		await record(jar, { tone: "neutral", title: "gone soon" });
-		const res = await app.inject({
+		const res = await world.app.inject({
 			method: "DELETE",
 			url: "/me/notifications",
 			headers: csrfHeaders(jar, PUBLIC_URL),
@@ -171,7 +146,7 @@ dbDescribe("notifications API", () => {
 		expect(left.notifications.map((n) => n.title)).toEqual([
 			RESET_NOTICE_TITLES.password,
 		]);
-		const read = await app.inject({
+		const read = await world.app.inject({
 			method: "PATCH",
 			url: `/me/notifications/${left.notifications[0]?.id}`,
 			headers: csrfHeaders(jar, PUBLIC_URL),
@@ -187,7 +162,7 @@ dbDescribe("notifications API", () => {
 			(await record(jar, { tone: "warning", title: "Disk filling" })).statusCode,
 		).toBe(201);
 		expect((await list(jar)).notifications[0]).not.toHaveProperty("triage");
-		await testDb.db
+		await world.db
 			.updateTable("notifications")
 			.set({ triage: "The backups folder grew.", triaged_at: new Date().toISOString() })
 			.execute();
@@ -196,18 +171,18 @@ dbDescribe("notifications API", () => {
 
 	test("newer notifications never push out a reset notice", async () => {
 		await signIn("alice");
-		const user = await testDb.db
+		const user = await world.db
 			.selectFrom("users")
 			.select("id")
 			.executeTakeFirstOrThrow();
-		await notifyCredentialReset(testDb.db, user.id, "password");
+		await notifyCredentialReset(world.db, user.id, "password");
 		for (let i = 0; i < MAX_NOTIFICATIONS_PER_USER; i++)
-			await recordNotification(testDb.db, user.id, {
+			await recordNotification(world.db, user.id, {
 				tone: "neutral",
 				title: `n${i}`,
 				body: "",
 			});
-		const kept = await testDb.db
+		const kept = await world.db
 			.selectFrom("notifications")
 			.select("title")
 			.where("title", "=", RESET_NOTICE_TITLES.password)
@@ -217,12 +192,12 @@ dbDescribe("notifications API", () => {
 
 	test(`keeps only the newest ${MAX_NOTIFICATIONS_PER_USER} per user`, async () => {
 		const jar = await signIn("alice");
-		const user = await testDb.db
+		const user = await world.db
 			.selectFrom("users")
 			.select("id")
 			.executeTakeFirstOrThrow();
 		const start = Date.parse("2026-09-01T00:00:00Z");
-		await testDb.db
+		await world.db
 			.insertInto("notifications")
 			.values(
 				Array.from({ length: MAX_NOTIFICATIONS_PER_USER }, (_, i) => ({
@@ -237,7 +212,7 @@ dbDescribe("notifications API", () => {
 		expect((await record(jar, { tone: "neutral", title: "newest" })).statusCode).toBe(
 			201,
 		);
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("notifications")
 			.select("title")
 			.where("user_id", "=", user.id)
@@ -293,19 +268,19 @@ dbDescribe("notifications API", () => {
 		const mine = (await record(alice, { tone: "neutral", title: "alice only" })).json();
 
 		expect((await list(bob)).notifications).toEqual([]);
-		const patch = await app.inject({
+		const patch = await world.app.inject({
 			method: "PATCH",
 			url: `/me/notifications/${mine.id}`,
 			headers: csrfHeaders(bob, PUBLIC_URL),
 			payload: { read: true },
 		});
 		expect(patch.statusCode).toBe(404);
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/me/notifications/read-all",
 			headers: csrfHeaders(bob, PUBLIC_URL),
 		});
-		await app.inject({
+		await world.app.inject({
 			method: "DELETE",
 			url: "/me/notifications",
 			headers: csrfHeaders(bob, PUBLIC_URL),

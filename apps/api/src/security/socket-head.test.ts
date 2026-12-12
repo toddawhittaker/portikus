@@ -1,35 +1,22 @@
 import { Writable } from "node:stream";
-import { type MockOidcProvider, startMockOidcProvider } from "@portikus/auth/testing";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { createLogger } from "@portikus/observability";
-import { afterAll, beforeAll, expect, test } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
+import { expect, test } from "vitest";
 import {
 	buildMatrixWorld,
 	buildTestServer,
 	MATRIX_MOCK_USERS,
+	useApiWorld,
 } from "../testing/test-support.js";
 
 /** HEAD on a browser socket route is a clean 4xx, never a 500. */
 
 const AGENT_TOKEN = "socket-head-agent-token";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		users: MATRIX_MOCK_USERS,
-	});
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
+const apiWorld = useApiWorld({
+	agent: AGENT_TOKEN,
+	users: MATRIX_MOCK_USERS,
+	server: false,
 });
 
 dbDescribe("HEAD on a socket route", () => {
@@ -46,14 +33,14 @@ dbDescribe("HEAD on a socket route", () => {
 			}),
 		});
 		const app = buildTestServer(
-			testDb.db,
-			mock.issuer,
-			{ AGENT_PORT: agent.port },
+			apiWorld.db,
+			apiWorld.mock.issuer,
+			{ AGENT_PORT: apiWorld.agent.port },
 			logger,
 		);
 		await app.ready();
 		try {
-			const world = await buildMatrixWorld(app, testDb.db, AGENT_TOKEN);
+			const world = await buildMatrixWorld(app, apiWorld.db, AGENT_TOKEN);
 			const { workspaceId: id, projectId: pid, terminalId: tid } = world.a;
 			const urls = [
 				`/workspaces/${id}/ws`,

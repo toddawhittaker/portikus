@@ -14,13 +14,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	AdminProxyHosts,
 	MAX_PROXY_HOSTS,
@@ -28,13 +22,11 @@ import {
 	SiteJobRequest,
 	SiteJobView,
 } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let dir = "";
 let jobsDir = "";
 let hostsFile = "";
@@ -48,18 +40,9 @@ const fixture = JSON.parse(
 ) as { fields: Record<string, { good: string[]; bad: string[] }> };
 const proxyHost = fixture.fields.proxyHost as { good: string[]; bad: string[] };
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	dir = await mkdtemp(join(tmpdir(), "admin-proxy-hosts-"));
 	jobsDir = join(dir, "site-jobs");
 	hostsFile = join(dir, "proxy-hosts.json");
@@ -72,7 +55,7 @@ afterEach(async () => {
 });
 
 function server(overrides: Record<string, unknown> = {}): FastifyInstance {
-	return buildTestServer(testDb.db, mock.issuer, {
+	return buildTestServer(world.db, world.mock.issuer, {
 		SITE_JOBS_DIR: jobsDir,
 		PROXY_HOSTS_FILE: hostsFile,
 		OPERATOR_PROXY_HOSTS_FILE: operatorFile,
@@ -236,7 +219,7 @@ dbDescribe("admin proxy host routes (ADR 0059)", () => {
 				kind: "proxy-hosts",
 				hosts: ["api.example.com"],
 			});
-			const rows = await testDb.db
+			const rows = await world.db
 				.selectFrom("audit_events")
 				.selectAll()
 				.where("action", "=", "site.job_requested")

@@ -49,7 +49,7 @@ export function parseBridgeUri(uri: unknown): BridgeTarget {
  * How often open preview relays are re-checked. With the rows read uncached,
  * a relay closes within 2 seconds of its access ending (SPEC.md §24.7).
  */
-const RELAY_RECHECK_MS = 1000;
+export const RELAY_RECHECK_MS = 1000;
 
 /** A re-check slower than this is logged, since 2 seconds is the budget. */
 const SLOW_CHECK_MS = 500;
@@ -60,7 +60,7 @@ const SLOW_CHECK_MS = 500;
  * 2-second budget holds: at most one tick to start the check, then this
  * long to answer.
  */
-const CHECK_DEADLINE_MS = 900;
+export const RELAY_CHECK_DEADLINE_MS = 900;
 
 /** Bound on remembered closed sessions, so the set cannot grow without end. */
 const CLOSED_SESSIONS_MAX = 10_000;
@@ -106,6 +106,8 @@ export interface RelayLimits {
 	relaysPerWorkspace: number;
 	idleCloseMs: number;
 	portHoldMs: number;
+	recheckMs: number;
+	checkDeadlineMs: number;
 }
 
 const DEFAULT_LIMITS: RelayLimits = {
@@ -115,6 +117,8 @@ const DEFAULT_LIMITS: RelayLimits = {
 	relaysPerWorkspace: RELAYS_PER_WORKSPACE,
 	idleCloseMs: RELAY_IDLE_CLOSE_MS,
 	portHoldMs: RELAY_PORT_HOLD_MS,
+	recheckMs: RELAY_RECHECK_MS,
+	checkDeadlineMs: RELAY_CHECK_DEADLINE_MS,
 };
 
 /** Who a preview session lets look: the workspace's owner or a live-help helper. */
@@ -458,7 +462,7 @@ export function createBridgeForwards(deps: {
 				"preview relay check did not answer in time",
 			);
 			closeHelpers();
-		}, CHECK_DEADLINE_MS);
+		}, limits.checkDeadlineMs);
 		deadline.unref();
 		const checks = [...sessions].map(([sessionId, viewer]) => ({ sessionId, viewer }));
 		void sessionsStillAllowed(checks)
@@ -529,7 +533,7 @@ export function createBridgeForwards(deps: {
 			recheck = setInterval(() => {
 				recheckRelays();
 				closeIdleRelays();
-			}, RELAY_RECHECK_MS);
+			}, limits.recheckMs);
 			recheck.unref();
 		}
 		return relay;

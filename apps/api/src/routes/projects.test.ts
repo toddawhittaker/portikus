@@ -54,8 +54,6 @@ const world = useApiWorld({
 });
 
 beforeEach(async () => {
-	world.agent.terminals.clear();
-	world.agent.projects.clear();
 	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	await loginAs(world.app, "alice", alice);

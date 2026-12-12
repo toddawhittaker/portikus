@@ -1,25 +1,15 @@
 import { randomUUID } from "node:crypto";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import { AgentMeter } from "@portikus/contracts";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { dbTest } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { beforeEach, expect } from "vitest";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /** The status bar's agent meter (SPEC.md §25.10). */
 
 const AGENT_TOKEN = "agent-meter-token";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
 let app: FastifyInstance;
 let alice: CookieJar;
 let bob: CookieJar;
@@ -27,23 +17,11 @@ let carol: CookieJar;
 let workspaceId: string;
 let aliceId: string;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN, server: false });
 
 async function start(overrides: { AGENT_PORT?: number } = {}): Promise<void> {
-	app = buildTestServer(testDb.db, mock.issuer, {
-		AGENT_PORT: agent.port,
+	app = buildTestServer(world.db, world.mock.issuer, {
+		AGENT_PORT: world.agent.port,
 		...overrides,
 	});
 	await app.listen({ port: 0, host: "127.0.0.1" });
@@ -60,7 +38,7 @@ async function start(overrides: { AGENT_PORT?: number } = {}): Promise<void> {
 			headers: csrfHeaders(alice, PUBLIC_URL),
 		})
 	).json().id;
-	const row = await testDb.db
+	const row = await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -74,7 +52,6 @@ async function start(overrides: { AGENT_PORT?: number } = {}): Promise<void> {
 }
 
 beforeEach(async () => {
-	await testDb.truncate();
 	return async () => {
 		await app?.close();
 	};
@@ -91,11 +68,14 @@ const plan = (id: string, label: string, usedPercent: number, resetsAt: string) 
 });
 
 async function setLimits(body: Record<string, unknown>): Promise<void> {
-	const response = await fetch(`http://127.0.0.1:${agent.port}/__test/agent-limits`, {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ key: workspaceId, ...body }),
-	});
+	const response = await fetch(
+		`http://127.0.0.1:${world.agent.port}/__test/agent-limits`,
+		{
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ key: workspaceId, ...body }),
+		},
+	);
 	expect(response.status).toBe(204);
 }
 
@@ -117,7 +97,7 @@ async function addUsage(
 		cost?: number;
 	} = {},
 ) {
-	await testDb.db
+	await world.db
 		.insertInto("agent_usage_days")
 		.values({
 			user_id: userId,
@@ -183,7 +163,7 @@ dbTest("an administrator and other students get 404", async () => {
 dbTest("another user's counts never appear", async () => {
 	await start();
 	const bobId = (
-		await testDb.db
+		await world.db
 			.selectFrom("users")
 			.select("id")
 			.where("display_name", "like", "Bob%")
@@ -221,7 +201,7 @@ dbTest("limits the contract rejects are left out", async () => {
 
 dbTest("a stopped workspace still answers, with no limits", async () => {
 	await start();
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ state: "stopped", agent_address: null, agent_token: null })
 		.where("id", "=", workspaceId)

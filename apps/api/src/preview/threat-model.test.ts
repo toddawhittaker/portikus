@@ -150,9 +150,6 @@ async function makeRunning(id: string): Promise<string> {
 const world = useApiWorld({ agent: AGENT_TOKEN });
 
 beforeEach(async () => {
-	world.agent.listening.clear();
-	world.agent.forwards.clear();
-	world.agent.failForward = false;
 	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	bob = new CookieJar();

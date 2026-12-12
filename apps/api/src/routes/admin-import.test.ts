@@ -1,24 +1,23 @@
 import { createOidcClient } from "@portikus/auth";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import type {
 	AccountImportPreviewRow,
 	AccountImportResultRow,
 } from "@portikus/contracts";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { dbTest } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { beforeEach, expect } from "vitest";
 import { ADMIN_ROW_REASON } from "../admin/account-import.js";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
 import { stubDex } from "../testing/stub-dex.js";
-import { buildTestServer, PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import {
+	buildTestServer,
+	PUBLIC_URL,
+	testConfig,
+	useApiWorld,
+} from "../testing/test-support.js";
 
 /**
  * Bulk-add accounts from a CSV file (SPEC.md section 5.1, "Add user";
@@ -27,31 +26,20 @@ import { buildTestServer, PUBLIC_URL, testConfig } from "../testing/test-support
  * response, never in the audit log or the server log.
  */
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let app: FastifyInstance;
 let stub: ReturnType<typeof stubDex>;
 let lines: Record<string, unknown>[];
 let admin: CookieJar;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	stub = stubDex();
 	const collected = collectingLogger("debug");
 	lines = collected.lines;
-	const config = testConfig(mock.issuer);
+	const config = testConfig(world.mock.issuer);
 	app = buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: collected.logger,
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -118,7 +106,7 @@ dbTest("the preview marks valid, invalid and duplicate rows", async () => {
 	expect(rows[6]?.reason).toBe("An account with this email already exists.");
 	// The preview creates nothing.
 	expect(stub.passwords.size).toBe(0);
-	const invites = await testDb.db
+	const invites = await world.db
 		.selectFrom("account_invitations")
 		.select("id")
 		.where("email", "=", "iris@example.edu")
@@ -143,7 +131,7 @@ dbTest(
 		expect(password).toMatch(/^[A-Za-z0-9]{20}$/);
 		expect(rows.filter((r) => r.password !== undefined)).toHaveLength(1);
 
-		const pat = await testDb.db
+		const pat = await world.db
 			.selectFrom("users")
 			.select(["role", "must_change_password", "display_name", "preferred_username"])
 			.where("email", "=", "pat@example.edu")
@@ -155,7 +143,7 @@ dbTest(
 			preferred_username: "pat",
 		});
 		expect(stub.passwords.has("pat@example.edu")).toBe(true);
-		const iris = await testDb.db
+		const iris = await world.db
 			.selectFrom("account_invitations")
 			.select(["email", "username", "role", "display_name"])
 			.where("email", "=", "iris@example.edu")
@@ -167,14 +155,14 @@ dbTest(
 			display_name: "Iris, Invite",
 		});
 		// Nobody became an administrator.
-		const al = await testDb.db
+		const al = await world.db
 			.selectFrom("users")
 			.select("id")
 			.where("email", "=", "al@example.edu")
 			.execute();
 		expect(al).toHaveLength(0);
 
-		const audit = await testDb.db
+		const audit = await world.db
 			.selectFrom("audit_events")
 			.select(["action", "metadata"])
 			.orderBy("id")
@@ -243,7 +231,7 @@ dbTest("a row Dex cannot take is reported failed, not lost", async () => {
 		outcome: "failed",
 		reason: "Dex could not be reached.",
 	});
-	const fay = await testDb.db
+	const fay = await world.db
 		.selectFrom("users")
 		.select("id")
 		.where("email", "=", "fay@example.edu")
@@ -265,7 +253,7 @@ dbTest("a bad file is refused whole", async () => {
 		HEADER + "A,a@example.edu,a,student,invite\n".repeat(501),
 	);
 	expect(tooMany.statusCode).toBe(400);
-	const audit = await testDb.db
+	const audit = await world.db
 		.selectFrom("audit_events")
 		.select("id")
 		.where("action", "=", "admin.accounts_imported")
@@ -284,7 +272,7 @@ dbTest("non-administrators are refused", async () => {
 });
 
 dbTest("a site without Dex passwords takes only invite rows", async () => {
-	const plain = buildTestServer(testDb.db, mock.issuer);
+	const plain = buildTestServer(world.db, world.mock.issuer);
 	await plain.ready();
 	try {
 		const jar = new CookieJar();

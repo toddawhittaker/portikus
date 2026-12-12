@@ -4,14 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createOidcClient } from "@portikus/auth";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
+import { dbDescribe, hasTestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
@@ -19,7 +13,7 @@ import { toAuthOptions } from "./auth-options.js";
 import { buildServer } from "./server.js";
 import { REPO_ROOT, specActionNames, walkFiles } from "./testing/spec-actions.js";
 import { stubDex } from "./testing/stub-dex.js";
-import { PUBLIC_URL, testConfig } from "./testing/test-support.js";
+import { PUBLIC_URL, testConfig, useApiWorld } from "./testing/test-support.js";
 
 /**
  * SPEC.md section 24.11 lists the audit events the platform writes. The
@@ -89,8 +83,6 @@ describe("every SPEC.md section 24.11 action has a test that names it", () => {
 
 const skip = !hasTestDb();
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let app: FastifyInstance | undefined;
 let mailDir: string;
 let mailFile: string;
@@ -104,13 +96,13 @@ async function startApp(captureFile: string): Promise<void> {
 	const collected = collectingLogger("debug");
 	lines = collected.lines;
 	const base = {
-		...testConfig(mock.issuer),
+		...testConfig(world.mock.issuer),
 		NOTIFY_FILE: join(mailDir, "notify.json"),
 	};
 	const config =
 		captureFile === NO_MAIL_SERVER ? base : { ...base, MAIL_CAPTURE_FILE: captureFile };
 	app = buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: collected.logger,
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -119,24 +111,19 @@ async function startApp(captureFile: string): Promise<void> {
 	await app.ready();
 }
 
+const world = useApiWorld({ server: false });
+
 beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	mailDir = await mkdtemp(join(tmpdir(), "portikus-audit-coverage-"));
 	mailFile = join(mailDir, "mail.jsonl");
 });
 
 afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
 	await rm(mailDir, { recursive: true, force: true });
 });
 
 beforeEach(async () => {
 	if (skip) return;
-	await testDb.truncate();
 	await rm(mailFile, { force: true });
 	return async () => {
 		await app?.close();
@@ -145,7 +132,7 @@ beforeEach(async () => {
 });
 
 async function switchOn(): Promise<void> {
-	await testDb.db
+	await world.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 600, account_email_enabled: true })
 		.onConflict((oc) => oc.column("id").doUpdateSet({ account_email_enabled: true }))
@@ -158,7 +145,7 @@ async function adminJar(): Promise<CookieJar> {
 	const jar = new CookieJar();
 	await loginAs(app, "carol", jar);
 	carolId = (
-		await testDb.db
+		await world.db
 			.selectFrom("users")
 			.select("id")
 			.where("oidc_subject", "=", "carol")
@@ -178,7 +165,7 @@ function post(jar: CookieJar, url: string, payload?: object) {
 }
 
 async function auditRows(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.select(["actor", "target", "result", "metadata"])
 		.where("action", "=", action)
@@ -215,7 +202,7 @@ dbDescribe(`${RESET_LINK_SENT} (SPEC.md section 24.11)`, () => {
 		expect(
 			(await post(jar, `/admin/dex-users/${userId}/send-reset-link`)).statusCode,
 		).toBe(204);
-		const token = await testDb.db
+		const token = await world.db
 			.selectFrom("account_email_tokens")
 			.select("id")
 			.where("user_id", "=", userId)

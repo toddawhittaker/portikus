@@ -8,22 +8,14 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEX_ACCOUNT_ISSUER, dexSubject } from "@portikus/auth";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import type { SiteView } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import { dbDescribe } from "@portikus/db/testing";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { REMOVED_NAMESPACE } from "../site/removed-namespace.js";
 import { upstreamIssuerOf } from "../site/signin.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let dir = "";
 let jobsDir = "";
 let viewFile = "";
@@ -55,18 +47,9 @@ const MOVE = {
 	samePeople: true,
 };
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	dir = await mkdtemp(join(tmpdir(), "admin-signin-ldap-"));
 	jobsDir = join(dir, "site-jobs");
 	viewFile = join(dir, "site-view.json");
@@ -83,7 +66,7 @@ async function putView(view: Partial<SiteView> = {}): Promise<void> {
 }
 
 async function signIn(who: string, overrides: Record<string, unknown> = {}) {
-	const app = buildTestServer(testDb.db, mock.issuer, {
+	const app = buildTestServer(world.db, world.mock.issuer, {
 		SITE_JOBS_DIR: jobsDir,
 		SITE_VIEW_FILE: viewFile,
 		...overrides,
@@ -105,7 +88,7 @@ async function person(
 	upstream: string | null,
 ): Promise<{ id: string; subject: string }> {
 	const subject = dexSubject(`uid=p${Math.random().toString(36).slice(2)}`, connector);
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("users")
 		.values({
 			oidc_issuer: DEX_ACCOUNT_ISSUER,
@@ -121,7 +104,7 @@ async function person(
 }
 
 async function namespaceOf(id: string): Promise<string | null> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("users")
 		.select("upstream_issuer")
 		.where("id", "=", id)
@@ -130,7 +113,7 @@ async function namespaceOf(id: string): Promise<string | null> {
 }
 
 async function carriedRows() {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.select(["actor", "target", "result", "metadata"])
 		.where("action", "=", "settings.signin_accounts_carried")
@@ -156,7 +139,7 @@ dbDescribe("LDAP carry-over", () => {
 		expect(await namespaceOf(local.id)).toBe("local");
 		expect(await namespaceOf(oidc.id)).toBe("oidc:https://login.example.edu");
 
-		const carol = await testDb.db
+		const carol = await world.db
 			.selectFrom("users")
 			.select("id")
 			.where("oidc_subject", "=", "carol")

@@ -12,20 +12,14 @@ import {
 	ltiStateCookieName,
 	PlatformsFileError,
 } from "@portikus/auth";
-import {
-	createTestDb,
-	dbDescribe,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbDescribe, hasTestDb, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { loadLtiDeps } from "../lti/deps.js";
 import { buildServer } from "../server.js";
-import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import { PUBLIC_URL, testConfig, useApiWorld } from "../testing/test-support.js";
 import { COULD_NOT_FINISH_REFUSALS, targetPath } from "./lti.js";
 
 /**
@@ -46,11 +40,12 @@ const toolKeyPem = generateKeyPairSync("rsa", { modulusLength: 2048 })
 	.privateKey.export({ type: "pkcs8", format: "pem" })
 	.toString();
 
-let testDb: TestDb;
 let jwksServer: Server;
 let platform: LtiPlatform;
 let app: FastifyInstance;
 let lines: Record<string, unknown>[];
+
+const world = useApiWorld({ mock: false, server: false });
 
 beforeAll(async () => {
 	jwksServer = createServer((_request, response) => {
@@ -73,14 +68,10 @@ beforeAll(async () => {
 		deploymentIds: ["dep-1"],
 		mock: true,
 	};
-	if (skip) return;
-	testDb = await createTestDb();
 });
 
 afterAll(async () => {
 	await new Promise((resolve) => jwksServer.close(resolve));
-	if (skip) return;
-	await testDb.close();
 });
 
 function build(lti: boolean): FastifyInstance {
@@ -88,7 +79,7 @@ function build(lti: boolean): FastifyInstance {
 	const collected = collectingLogger("debug");
 	lines = collected.lines;
 	return buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: collected.logger,
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -98,7 +89,6 @@ function build(lti: boolean): FastifyInstance {
 
 beforeEach(async () => {
 	if (skip) return;
-	await testDb.truncate();
 	app = build(true);
 	await app.ready();
 	return () => app.close();
@@ -244,7 +234,7 @@ function sessionCookie(res: LightMyRequestResponse): string | undefined {
 }
 
 async function loginAudits() {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", "auth.login")
@@ -258,7 +248,7 @@ dbDescribe("a good launch", () => {
 		expect(res.statusCode).toBe(303);
 		expect(res.headers.location).toBe("/?from=lms");
 
-		const user = await testDb.db
+		const user = await world.db
 			.selectFrom("users")
 			.selectAll()
 			.executeTakeFirstOrThrow();
@@ -280,7 +270,7 @@ dbDescribe("a good launch", () => {
 		expect(me.statusCode).toBe(200);
 		expect(me.json()).toMatchObject({ id: user.id, role: "student" });
 
-		const membership = await testDb.db
+		const membership = await world.db
 			.selectFrom("lti_memberships")
 			.innerJoin("lti_contexts", "lti_contexts.id", "lti_memberships.context_id")
 			.selectAll()
@@ -317,7 +307,7 @@ dbDescribe("a good launch", () => {
 			expect(logged).not.toContain(secret);
 		}
 		// The state row is gone.
-		const states = await testDb.db.selectFrom("lti_login_states").selectAll().execute();
+		const states = await world.db.selectFrom("lti_login_states").selectAll().execute();
 		expect(states).toEqual([]);
 	});
 
@@ -406,17 +396,17 @@ dbDescribe("a good launch", () => {
 		const { res } = await launch({ sub: "student-1", context: null });
 		expect(res.statusCode).toBe(303);
 		expect(sessionCookie(res)).toBeTruthy();
-		const rows = await testDb.db.selectFrom("lti_memberships").selectAll().execute();
+		const rows = await world.db.selectFrom("lti_memberships").selectAll().execute();
 		expect(rows).toEqual([]);
 	});
 
 	test("a launch that lowers an instructor to student revokes their API keys, audited", async () => {
 		await launch({ sub: "ivy", roles: [`${ROLE}Instructor`] });
-		const user = await testDb.db
+		const user = await world.db
 			.selectFrom("users")
 			.select("id")
 			.executeTakeFirstOrThrow();
-		const made = await createApiKey(testDb.db, user.id, {
+		const made = await createApiKey(world.db, user.id, {
 			name: "Laptop",
 			scope: "read",
 			periodDays: 30,
@@ -424,7 +414,7 @@ dbDescribe("a good launch", () => {
 		if (!made.ok) throw new Error(made.reason);
 		const revoked = async () =>
 			(
-				await testDb.db
+				await world.db
 					.selectFrom("api_keys")
 					.select("revoked_at")
 					.where("id", "=", made.key.id)
@@ -437,7 +427,7 @@ dbDescribe("a good launch", () => {
 
 		await launch({ sub: "ivy", roles: [`${ROLE}Learner`] });
 		expect(await revoked()).toBe(true);
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("audit_events")
 			.select(["actor", "target", "metadata"])
 			.where("action", "=", "api_key.revoked")
@@ -457,7 +447,7 @@ dbDescribe("a good launch", () => {
 
 	test("a second launch refreshes the role and audits the change", async () => {
 		await launch({ sub: "ivy", roles: [`${ROLE}Instructor`] });
-		const first = await testDb.db
+		const first = await world.db
 			.selectFrom("users")
 			.select("role")
 			.executeTakeFirstOrThrow();
@@ -465,18 +455,18 @@ dbDescribe("a good launch", () => {
 
 		const { res } = await launch({ sub: "ivy", roles: [`${ROLE}Learner`] });
 		expect(res.statusCode).toBe(303);
-		const user = await testDb.db
+		const user = await world.db
 			.selectFrom("users")
 			.select(["id", "role"])
 			.executeTakeFirstOrThrow();
 		expect(user.role).toBe("student");
-		const membership = await testDb.db
+		const membership = await world.db
 			.selectFrom("lti_memberships")
 			.select("role")
 			.executeTakeFirstOrThrow();
 		expect(membership.role).toBe("student");
 
-		const changes = await testDb.db
+		const changes = await world.db
 			.selectFrom("audit_events")
 			.selectAll()
 			.where("action", "=", "user.role_changed")
@@ -492,7 +482,7 @@ dbDescribe("a good launch", () => {
 
 	test("a launch that changes the course role audits it per member; one that keeps it does not", async () => {
 		const courseChanges = () =>
-			testDb.db
+			world.db
 				.selectFrom("audit_events")
 				.select(["actor", "target", "result", "metadata"])
 				.where("action", "=", "course.role_changed")
@@ -503,7 +493,7 @@ dbDescribe("a good launch", () => {
 		expect(await courseChanges()).toEqual([]);
 
 		await launch({ sub: "ivy", roles: [`${ROLE}Learner`] });
-		const membership = await testDb.db
+		const membership = await world.db
 			.selectFrom("lti_memberships")
 			.select(["user_id", "context_id", "role"])
 			.executeTakeFirstOrThrow();
@@ -530,7 +520,7 @@ dbDescribe("a good launch", () => {
 				"http://purl.imsglobal.org/vocab/lis/v2/institution/person#Administrator",
 			],
 		});
-		const user = await testDb.db
+		const user = await world.db
 			.selectFrom("users")
 			.select("role")
 			.executeTakeFirstOrThrow();
@@ -539,7 +529,7 @@ dbDescribe("a good launch", () => {
 
 	test("a disabled user stays refused, with no session", async () => {
 		await launch({ sub: "student-1" });
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ disabled_at: new Date().toISOString() })
 			.execute();
@@ -665,8 +655,8 @@ dbDescribe("a good launch", () => {
 	test("when the suffixes run out, the email label, then the LTI user ID label, is used", async () => {
 		const values = ["crowd", ...Array.from({ length: 19 }, (_, i) => `crowd-${i + 2}`)];
 		for (const label of values) {
-			const owner = await insertTestUser(testDb.db, {});
-			await testDb.db
+			const owner = await insertTestUser(world.db, {});
+			await world.db
 				.insertInto("workspaces")
 				.values({
 					id: crypto.randomUUID(),
@@ -710,7 +700,7 @@ dbDescribe("a good launch", () => {
 				},
 			},
 		);
-		const user = await testDb.db
+		const user = await world.db
 			.selectFrom("users")
 			.select("preferred_username")
 			.where("oidc_subject", "=", "s-1")
@@ -723,18 +713,18 @@ dbDescribe("a launch from a linked course identity", () => {
 	/** A course account from a first launch, linked to a new SSO account. */
 	async function linked(ssoRole: "student" | "instructor" | "administrator") {
 		await launch({ sub: "student-1" });
-		const course = await testDb.db
+		const course = await world.db
 			.selectFrom("users")
 			.select("id")
 			.executeTakeFirstOrThrow();
-		const ssoId = await insertTestUser(testDb.db, {
+		const ssoId = await insertTestUser(world.db, {
 			display_name: "Sso Person",
 			email: "sso@example.edu",
 			role: ssoRole,
 			provider_role: ssoRole === "administrator" ? "student" : ssoRole,
 			granted_role: ssoRole === "administrator" ? "administrator" : null,
 		});
-		await testDb.db
+		await world.db
 			.insertInto("account_links")
 			.values({
 				course_user_id: course.id,
@@ -760,7 +750,7 @@ dbDescribe("a launch from a linked course identity", () => {
 		});
 		expect(me.json()).toMatchObject({ id: ssoId, role: "student" });
 
-		const sso = await testDb.db
+		const sso = await world.db
 			.selectFrom("users")
 			.select(["display_name", "email", "role", "provider_role", "granted_role"])
 			.where("id", "=", ssoId)
@@ -772,12 +762,12 @@ dbDescribe("a launch from a linked course identity", () => {
 			provider_role: "student",
 			granted_role: null,
 		});
-		const memberships = await testDb.db
+		const memberships = await world.db
 			.selectFrom("lti_memberships")
 			.select(["user_id", "role"])
 			.execute();
 		expect(memberships).toContainEqual({ user_id: ssoId, role: "instructor" });
-		const course = await testDb.db
+		const course = await world.db
 			.selectFrom("users")
 			.select("display_name")
 			.where("id", "=", courseId)
@@ -803,7 +793,7 @@ dbDescribe("a launch from a linked course identity", () => {
 		expect(res.body).toContain('href="/auth/login"');
 		expect(sessionCookie(res)).toBeUndefined();
 		// Refused before any membership is written for the administrator.
-		const memberships = await testDb.db
+		const memberships = await world.db
 			.selectFrom("lti_memberships")
 			.select("user_id")
 			.where("user_id", "=", ssoId)
@@ -817,7 +807,7 @@ dbDescribe("a launch from a linked course identity", () => {
 			reason: "administrator",
 			...client,
 		});
-		const sso = await testDb.db
+		const sso = await world.db
 			.selectFrom("users")
 			.select(["role", "granted_role"])
 			.where("id", "=", ssoId)
@@ -827,7 +817,7 @@ dbDescribe("a launch from a linked course identity", () => {
 
 	test("a disabled SSO account is refused with no session", async () => {
 		const { ssoId } = await linked("student");
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ disabled_at: new Date().toISOString() })
 			.where("id", "=", ssoId)
@@ -842,7 +832,7 @@ dbDescribe("a launch from a linked course identity", () => {
 
 	test("a disabled course account is refused with no session, though its SSO account is enabled", async () => {
 		const { courseId, ssoId } = await linked("student");
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ disabled_at: new Date().toISOString() })
 			.where("id", "=", courseId)
@@ -851,13 +841,13 @@ dbDescribe("a launch from a linked course identity", () => {
 		expect(res.statusCode).toBe(403);
 		expect(res.body).toContain("not authorized");
 		expect(sessionCookie(res)).toBeUndefined();
-		const sessions = await testDb.db
+		const sessions = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", ssoId)
 			.execute();
 		expect(sessions).toEqual([]);
-		const memberships = await testDb.db
+		const memberships = await world.db
 			.selectFrom("lti_memberships")
 			.select("user_id")
 			.where("user_id", "=", ssoId)
@@ -883,14 +873,14 @@ dbDescribe("a launch from a linked course identity", () => {
 
 	test("a launch session dies once its account is promoted", async () => {
 		const { ssoId, cookie } = await linkedSession();
-		const session = await testDb.db
+		const session = await world.db
 			.selectFrom("sessions")
 			.select(["method", "course_user_id"])
 			.where("user_id", "=", ssoId)
 			.executeTakeFirstOrThrow();
 		expect(session.method).toBe("lti");
-		const admin = await insertTestUser(testDb.db, { role: "administrator" });
-		const adminSession = await createSession(testDb.db, admin, 60, {
+		const admin = await insertTestUser(world.db, { role: "administrator" });
+		const adminSession = await createSession(world.db, admin, 60, {
 			method: "oidc",
 			courseUserId: null,
 		});
@@ -928,7 +918,7 @@ dbDescribe("a launch from a linked course identity", () => {
 		expect(cleared?.value).toBe("");
 		const me = await app.inject({ url: "/auth/me", headers: { cookie } });
 		expect(me.statusCode).toBe(401);
-		const audit = await testDb.db
+		const audit = await world.db
 			.selectFrom("audit_events")
 			.selectAll()
 			.where("action", "=", "user.unlinked")
@@ -948,24 +938,24 @@ dbDescribe("a launch from a linked course identity", () => {
 		const { courseId, ssoId, cookie } = await linkedSession();
 		const second = await launch({ sub: "student-1" });
 		const secondCookie = `portikus_session=${sessionCookie(second.res)}`;
-		const sso = await createSession(testDb.db, ssoId, 600, {
+		const sso = await createSession(world.db, ssoId, 600, {
 			method: "oidc",
 			courseUserId: null,
 		});
 		const ssoCookie = `portikus_session=${sso.token}`;
-		const workspace = await testDb.db
+		const workspace = await world.db
 			.insertInto("workspaces")
 			.values({ owner_user_id: ssoId, label: "ws-n1", state: "running" })
 			.returning("id")
 			.executeTakeFirstOrThrow();
-		const launched = await testDb.db
+		const launched = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("course_user_id", "=", courseId)
 			.execute();
 		expect(launched).toHaveLength(2);
 		for (const [index, row] of launched.entries()) {
-			await testDb.db
+			await world.db
 				.insertInto("preview_sessions")
 				.values({
 					token_hash: `preview-${index}`,
@@ -988,7 +978,7 @@ dbDescribe("a launch from a linked course identity", () => {
 			const me = await app.inject({ url: "/auth/me", headers: { cookie: one } });
 			expect(me.statusCode).toBe(401);
 		}
-		const live = await testDb.db
+		const live = await world.db
 			.selectFrom("preview_sessions")
 			.select("id")
 			.where("revoked_at", "is", null)
@@ -1000,10 +990,10 @@ dbDescribe("a launch from a linked course identity", () => {
 
 	test("a launch session cannot unlink another course identity", async () => {
 		const { ssoId, cookie } = await linkedSession();
-		const other = await insertTestUser(testDb.db, {
+		const other = await insertTestUser(world.db, {
 			oidc_issuer: "lti:https://other.test.invalid",
 		});
-		await testDb.db
+		await world.db
 			.insertInto("account_links")
 			.values({
 				course_user_id: other,
@@ -1018,7 +1008,7 @@ dbDescribe("a launch from a linked course identity", () => {
 			headers: { cookie, origin },
 		});
 		expect(res.statusCode).toBe(404);
-		const links = await testDb.db
+		const links = await world.db
 			.selectFrom("account_links")
 			.select("course_user_id")
 			.where("course_user_id", "=", other)
@@ -1051,7 +1041,7 @@ dbDescribe("refused launches", () => {
 		expect(res.body).toContain("Portikus could not open");
 		expect(res.body).not.toContain("<script");
 		expect(sessionCookie(res)).toBeUndefined();
-		const users = await testDb.db.selectFrom("users").select("id").execute();
+		const users = await world.db.selectFrom("users").select("id").execute();
 		expect(users).toEqual([]);
 		const audits = await loginAudits();
 		if (reason === "framed" || reason === "state_missing") {
@@ -1135,7 +1125,7 @@ dbDescribe("refused launches", () => {
 		});
 		await expectRefused(res, "state_missing", 400);
 		expect(res.body).toContain("open in a new window");
-		const rows = await testDb.db.selectFrom("lti_login_states").selectAll().execute();
+		const rows = await world.db.selectFrom("lti_login_states").selectAll().execute();
 		expect(rows).toHaveLength(1);
 	});
 
@@ -1177,7 +1167,7 @@ dbDescribe("refused launches", () => {
 		const framed = await postLaunch(fields, { cookie, "sec-fetch-dest": "iframe" });
 		await expectRefused(framed, "framed", 400);
 		expect(framed.cookies).toEqual([]);
-		const rows = await testDb.db.selectFrom("lti_login_states").selectAll().execute();
+		const rows = await world.db.selectFrom("lti_login_states").selectAll().execute();
 		expect(rows).toHaveLength(1);
 		const top = await postLaunch(fields, { cookie, "sec-fetch-dest": "document" });
 		expect(top.statusCode).toBe(303);
@@ -1200,11 +1190,11 @@ dbDescribe("top-level launches only", () => {
 			expect(res.statusCode).toBe(400);
 			expect(res.body).toContain("Portikus could not finish opening here.");
 			expect(res.cookies).toEqual([]);
-			expect(await testDb.db.selectFrom("users").select("id").execute()).toEqual([]);
+			expect(await world.db.selectFrom("users").select("id").execute()).toEqual([]);
 			// Anyone can send this, so it is logged, not audited.
 			expect(await loginAudits()).toEqual([]);
 			expect(JSON.stringify(lines)).toContain("not_top_level");
-			const rows = await testDb.db.selectFrom("lti_login_states").selectAll().execute();
+			const rows = await world.db.selectFrom("lti_login_states").selectAll().execute();
 			expect(rows).toHaveLength(1);
 
 			// The same launch as a top-level navigation signs in.
@@ -1226,7 +1216,7 @@ dbDescribe("a login with a deployment hint", () => {
 
 	test("the login row keeps the target and hint", async () => {
 		await startLogin({ lti_deployment_id: "dep-1" });
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("lti_login_states")
 			.select(["target_link_uri", "deployment_id"])
 			.execute();
@@ -1254,7 +1244,7 @@ dbDescribe("login initiation", () => {
 		expect(res.body).toContain("Open Portikus in a new tab");
 		expect(res.body).not.toContain("<script");
 		expect(res.cookies).toEqual([]);
-		const rows = await testDb.db.selectFrom("lti_login_states").selectAll().execute();
+		const rows = await world.db.selectFrom("lti_login_states").selectAll().execute();
 		expect(rows).toEqual([]);
 	});
 
@@ -1301,7 +1291,7 @@ dbDescribe("login initiation", () => {
 				expect(res.cookies).toEqual([]);
 			}
 		}
-		const rows = await testDb.db.selectFrom("lti_login_states").selectAll().execute();
+		const rows = await world.db.selectFrom("lti_login_states").selectAll().execute();
 		expect(rows).toEqual([]);
 	});
 
@@ -1321,7 +1311,7 @@ dbDescribe("login initiation", () => {
 			expect(res.headers["content-type"]).toContain("text/html");
 			expect(res.cookies).toEqual([]);
 		}
-		const rows = await testDb.db.selectFrom("lti_login_states").selectAll().execute();
+		const rows = await world.db.selectFrom("lti_login_states").selectAll().execute();
 		expect(rows).toEqual([]);
 	});
 
@@ -1420,8 +1410,8 @@ dbDescribe("with LTI off", () => {
 			}
 			// The Course page still answers, with no courses.
 			const session = await createSession(
-				testDb.db,
-				await insertTestUser(testDb.db),
+				world.db,
+				await insertTestUser(world.db),
 				60,
 				{ method: "oidc", courseUserId: null },
 			);

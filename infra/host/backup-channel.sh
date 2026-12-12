@@ -531,7 +531,11 @@ run_backup() {
   fi
   before=$(list_sets)
   start=$(date +%s)
-  echo "$start" >>"$REQUESTED_LOG"
+  # A run the log does not hold would escape the cap, so it does not start.
+  if ! echo "$start" >>"$REQUESTED_LOG"; then
+    job_fail "refused by the host: the requested-backup log could not be updated"
+    return
+  fi
   info "request ${id}: backup of ${VM_NAME}"
   local target=(--vm-name "$VM_NAME" "$VM")
   [ "$LOCAL" = no ] || target=(--local)

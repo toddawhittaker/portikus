@@ -4,12 +4,10 @@ import type { AddressInfo } from "node:net";
 import { createOidcClient, createSession, type LtiPlatform } from "@portikus/auth";
 import { CourseMembersResponse, RosterSyncResponse } from "@portikus/contracts";
 import {
-	createTestDb,
 	dbTest,
 	insertTestLtiMembership,
 	insertTestLtiUser,
 	insertTestUser,
-	type TestDb,
 } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
@@ -17,7 +15,7 @@ import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { UNNAMED_MEMBER } from "../courses/roster.js";
 import { buildServer } from "../server.js";
-import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import { PUBLIC_URL, testConfig, useApiWorld } from "../testing/test-support.js";
 
 /**
  * Roster sync against a real database and a local stand-in for the LMS's
@@ -84,7 +82,6 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
 });
 
 let lmsUrl: string;
-let testDb: TestDb;
 let app: FastifyInstance;
 let lines: Record<string, unknown>[];
 
@@ -106,7 +103,7 @@ async function build(withTokenUrl = true): Promise<FastifyInstance> {
 	const collected = collectingLogger("debug");
 	lines = collected.lines;
 	const built = buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: collected.logger,
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -116,16 +113,16 @@ async function build(withTokenUrl = true): Promise<FastifyInstance> {
 	return built;
 }
 
+const world = useApiWorld({ mock: false, server: false });
+
 beforeAll(async () => {
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	lmsUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-	testDb = await createTestDb();
 });
 
 afterAll(async () => {
 	server.closeAllConnections();
 	await new Promise((resolve) => server.close(resolve));
-	await testDb.close();
 });
 
 beforeEach(async () => {
@@ -140,13 +137,12 @@ beforeEach(async () => {
 		badBearer: 0,
 		onMembers: null,
 	});
-	await testDb.truncate();
 	app = await build();
 	return () => app.close();
 });
 
 async function cookieFor(userId: string): Promise<string> {
-	const session = await createSession(testDb.db, userId, 3600, {
+	const session = await createSession(world.db, userId, 3600, {
 		method: "oidc",
 		courseUserId: null,
 	});
@@ -166,7 +162,7 @@ function members(courseId: string, cookie: string) {
 }
 
 async function memberships(courseId: string): Promise<Record<string, string>> {
-	const rows = await testDb.db
+	const rows = await world.db
 		.selectFrom("lti_memberships")
 		.select(["user_id", "role"])
 		.where("context_id", "=", courseId)
@@ -175,7 +171,7 @@ async function memberships(courseId: string): Promise<Record<string, string>> {
 }
 
 async function courseRow(courseId: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("lti_contexts")
 		.select(["roster_synced_at", "roster_sync_result"])
 		.where("id", "=", courseId)
@@ -183,7 +179,7 @@ async function courseRow(courseId: string) {
 }
 
 async function audits(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", action)
@@ -202,7 +198,7 @@ async function seed() {
 		displayName: string,
 		role: "student" | "instructor" = "student",
 	) =>
-		insertTestLtiUser(testDb.db, ISSUER, {
+		insertTestLtiUser(world.db, ISSUER, {
 			oidc_subject: subject,
 			display_name: displayName,
 			role,
@@ -211,29 +207,29 @@ async function seed() {
 	const tom = await user("sub-tom", "Tom Assistant", "instructor");
 	const sam = await user("sub-sam", "Sam Student");
 	const lee = await user("sub-lee", "Lee Learner");
-	const cs101 = await insertTestLtiMembership(testDb.db, ivy, {
+	const cs101 = await insertTestLtiMembership(world.db, ivy, {
 		issuer: ISSUER,
 		contextId: "cs101",
 		title: "CS 101",
 		role: "instructor",
 	});
-	await insertTestLtiMembership(testDb.db, tom, {
+	await insertTestLtiMembership(world.db, tom, {
 		issuer: ISSUER,
 		contextId: "cs101",
 		role: "instructor",
 	});
 	for (const student of [sam, lee]) {
-		await insertTestLtiMembership(testDb.db, student, {
+		await insertTestLtiMembership(world.db, student, {
 			issuer: ISSUER,
 			contextId: "cs101",
 		});
 	}
-	await testDb.db
+	await world.db
 		.updateTable("lti_contexts")
 		.set({ platform_client_id: CLIENT_ID, nrps_url: `${lmsUrl}/members` })
 		.where("id", "=", cs101)
 		.execute();
-	await testDb.db
+	await world.db
 		.insertInto("workspaces")
 		.values({
 			owner_user_id: sam,
@@ -317,7 +313,7 @@ dbTest(
 		expect(await audits("course.roster_synced")).toHaveLength(1);
 
 		// Accounts, account roles and workspaces stay as they were (ADR 0025).
-		const users = await testDb.db
+		const users = await world.db
 			.selectFrom("users")
 			.select(["id", "role", "disabled_at"])
 			.where("id", "in", [tom, sam, lee])
@@ -325,7 +321,7 @@ dbTest(
 		expect(users).toHaveLength(3);
 		expect(users.find((row) => row.id === sam)?.role).toBe("student");
 		expect(users.every((row) => row.disabled_at === null)).toBe(true);
-		const ws = await testDb.db
+		const ws = await world.db
 			.selectFrom("workspaces")
 			.select("state")
 			.where("owner_user_id", "=", sam)
@@ -351,7 +347,7 @@ dbTest(
 			lastLaunchAt: null,
 			workspaceState: null,
 		});
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("lti_roster_members")
 			.selectAll()
 			.where("context_id", "=", cs101)
@@ -374,7 +370,7 @@ dbTest("each sync replaces the not-started rows", async () => {
 	];
 	const body = RosterSyncResponse.parse((await sync(cs101, cookie)).json());
 	expect(body.notStarted).toBe(1);
-	const rows = await testDb.db
+	const rows = await world.db
 		.selectFrom("lti_roster_members")
 		.select("subject")
 		.where("context_id", "=", cs101)
@@ -392,11 +388,11 @@ dbTest(
 			{ user_id: "sub-rosa", name: "Rosa Roster", roles: [LEARNER] },
 		];
 		await sync(cs101, cookie);
-		const rosa = await insertTestLtiUser(testDb.db, ISSUER, {
+		const rosa = await insertTestLtiUser(world.db, ISSUER, {
 			oidc_subject: "sub-rosa",
 			display_name: "Rosa Roster",
 		});
-		await insertTestLtiMembership(testDb.db, rosa, {
+		await insertTestLtiMembership(world.db, rosa, {
 			issuer: ISSUER,
 			contextId: "cs101",
 		});
@@ -411,12 +407,12 @@ dbTest(
 	async () => {
 		const { ivy, sam, cs101 } = await seed();
 		// Sam's course account is linked to an SSO account, which now holds the membership.
-		const sso = await insertTestUser(testDb.db, {
+		const sso = await insertTestUser(world.db, {
 			oidc_issuer: "https://sso.test.invalid",
 			oidc_subject: "sub-sam",
 			display_name: "Sam SSO",
 		});
-		await testDb.db
+		await world.db
 			.insertInto("account_links")
 			.values({
 				course_user_id: sam,
@@ -425,16 +421,16 @@ dbTest(
 				archived_at: null,
 			})
 			.execute();
-		await insertTestLtiMembership(testDb.db, sso, {
+		await insertTestLtiMembership(world.db, sso, {
 			issuer: ISSUER,
 			contextId: "cs101",
 		});
 		// An SSO subject equal to a roster subject is not an LTI identity.
-		const stranger = await insertTestUser(testDb.db, {
+		const stranger = await insertTestUser(world.db, {
 			oidc_issuer: "https://sso.test.invalid",
 			oidc_subject: "sub-rosa",
 		});
-		await insertTestLtiMembership(testDb.db, stranger, {
+		await insertTestLtiMembership(world.db, stranger, {
 			issuer: ISSUER,
 			contextId: "cs101",
 		});
@@ -462,7 +458,7 @@ dbTest(
 /** A sync that must change nothing but the recorded result. */
 async function expectNothingApplied(result: string, setUp: () => void) {
 	const { ivy, tom, sam, lee, cs101 } = await seed();
-	await testDb.db
+	await world.db
 		.insertInto("lti_roster_members")
 		.values({
 			context_id: cs101,
@@ -483,7 +479,7 @@ async function expectNothingApplied(result: string, setUp: () => void) {
 		[sam]: "student",
 		[lee]: "student",
 	});
-	const roster = await testDb.db
+	const roster = await world.db
 		.selectFrom("lti_roster_members")
 		.select("subject")
 		.where("context_id", "=", cs101)
@@ -571,7 +567,7 @@ dbTest("a platform without a token URL offers no sync and calls nothing", async 
 
 dbTest("a course no launch has given a memberships URL offers no sync", async () => {
 	const { ivy, cs101 } = await seed();
-	await testDb.db
+	await world.db
 		.updateTable("lti_contexts")
 		.set({ nrps_url: null })
 		.where("id", "=", cs101)
@@ -590,7 +586,7 @@ dbTest(
 		lms.members = [ivyEntry];
 		// A launch moves the course's updated_at during each fetch.
 		lms.onMembers = async () => {
-			await testDb.db
+			await world.db
 				.updateTable("lti_contexts")
 				.set({ updated_at: new Date(Date.now() + lms.memberHits * 1000).toISOString() })
 				.where("id", "=", cs101)
@@ -640,9 +636,9 @@ dbTest(
 
 dbTest("sync answers 404 to anyone but an instructor of that course", async () => {
 	const { sam, cs101 } = await seed();
-	const admin = await insertTestUser(testDb.db, { role: "administrator" });
-	const other = await insertTestLtiUser(testDb.db, ISSUER, { role: "instructor" });
-	const cs240 = await insertTestLtiMembership(testDb.db, other, {
+	const admin = await insertTestUser(world.db, { role: "administrator" });
+	const other = await insertTestLtiUser(world.db, ISSUER, { role: "instructor" });
+	const cs240 = await insertTestLtiMembership(world.db, other, {
 		issuer: ISSUER,
 		contextId: "cs240",
 		role: "instructor",
@@ -694,7 +690,7 @@ dbTest("no name, subject or token reaches the logs or the audit rows", async () 
 	expect(synced[2]?.metadata).toEqual({ result: "token_failed", status: 403 });
 
 	const auditText = JSON.stringify(
-		await testDb.db.selectFrom("audit_events").selectAll().execute(),
+		await world.db.selectFrom("audit_events").selectAll().execute(),
 	);
 	const logText = JSON.stringify(lines);
 	expect(logText).toContain("roster sync failed");

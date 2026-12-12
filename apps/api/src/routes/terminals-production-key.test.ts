@@ -1,15 +1,8 @@
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
+import { dbTest } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { beforeEach, expect, vi } from "vitest";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * SPEC.md §10.6: in production the launch and chat-switch bodies sent to the
@@ -21,32 +14,17 @@ const AGENT_TOKEN = "fake-agent-token";
 const CLAUDE_KEY = "sk-ant-synthetic-production-key";
 const CODEX_KEY = "sk-synthetic-production-openai-key";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
 let app: FastifyInstance;
 let alice: CookieJar;
 let workspaceId: string;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN, server: false });
 
 beforeEach(async () => {
 	vi.stubEnv("ANTHROPIC_API_KEY", CLAUDE_KEY);
 	vi.stubEnv("OPENAI_API_KEY", CODEX_KEY);
-	await testDb.truncate();
-	agent.terminals.clear();
-	app = buildTestServer(testDb.db, mock.issuer, {
-		AGENT_PORT: agent.port,
+	app = buildTestServer(world.db, world.mock.issuer, {
+		AGENT_PORT: world.agent.port,
 		NODE_ENV: "production",
 	});
 	await app.listen({ port: 0, host: "127.0.0.1" });
@@ -59,7 +37,7 @@ beforeEach(async () => {
 			headers: csrfHeaders(alice, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -86,7 +64,7 @@ dbTest(
 		});
 		expect(created.statusCode).toBe(201);
 		const id = created.json().id;
-		const launched = agent.terminals.get(id);
+		const launched = world.agent.terminals.get(id);
 		expect(launched?.agent).toBe("claude");
 		expect(launched?.institutionalEnv).toBeUndefined();
 
@@ -97,11 +75,15 @@ dbTest(
 			payload: { agent: "codex" },
 		});
 		expect(swapped.statusCode).toBe(200);
-		const after = agent.terminals.get(id);
+		const after = world.agent.terminals.get(id);
 		expect(after?.agent).toBe("codex");
 		expect(after?.institutionalEnv).toBeUndefined();
 		expect(after?.previousInstitutionalEnv).toBeUndefined();
-		expect(JSON.stringify([...agent.terminals.values()])).not.toContain(CLAUDE_KEY);
-		expect(JSON.stringify([...agent.terminals.values()])).not.toContain(CODEX_KEY);
+		expect(JSON.stringify([...world.agent.terminals.values()])).not.toContain(
+			CLAUDE_KEY,
+		);
+		expect(JSON.stringify([...world.agent.terminals.values()])).not.toContain(
+			CODEX_KEY,
+		);
 	},
 );

@@ -6,6 +6,8 @@ import {
 	createBridgeForwards,
 	type PreviewViewer,
 	parseBridgeUri,
+	RELAY_CHECK_DEADLINE_MS,
+	RELAY_RECHECK_MS,
 	type RelayCheck,
 	RelayLimitError,
 	type RelayLimits,
@@ -117,6 +119,21 @@ function closesWithin(socket: Socket, ms: number): Promise<void> {
 	});
 }
 
+/**
+ * The re-check timing most tests run at: a fifth of production's, so a test
+ * that waits on a tick waits a fraction of a second. The tests that pin the
+ * SPEC.md section 24.7 budget, or a delay measured against the tick, use the
+ * production values.
+ */
+const TICK_MS = 200;
+const FAST_CHECKS = { recheckMs: TICK_MS, checkDeadlineMs: 180 };
+// A tick longer than the tolerance the "as soon as it answers" test asserts.
+const SLOW_TICK_CHECKS = { recheckMs: 400, checkDeadlineMs: 360 };
+const PRODUCTION_CHECKS = {
+	recheckMs: RELAY_RECHECK_MS,
+	checkDeadlineMs: RELAY_CHECK_DEADLINE_MS,
+};
+
 const opened: { close(): unknown }[] = [];
 afterEach(async () => {
 	vi.useRealTimers();
@@ -149,7 +166,7 @@ function bridgeWith(
 		registry: {} as ListeningRegistry,
 		logger: collectingLogger().logger,
 		stillAllowed: batchOf(stillAllowed),
-		limits,
+		limits: { ...FAST_CHECKS, ...limits },
 	});
 	opened.push(bridge);
 	return bridge;
@@ -244,7 +261,7 @@ describe("a helper's preview relay", () => {
 
 	test("the re-check closes a session no longer allowed within 2 seconds", async () => {
 		const allowed = new Set(["s1", "s2"]);
-		const bridge = bridgeWith(async (id) => allowed.has(id));
+		const bridge = bridgeWith(async (id) => allowed.has(id), PRODUCTION_CHECKS);
 		const target = await upstream();
 		const revoked = client(
 			await connectThrough(
@@ -360,7 +377,7 @@ describe("a helper's preview relay", () => {
 			asked += 1;
 			if (asked > 1) return true;
 			// Misses the deadline, then says no after the relay has reopened.
-			await new Promise((resolve) => setTimeout(resolve, 1300));
+			await new Promise((resolve) => setTimeout(resolve, 580));
 			return false;
 		});
 		const target = await upstream();
@@ -384,7 +401,10 @@ describe("a helper's preview relay", () => {
 		vi.useFakeTimers({
 			toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
 		});
-		const bridge = bridgeWith(async () => new Promise<boolean>(() => undefined));
+		const bridge = bridgeWith(
+			async () => new Promise<boolean>(() => undefined),
+			PRODUCTION_CHECKS,
+		);
 		const target = await upstream();
 		const owner = client(
 			await connectThrough(
@@ -424,6 +444,8 @@ describe("a helper's preview relay", () => {
 			stillAllowed: batchOf(
 				() => new Promise((resolve) => setTimeout(() => resolve(true), 600)),
 			),
+			// Only the tick is shortened: the check must still beat its deadline.
+			limits: { recheckMs: TICK_MS },
 		});
 		opened.push(bridge);
 		const target = await upstream();
@@ -438,7 +460,7 @@ describe("a helper's preview relay", () => {
 				}),
 			),
 		);
-		await new Promise((resolve) => setTimeout(resolve, 2000));
+		await new Promise((resolve) => setTimeout(resolve, 1100));
 		const slow = lines.find((line) => line.msg === "preview relay check was slow");
 		expect(slow).toBeDefined();
 		expect(slow?.durationMs).toBeGreaterThanOrEqual(500);
@@ -549,7 +571,7 @@ describe("an owner's preview relay", () => {
 
 	test("closes within 2 seconds when access ends, and leaves another session's relay to the same port", async () => {
 		const allowed = new Set(["s1", "s2"]);
-		const bridge = bridgeWith(async (id) => allowed.has(id));
+		const bridge = bridgeWith(async (id) => allowed.has(id), PRODUCTION_CHECKS);
 		const target = await upstream();
 		const revoked = client(
 			await connectThrough(await bridge.relay(owner("s1", target))),
@@ -569,7 +591,7 @@ describe("an owner's preview relay", () => {
 		const socket = client(
 			await connectThrough(await bridge.relay(owner("s1", await upstream()))),
 		);
-		await sleep(2500);
+		await sleep(TICK_MS * 2.5);
 		await echoes(socket);
 		answer = "no";
 		await closesWithin(socket, 2000);
@@ -577,14 +599,14 @@ describe("an owner's preview relay", () => {
 
 	test("a check that misses its deadline leaves the streams open until its answer refuses", async () => {
 		const bridge = bridgeWith(async () => {
-			await sleep(2500);
+			await sleep(600);
 			return false;
 		});
 		const socket = client(
 			await connectThrough(await bridge.relay(owner("s1", await upstream()))),
 		);
-		// The first check starts within a tick and passes its deadline at about 1.9 s.
-		await sleep(2000);
+		// The first check starts within a tick and passes its deadline a little later.
+		await sleep(TICK_MS + FAST_CHECKS.checkDeadlineMs + 100);
 		await echoes(socket);
 		await closesWithin(socket, 2500);
 	});
@@ -594,14 +616,14 @@ describe("an owner's preview relay", () => {
 		const answeredAt: number[] = [];
 		const bridge = bridgeWith(async () => {
 			const answer = allowed;
-			await sleep(1200);
+			await sleep(480);
 			answeredAt.push(Date.now());
 			return answer;
-		});
+		}, SLOW_TICK_CHECKS);
 		const socket = client(
 			await connectThrough(await bridge.relay(owner("s1", await upstream()))),
 		);
-		await sleep(1500);
+		await sleep(600);
 		await echoes(socket);
 		allowed = false;
 		const revokedAt = Date.now();
@@ -609,7 +631,7 @@ describe("an owner's preview relay", () => {
 		const closedAt = Date.now();
 		// It closed when the first answer given after the revocation arrived,
 		// not at a later tick.
-		const answer = answeredAt.find((at) => at >= revokedAt + 1200);
+		const answer = answeredAt.find((at) => at >= revokedAt + 480);
 		expect(answer).toBeDefined();
 		expect(closedAt - (answer ?? 0)).toBeLessThan(200);
 	});
@@ -623,6 +645,7 @@ describe("an owner's preview relay", () => {
 				batches.push(checks);
 				return new Set(checks.map((check) => check.sessionId));
 			},
+			limits: FAST_CHECKS,
 		});
 		opened.push(bridge);
 		const target = await upstream();
@@ -634,7 +657,7 @@ describe("an owner's preview relay", () => {
 				await bridge.relay({ ...owner("s6", target), viewer: "helper" }),
 			),
 		);
-		await sleep(1100);
+		await sleep(TICK_MS * 1.1);
 		await until(() => batches.length > 0);
 		const all = batches.find((batch) => batch.length === 6);
 		expect(all).toBeDefined();
@@ -649,7 +672,7 @@ describe("an owner's preview relay", () => {
 			]),
 		);
 		const started = batches.length;
-		await sleep(1050);
+		await sleep(TICK_MS * 1.5);
 		expect(batches.length - started).toBeLessThanOrEqual(1);
 	});
 
@@ -659,11 +682,12 @@ describe("an owner's preview relay", () => {
 			registry: {} as ListeningRegistry,
 			logger,
 			stillAllowed: () => new Promise(() => undefined),
+			limits: FAST_CHECKS,
 		});
 		opened.push(bridge);
 		client(await connectThrough(await bridge.relay(owner("s1", await upstream()))));
 		client(await connectThrough(await bridge.relay(owner("s2", await upstream()))));
-		await sleep(4500);
+		await sleep(TICK_MS * 4.5);
 		const late = lines.filter(
 			(line) => line.msg === "preview relay check did not answer in time",
 		);
@@ -677,7 +701,7 @@ describe("an owner's preview relay", () => {
 			return true;
 		});
 		const address = await bridge.relay(owner("s1", await upstream()));
-		await sleep(1500);
+		await sleep(TICK_MS * 1.5);
 		expect(asked).toBe(0);
 		client(await connectThrough(address));
 		await until(() => asked > 0);
@@ -883,7 +907,7 @@ describe("the preview connection limits", () => {
 		// The same relay again is not a new one, and another workspace is unaffected.
 		await bridge.relay(at("s1", "w1", 5173, target));
 		await bridge.relay(at("s3", "w2", 5173, target));
-		await sleep(1500);
+		await sleep(TICK_MS * 2.5);
 		client(await connectThrough(await bridge.relay(at("s2", "w1", 5173, target))));
 	});
 
@@ -916,6 +940,8 @@ describe("the preview connection limits", () => {
 		expect(bridge.RELAYS_PER_WORKSPACE).toBe(64);
 		expect(bridge.RELAY_IDLE_CLOSE_MS).toBe(60_000);
 		expect(bridge.RELAY_PORT_HOLD_MS).toBe(10_000);
+		expect(bridge.RELAY_RECHECK_MS).toBe(1000);
+		expect(bridge.RELAY_CHECK_DEADLINE_MS).toBe(900);
 	});
 });
 
@@ -932,7 +958,7 @@ describe("a relay's idle close and port hold", () => {
 		const bridge = bridgeWith(async () => true, { idleCloseMs: 300 });
 		const target = await upstream();
 		const first = await bridge.relay(input(target));
-		await sleep(1500);
+		await sleep(TICK_MS * 3);
 		expect(await dial(first)).toBe("dropped");
 		expect(await bridge.relay(input(target))).not.toBe(first);
 	});
@@ -942,7 +968,7 @@ describe("a relay's idle close and port hold", () => {
 		const target = await upstream();
 		const first = await bridge.relay(input(target));
 		for (let step = 0; step < 8; step += 1) {
-			await sleep(200);
+			await sleep(100);
 			expect(await bridge.relay(input(target))).toBe(first);
 		}
 	});
@@ -952,13 +978,13 @@ describe("a relay's idle close and port hold", () => {
 		const target = await upstream();
 		const first = await bridge.relay(input(target));
 		const socket = client(await connectThrough(first));
-		await sleep(1500);
+		await sleep(TICK_MS * 3);
 		await echoes(socket);
 		expect(await bridge.relay(input(target))).toBe(first);
 	});
 
 	test("a closed relay's port refuses every connection for the hold, and no new relay takes it", async () => {
-		const bridge = bridgeWith(async () => true, { portHoldMs: 1500 });
+		const bridge = bridgeWith(async () => true, { portHoldMs: 400 });
 		const target = await upstream();
 		const first = await bridge.relay(input(target));
 		await bridge.closeForSession("s1");
@@ -969,7 +995,7 @@ describe("a relay's idle close and port hold", () => {
 			),
 		);
 		expect(fresh).not.toContain(first);
-		await sleep(1600);
+		await sleep(500);
 		expect(await dial(first)).toBe("refused");
 	});
 });

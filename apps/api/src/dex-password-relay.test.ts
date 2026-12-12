@@ -1,16 +1,14 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { DEX_ACCOUNT_ISSUER } from "@portikus/auth";
-import { type MockOidcProvider, startMockOidcProvider } from "@portikus/auth/testing";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { dexOutcome } from "./dex-password-relay.js";
 import { PAGE_POLICY } from "./page-policy.js";
 import { ACCOUNT_FAILURE_LIMIT } from "./signin-throttle.js";
-import { buildTestServer, PUBLIC_URL } from "./testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "./testing/test-support.js";
 
 /** Dex's password posts, counted and audited by the API (SPEC.md section 24.13). */
 
@@ -27,19 +25,21 @@ test("a redirect from Dex is a success and a re-rendered form a failure", () => 
 });
 
 dbDescribe("the Dex password relay", () => {
-	let testDb: TestDb;
-	let mock: MockOidcProvider;
 	let dex: Server;
 	let dexUrl: string;
 	let received: { url: string; body: string }[];
-	let app: FastifyInstance;
 	let lines: Record<string, unknown>[];
 
+	const world = useApiWorld({
+		config: () => ({ DEX_HTTP_URL: dexUrl }),
+		logger: () => {
+			const collected = collectingLogger("debug");
+			lines = collected.lines;
+			return collected.logger;
+		},
+	});
+
 	beforeAll(async () => {
-		testDb = await createTestDb();
-		mock = await startMockOidcProvider({
-			redirectUris: [`${PUBLIC_URL}/auth/callback`],
-		});
 		// Stands in for Dex's password form: a redirect when right, the form again when wrong.
 		dex = createServer((req, res) => {
 			let body = "";
@@ -63,24 +63,11 @@ dbDescribe("the Dex password relay", () => {
 	});
 
 	afterAll(async () => {
-		await testDb.close();
-		await mock.close();
 		await new Promise((resolve) => dex.close(resolve));
 	});
 
-	beforeEach(async () => {
-		await testDb.truncate();
+	beforeEach(() => {
 		received = [];
-		const collected = collectingLogger("debug");
-		lines = collected.lines;
-		app = buildTestServer(
-			testDb.db,
-			mock.issuer,
-			{ DEX_HTTP_URL: dexUrl },
-			collected.logger,
-		);
-		await app.ready();
-		return () => app.close();
 	});
 
 	function post(
@@ -88,7 +75,7 @@ dbDescribe("the Dex password relay", () => {
 		password: string,
 		options: { ip?: string; cookie?: string; path?: string } = {},
 	) {
-		return app.inject({
+		return world.app.inject({
 			method: "POST",
 			url: options.path ?? "/dex/auth/local/login?back=&state=s1",
 			headers: {
@@ -102,7 +89,7 @@ dbDescribe("the Dex password relay", () => {
 	}
 
 	async function auditRows(action: string) {
-		return testDb.db
+		return world.db
 			.selectFrom("audit_events")
 			.select(["actor", "target", "result", "metadata"])
 			.where("action", "=", action)
@@ -240,21 +227,21 @@ dbDescribe("the Dex password relay", () => {
 		for (let i = 0; i < 30; i += 1) {
 			await post(`user${i}@example.edu`, WRONG, { ip: "198.51.100.30" });
 		}
-		await app.close();
-		app = buildTestServer(testDb.db, mock.issuer, { DEX_HTTP_URL: dexUrl });
-		await app.ready();
+		await world.app.close();
+		world.app = buildTestServer(world.db, world.mock.issuer, { DEX_HTTP_URL: dexUrl });
+		await world.app.ready();
 		const refused = await post("fresh@example.edu", WRONG, { ip: "198.51.100.30" });
 		expect(refused.statusCode).toBe(429);
 		expect(received).toHaveLength(30);
 	});
 
 	test("when Dex does not answer, the relay's own 502 page carries the page policy", async () => {
-		await app.close();
+		await world.app.close();
 		// Port 9 (discard) has no listener here, so the fetch is refused.
-		app = buildTestServer(testDb.db, mock.issuer, {
+		world.app = buildTestServer(world.db, world.mock.issuer, {
 			DEX_HTTP_URL: "http://127.0.0.1:9",
 		});
-		await app.ready();
+		await world.app.ready();
 		const res = await post("alice@example.edu", RIGHT);
 		expect(res.statusCode).toBe(502);
 		expect(res.body).toContain("Sign-in is unavailable");
@@ -263,7 +250,7 @@ dbDescribe("the Dex password relay", () => {
 
 	test("when the counts cannot be kept, a post is refused with 503 and never reaches Dex", async () => {
 		await sql`alter table signin_counters rename to signin_counters_away`.execute(
-			testDb.db,
+			world.db,
 		);
 		try {
 			const res = await post("alice@example.edu", RIGHT);
@@ -273,7 +260,7 @@ dbDescribe("the Dex password relay", () => {
 			expect(res.headers["content-security-policy"]).toBe(PAGE_POLICY);
 		} finally {
 			await sql`alter table signin_counters_away rename to signin_counters`.execute(
-				testDb.db,
+				world.db,
 			);
 		}
 		expect(received).toEqual([]);
@@ -306,7 +293,7 @@ dbDescribe("the Dex password relay", () => {
 		// Dex account's count in two (SPEC.md section 24.13).
 		["a login that is not plain ASCII", "login=%C4%B0nci%40example.edu&password=x"],
 	])("refuses a post with %s without forwarding it", async (_label, payload) => {
-		const res = await app.inject({
+		const res = await world.app.inject({
 			method: "POST",
 			url: "/dex/auth/local/login?state=s1",
 			headers: {
@@ -376,7 +363,7 @@ dbDescribe("the Dex password relay", () => {
 		"local_admin.reset",
 		"user.password_reset_by_email",
 	])("%s ends earlier known-device cookies", async (action) => {
-		const user = await testDb.db
+		const user = await world.db
 			.insertInto("users")
 			.values({
 				oidc_issuer: DEX_ACCOUNT_ISSUER,
@@ -389,7 +376,7 @@ dbDescribe("the Dex password relay", () => {
 			.returning("id")
 			.executeTakeFirstOrThrow();
 		const known = cookieFrom(await post("alice@example.edu", RIGHT));
-		await testDb.db
+		await world.db
 			.insertInto("audit_events")
 			.values({
 				actor: "unknown",
@@ -421,7 +408,7 @@ dbDescribe("the Dex password relay", () => {
 	});
 
 	test("answers only a loopback peer", async () => {
-		const res = await app.inject({
+		const res = await world.app.inject({
 			method: "POST",
 			url: "/dex/auth/local/login",
 			remoteAddress: "203.0.113.7",

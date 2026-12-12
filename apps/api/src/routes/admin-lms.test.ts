@@ -8,28 +8,20 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApiKey } from "@portikus/auth";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	AdminLmsPlatforms,
 	type AdminLtiPlatform,
 	MAX_ADMIN_LTI_PLATFORMS,
 	SiteJobRequest,
 } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { KEY_STAFF_CHANGE_TITLE } from "../api-keys/staff-changes.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let dir = "";
 let jobsDir = "";
 let pageFile = "";
@@ -65,18 +57,9 @@ const operatorPlatform = {
 	mock: true,
 };
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	dir = await mkdtemp(join(tmpdir(), "admin-lms-"));
 	jobsDir = join(dir, "site-jobs");
 	pageFile = join(dir, "lti-platforms-admin.json");
@@ -93,7 +76,7 @@ afterEach(async () => {
 });
 
 function server(): FastifyInstance {
-	return buildTestServer(testDb.db, mock.issuer, {
+	return buildTestServer(world.db, world.mock.issuer, {
 		SITE_JOBS_DIR: jobsDir,
 		LTI_ADMIN_PLATFORMS_FILE: pageFile,
 		LTI_PLATFORMS_FILE: operatorFile,
@@ -174,7 +157,7 @@ dbDescribe("admin LMS routes (ADR 0059)", () => {
 				JSON.parse(await readFile(join(jobsDir, name ?? ""), "utf8")),
 			);
 			expect(request).toMatchObject({ kind: "lti-platforms", platforms: [canvas] });
-			const rows = await testDb.db
+			const rows = await world.db
 				.selectFrom("audit_events")
 				.selectAll()
 				.where("action", "=", "site.job_requested")
@@ -192,7 +175,7 @@ dbDescribe("admin LMS routes (ADR 0059)", () => {
 	// SPEC.md section 20.4: a trust change made with a key is loud; one made in a browser is not.
 	test("a save made with a key raises the key alert; a browser save raises none", async () => {
 		const keyAlerts = () =>
-			testDb.db
+			world.db
 				.selectFrom("notifications")
 				.select("body")
 				.where("title", "=", KEY_STAFF_CHANGE_TITLE)
@@ -207,12 +190,12 @@ dbDescribe("admin LMS routes (ADR 0059)", () => {
 		const app = server();
 		await app.ready();
 		try {
-			const carol = await testDb.db
+			const carol = await world.db
 				.selectFrom("users")
 				.select("id")
 				.where("role", "=", "administrator")
 				.executeTakeFirstOrThrow();
-			const key = await createApiKey(testDb.db, carol.id, {
+			const key = await createApiKey(world.db, carol.id, {
 				name: "Robot",
 				scope: "destructive",
 				periodDays: 30,
@@ -237,19 +220,19 @@ dbDescribe("admin LMS routes (ADR 0059)", () => {
 	// SPEC.md section 20.4: no key-made trust change goes ahead without its alert.
 	test("a key save whose alert cannot be written queues no job", async () => {
 		await sql`create function refuse_alert() returns trigger language plpgsql as $$
-			begin raise exception 'alert refused'; end $$`.execute(testDb.db);
+			begin raise exception 'alert refused'; end $$`.execute(world.db);
 		await sql`create trigger refuse_alert before insert on notifications
-			for each row execute function refuse_alert()`.execute(testDb.db);
+			for each row execute function refuse_alert()`.execute(world.db);
 		const app = server();
 		await app.ready();
 		try {
 			await as(app, "carol");
-			const carol = await testDb.db
+			const carol = await world.db
 				.selectFrom("users")
 				.select("id")
 				.where("role", "=", "administrator")
 				.executeTakeFirstOrThrow();
-			const key = await createApiKey(testDb.db, carol.id, {
+			const key = await createApiKey(world.db, carol.id, {
 				name: "Robot",
 				scope: "destructive",
 				periodDays: 30,
@@ -263,7 +246,7 @@ dbDescribe("admin LMS routes (ADR 0059)", () => {
 			});
 			expect(res.statusCode).toBe(500);
 			expect(await requests()).toEqual([]);
-			const rows = await testDb.db
+			const rows = await world.db
 				.selectFrom("audit_events")
 				.select("id")
 				.where("action", "=", "site.job_requested")
@@ -271,8 +254,8 @@ dbDescribe("admin LMS routes (ADR 0059)", () => {
 			expect(rows).toEqual([]);
 		} finally {
 			await app.close();
-			await sql`drop trigger refuse_alert on notifications`.execute(testDb.db);
-			await sql`drop function refuse_alert()`.execute(testDb.db);
+			await sql`drop trigger refuse_alert on notifications`.execute(world.db);
+			await sql`drop function refuse_alert()`.execute(world.db);
 		}
 	});
 

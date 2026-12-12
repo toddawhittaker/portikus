@@ -8,23 +8,17 @@
  * only if it still passes its checks when it runs.
  */
 import type { AddressInfo } from "node:net";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	AI_NOTICE_VERSION,
 	type AssistantServerEvent,
 	type ConversationSummary,
 } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { createLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import WebSocket from "ws";
 import { createFakeModelClient, type FakeStep } from "../ai/fake-model.js";
 import type { ModelPart, StepRequest } from "../ai/model.js";
@@ -35,6 +29,7 @@ import {
 	MATRIX_MOCK_USERS,
 	PUBLIC_URL,
 	testConfig,
+	useApiWorld,
 } from "../testing/test-support.js";
 import { EXPIRED_TEXT, OTHER_SESSION_TEXT, RECHECK_REFUSED_TEXT } from "./cards.js";
 import { claimApproval } from "./store.js";
@@ -79,34 +74,20 @@ vi.mock("../catalog/run.js", async (importOriginal) => {
 const MODEL_KEY = `sk-ant-${"q".repeat(28)}`;
 const URL_PASSWORD = ["synthetic", "pass", "42"].join("-");
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let logLines: string[] = [];
 const ORIGIN = new URL(PUBLIC_URL).origin;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		users: MATRIX_MOCK_USERS,
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ users: MATRIX_MOCK_USERS, server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	await testDb.db
+	await world.db
 		.updateTable("ai_settings")
 		.set({
 			enabled: true,
 			provider_kind: "openai-compatible",
 			base_url: "https://api.openai.com/v1",
 			model: "gpt-test",
-			key_sealed: sealAiKey(testConfig(mock.issuer), "sk-test-key-1234"),
+			key_sealed: sealAiKey(testConfig(world.mock.issuer), "sk-test-key-1234"),
 			key_hint: "1234",
 			monthly_token_cap: 5_000_000,
 			conversation_token_budget: 200_000,
@@ -121,8 +102,8 @@ beforeEach(async () => {
 
 async function withApp(run: (app: FastifyInstance) => Promise<void>): Promise<void> {
 	const app = buildTestServer(
-		testDb.db,
-		mock.issuer,
+		world.db,
+		world.mock.issuer,
 		{},
 		createLogger({
 			service: "api",
@@ -251,7 +232,7 @@ function toolResultsOf(request: StepRequest | undefined) {
 }
 
 async function storedEvents(id: string): Promise<string> {
-	const rows = await testDb.db
+	const rows = await world.db
 		.selectFrom("assistant_events")
 		.select("event")
 		.where("conversation_id", "=", id)
@@ -260,7 +241,7 @@ async function storedEvents(id: string): Promise<string> {
 }
 
 async function usedOperations(): Promise<string[]> {
-	const rows = await testDb.db
+	const rows = await world.db
 		.selectFrom("audit_events")
 		.select("metadata")
 		.where("action", "=", "assistant.used")
@@ -269,7 +250,7 @@ async function usedOperations(): Promise<string[]> {
 }
 
 async function makeWorkspace(label = "ws"): Promise<string> {
-	const owner = await testDb.db
+	const owner = await world.db
 		.insertInto("users")
 		.values({
 			oidc_issuer: "http://mock",
@@ -281,7 +262,7 @@ async function makeWorkspace(label = "ws"): Promise<string> {
 		})
 		.returning("id")
 		.executeTakeFirstOrThrow();
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("workspaces")
 		.values({
 			label: `${label}-${crypto.randomUUID().slice(0, 8)}`,
@@ -296,11 +277,11 @@ async function makeWorkspace(label = "ws"): Promise<string> {
 /** Make the one pending card look drawn this long ago, by the database's clock. */
 async function drawnAgo(ms: number): Promise<void> {
 	await sql`update assistant_approvals set created_at = now() - ${`${ms} milliseconds`}::interval
-		where status = 'pending'`.execute(testDb.db);
+		where status = 'pending'`.execute(world.db);
 }
 
 async function statuses(): Promise<string[]> {
-	const rows = await testDb.db
+	const rows = await world.db
 		.selectFrom("assistant_approvals")
 		.select("status")
 		.execute();
@@ -406,7 +387,7 @@ dbDescribe("approval cards", () => {
 				(f) => f.type === "permission.requested" && f.id === "call-n1",
 			);
 			expect(first).not.toHaveProperty("untrustedNote");
-			const [row] = await testDb.db
+			const [row] = await world.db
 				.selectFrom("assistant_approvals")
 				.select(["created_at", "session_id"])
 				.execute();
@@ -502,9 +483,9 @@ dbDescribe("approval cards", () => {
 
 	test("an overdue card that needs a step-up proof expires without asking for one", () =>
 		withApp(async (app) => {
-			const admin = await localAdministrator(app, testDb.db);
+			const admin = await localAdministrator(app, world.db);
 			const alice = await signIn(app, "alice");
-			await ageProof(testDb.db, admin.id);
+			await ageProof(world.db, admin.id);
 			fake([
 				toolCall("call-o1", "run_operation", {
 					operation: "users.grant_instructor",
@@ -542,7 +523,7 @@ dbDescribe("approval cards", () => {
 
 			let claimed = false;
 			claim.before = async () => {
-				await claimApproval(testDb.db, conv.id, "call-d1", { status: "denied" });
+				await claimApproval(world.db, conv.id, "call-d1", { status: "denied" });
 				claimed = true;
 			};
 			const other = await connect(app, elsewhere, conv.id);
@@ -565,14 +546,14 @@ dbDescribe("approval cards", () => {
 			const socket = await connect(app, carol, conv.id);
 			socket.send({ type: "send", text: "restart", attachments: [] });
 			await turnsFinished(socket, 1);
-			const [row] = await testDb.db
+			const [row] = await world.db
 				.selectFrom("assistant_approvals")
 				.select("session_id")
 				.execute();
 			const sessionId = row?.session_id ?? "";
 			const claims = await Promise.all(
 				[1, 2, 3].map(() =>
-					claimApproval(testDb.db, conv.id, "call-c1", {
+					claimApproval(world.db, conv.id, "call-c1", {
 						status: "approved",
 						sessionId,
 					}),
@@ -591,13 +572,13 @@ dbDescribe("approval cards", () => {
 			const socket = await connect(app, carol, conv.id);
 			socket.send({ type: "send", text: "restart", attachments: [] });
 			await turnsFinished(socket, 1);
-			await testDb.db.deleteFrom("workspaces").where("id", "=", workspace).execute();
+			await world.db.deleteFrom("workspaces").where("id", "=", workspace).execute();
 			socket.send({ type: "permission.answer", id: "call-w1", optionId: "approve" });
 			await turnsFinished(socket, 2);
 			const [result] = toolResultsOf(client.requests[1]);
 			expect(result).toMatchObject({ id: "call-w1", isError: true });
 			expect(result?.text).toContain("NOT_FOUND");
-			expect(await testDb.db.selectFrom("workspaces").select("id").execute()).toEqual(
+			expect(await world.db.selectFrom("workspaces").select("id").execute()).toEqual(
 				[],
 			);
 			socket.socket.close();
@@ -615,7 +596,7 @@ dbDescribe("approval cards", () => {
 			const socket = await connect(app, carol, conv.id);
 			socket.send({ type: "send", text: "disable alice", attachments: [] });
 			await turnsFinished(socket, 1);
-			await testDb.db
+			await world.db
 				.updateTable("users")
 				.set({ role: "instructor", granted_role: "instructor" })
 				.where("id", "=", carol.id)
@@ -631,7 +612,7 @@ dbDescribe("approval cards", () => {
 			expect(result).toMatchObject({ id: "call-l1", isError: true });
 			expect(result?.text).toBe(RECHECK_REFUSED_TEXT);
 			expect(await usedOperations()).toEqual([]);
-			const target = await testDb.db
+			const target = await world.db
 				.selectFrom("users")
 				.select("disabled_at")
 				.where("id", "=", alice.id)

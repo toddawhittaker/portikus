@@ -15,12 +15,10 @@ import {
 import {
 	type DexGrpcCerts,
 	type FakeDexGrpc,
-	type MockOidcProvider,
 	startFakeDexGrpc,
-	startMockOidcProvider,
 	writeDexGrpcCerts,
 } from "@portikus/auth/testing";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import bcrypt from "bcryptjs";
 import type { FastifyInstance } from "fastify";
@@ -31,7 +29,7 @@ import { editDexUser } from "../admin/dex-user-edit.js";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
 import { failAuditFor } from "../testing/fail-audit.js";
-import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import { PUBLIC_URL, testConfig, useApiWorld } from "../testing/test-support.js";
 
 /** A send the next reset email waits in, then succeeds or fails as `release` says. */
 const sendHold = vi.hoisted(() => ({
@@ -64,8 +62,6 @@ const OLD = "the-old-password-here";
 const NEW = "a-brand-new-long-password";
 const ORIGIN = new URL(PUBLIC_URL).origin;
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let dir: string;
 let certs: DexGrpcCerts;
 let fake: FakeDexGrpc;
@@ -103,9 +99,9 @@ function hookedDex(base: DexApi): DexApi {
 	};
 }
 
+const world = useApiWorld({ server: false });
+
 beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	dir = mkdtempSync(join(tmpdir(), "password-reset-test-"));
 	certs = writeDexGrpcCerts(dir);
 	fake = await startFakeDexGrpc(certs);
@@ -121,13 +117,10 @@ afterAll(async () => {
 	dex.close();
 	await fake.close();
 	rmSync(dir, { recursive: true, force: true });
-	await testDb.close();
-	await mock.close();
 });
 
 let mailCount = 0;
 beforeEach(async () => {
-	await testDb.truncate();
 	fake.passwords.clear();
 	pauseAfterList = null;
 	failUpdates = false;
@@ -137,9 +130,9 @@ beforeEach(async () => {
 	await switchOn(true);
 	const collected = collectingLogger("debug");
 	lines = collected.lines;
-	const config = testConfig(mock.issuer, { MAIL_CAPTURE_FILE: mailFile });
+	const config = testConfig(world.mock.issuer, { MAIL_CAPTURE_FILE: mailFile });
 	app = buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: collected.logger,
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -152,8 +145,8 @@ beforeEach(async () => {
 });
 
 async function switchOn(on: boolean) {
-	await testDb.db.deleteFrom("settings").execute();
-	await testDb.db
+	await world.db.deleteFrom("settings").execute();
+	await world.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 600, account_email_enabled: on })
 		.execute();
@@ -167,7 +160,7 @@ async function account(email: string, dexUserId: string = crypto.randomUUID()) {
 		userId: dexUserId,
 		hash: await hashDexPassword(OLD),
 	});
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("users")
 		.values({
 			oidc_issuer: DEX_ACCOUNT_ISSUER,
@@ -216,7 +209,7 @@ function completeReset(token: string, password = NEW, ip = "192.0.2.20") {
 }
 
 async function auditRows(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.select(["target", "result", "metadata"])
 		.where("action", "=", action)
@@ -273,7 +266,7 @@ dbDescribe("asking for a reset link", () => {
 		// Closing waits for the detached work.
 		await app.close();
 		expect(mails()).toEqual([]);
-		const tokens = await testDb.db
+		const tokens = await world.db
 			.selectFrom("account_email_tokens")
 			.select("id")
 			.execute();
@@ -285,7 +278,7 @@ dbDescribe("asking for a reset link", () => {
 			await requestReset(`nobody${i}@example.edu`, `198.51.100.${i}`);
 		}
 		await app.close();
-		const counters = await testDb.db
+		const counters = await world.db
 			.selectFrom("signin_counters")
 			.select("key")
 			.where("scope", "=", "reset-site")
@@ -295,7 +288,7 @@ dbDescribe("asking for a reset link", () => {
 
 	test("the site-wide cap still holds back real accounts once full", async () => {
 		await account("alice@example.edu");
-		await testDb.db
+		await world.db
 			.insertInto("signin_counters")
 			.values({
 				scope: "reset-site",
@@ -313,7 +306,7 @@ dbDescribe("asking for a reset link", () => {
 
 	test("an anonymous reset preserves a pending invitation", async () => {
 		const id = await account("alice@example.edu");
-		const invite = await issueAccountEmailToken(testDb.db, {
+		const invite = await issueAccountEmailToken(world.db, {
 			userId: id,
 			purpose: "invite",
 			createdBy: null,
@@ -321,7 +314,7 @@ dbDescribe("asking for a reset link", () => {
 		await requestReset("alice@example.edu");
 		await settled(1);
 		expect(mails()).toHaveLength(1);
-		const live = await testDb.db
+		const live = await world.db
 			.selectFrom("account_email_tokens")
 			.select("purpose")
 			.where("user_id", "=", id)
@@ -334,19 +327,19 @@ dbDescribe("asking for a reset link", () => {
 
 	test("a reset link that could not be sent is revoked and the invitation stays live", async () => {
 		const id = await account("alice@example.edu");
-		const invite = await issueAccountEmailToken(testDb.db, {
+		const invite = await issueAccountEmailToken(world.db, {
 			userId: id,
 			purpose: "invite",
 			createdBy: null,
 		});
 		// Mail fails: no capture file, and no SMTP server is set.
 		await app.close();
-		await rebuild(testConfig(mock.issuer));
+		await rebuild(testConfig(world.mock.issuer));
 		expect((await requestReset("alice@example.edu")).statusCode).toBe(202);
 		// Closing waits for the detached send, whose revoke follows its audit row.
 		await app.close();
-		await rebuild(testConfig(mock.issuer));
-		const rows = await testDb.db
+		await rebuild(testConfig(world.mock.issuer));
+		const rows = await world.db
 			.selectFrom("account_email_tokens")
 			.select(["id", "revoked_at"])
 			.where("user_id", "=", id)
@@ -391,7 +384,7 @@ dbDescribe("asking for a reset link", () => {
 /** Rebuild the API with another configuration, as the mail tests need. */
 async function rebuild(config: ReturnType<typeof testConfig>) {
 	app = buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: collectingLogger("debug").logger,
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -401,7 +394,7 @@ async function rebuild(config: ReturnType<typeof testConfig>) {
 }
 
 async function accountCount(key: string): Promise<number> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("signin_counters")
 		.select("count")
 		.where("scope", "=", "reset-account")
@@ -411,7 +404,7 @@ async function accountCount(key: string): Promise<number> {
 }
 
 async function liveResetLinks(userId: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("account_email_tokens")
 		.select("id")
 		.where("user_id", "=", userId)
@@ -441,11 +434,11 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 
 	test("a link whose audit row cannot be written does not work", async () => {
 		const id = await account("alice@example.edu");
-		const restore = await failAuditFor(testDb.db, "user.password_reset_requested");
+		const restore = await failAuditFor(world.db, "user.password_reset_requested");
 		try {
 			expect((await requestReset("alice@example.edu")).statusCode).toBe(202);
 			await vi.waitFor(async () => {
-				const revoked = await testDb.db
+				const revoked = await world.db
 					.selectFrom("account_email_tokens")
 					.select("id")
 					.where("user_id", "=", id)
@@ -508,7 +501,7 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 		const id = await account("alice@example.edu");
 		await requestReset("alice@example.edu");
 		await settled(1);
-		await testDb.db
+		await world.db
 			.updateTable("signin_counters")
 			.set({ count: 3 })
 			.where("scope", "=", "reset-account")
@@ -578,14 +571,14 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 		await requestReset("old@example.edu");
 		// The task has read the old address from Dex under the account's lock.
 		await atPause;
-		const config = testConfig(mock.issuer, { MAIL_CAPTURE_FILE: mailFile });
+		const config = testConfig(world.mock.issuer, { MAIL_CAPTURE_FILE: mailFile });
 		const logger = collectingLogger("debug").logger;
 		// The change waits for that lock, then ends every link the request made.
 		const edited = editDexUser(
 			{
-				db: testDb.db,
+				db: world.db,
 				dex,
-				sender: createAdminSender({ db: testDb.db, config, logger }),
+				sender: createAdminSender({ db: world.db, config, logger }),
 				publicUrl: PUBLIC_URL,
 			},
 			{ id, actorId: id, body: { email: "new@example.edu" }, metadata: {} },
@@ -599,13 +592,13 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 
 	test("after an email change only the new address can ask for a link", async () => {
 		const id = await account("old@example.edu");
-		const config = testConfig(mock.issuer, { MAIL_CAPTURE_FILE: mailFile });
+		const config = testConfig(world.mock.issuer, { MAIL_CAPTURE_FILE: mailFile });
 		await editDexUser(
 			{
-				db: testDb.db,
+				db: world.db,
 				dex,
 				sender: createAdminSender({
-					db: testDb.db,
+					db: world.db,
 					config,
 					logger: collectingLogger("debug").logger,
 				}),
@@ -644,7 +637,7 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 		finish(false);
 		// Closing waits for the failed send, whose revoke follows its audit row.
 		await app.close();
-		await rebuild(testConfig(mock.issuer, { MAIL_CAPTURE_FILE: mailFile }));
+		await rebuild(testConfig(world.mock.issuer, { MAIL_CAPTURE_FILE: mailFile }));
 		const audits = await auditRows("user.password_reset_requested");
 		expect(audits.map((r) => r.result)).toEqual(["ok", "failed"]);
 		expect(audits[0]?.metadata).toMatchObject({ reused: true, stillSending: true });
@@ -691,7 +684,7 @@ dbDescribe("repeated reset requests (SPEC.md section 5.3)", () => {
 dbDescribe("completing a reset", () => {
 	async function linkFor(email: string) {
 		const id = await account(email);
-		const issued = await issueAccountEmailToken(testDb.db, {
+		const issued = await issueAccountEmailToken(world.db, {
 			userId: id,
 			purpose: "reset",
 			createdBy: null,
@@ -701,8 +694,8 @@ dbDescribe("completing a reset", () => {
 
 	test("sets the password, ends every session, clears the flag and starts none", async () => {
 		const { id, token, tokenId } = await linkFor("alice@example.edu");
-		await createSession(testDb.db, id, 3600, { method: "oidc", courseUserId: null });
-		const other = await issueAccountEmailToken(testDb.db, {
+		await createSession(world.db, id, 3600, { method: "oidc", courseUserId: null });
+		const other = await issueAccountEmailToken(world.db, {
 			userId: id,
 			purpose: "invite",
 			createdBy: null,
@@ -714,13 +707,13 @@ dbDescribe("completing a reset", () => {
 
 		const hash = fake.passwords.get("alice@example.edu")?.hash.toString("utf8") ?? "";
 		expect(await bcrypt.compare(NEW, hash)).toBe(true);
-		const sessions = await testDb.db
+		const sessions = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", id)
 			.execute();
 		expect(sessions).toEqual([]);
-		const user = await testDb.db
+		const user = await world.db
 			.selectFrom("users")
 			.select("must_change_password")
 			.where("id", "=", id)
@@ -743,12 +736,12 @@ dbDescribe("completing a reset", () => {
 
 	test("revokes the person's API keys, audited, and a failed reset keeps them", async () => {
 		const { id, token } = await linkFor("alice@example.edu");
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ role: "instructor" })
 			.where("id", "=", id)
 			.execute();
-		const made = await createApiKey(testDb.db, id, {
+		const made = await createApiKey(world.db, id, {
 			name: "Laptop",
 			scope: "read",
 			periodDays: 30,
@@ -756,7 +749,7 @@ dbDescribe("completing a reset", () => {
 		if (!made.ok) throw new Error(made.reason);
 		const revokedAt = async () =>
 			(
-				await testDb.db
+				await world.db
 					.selectFrom("api_keys")
 					.select("revoked_at")
 					.where("id", "=", made.key.id)
@@ -787,7 +780,7 @@ dbDescribe("completing a reset", () => {
 		"racing completions of one %s link: exactly one succeeds",
 		async (purpose) => {
 			const id = await account("alice@example.edu");
-			const issued = await issueAccountEmailToken(testDb.db, {
+			const issued = await issueAccountEmailToken(world.db, {
 				userId: id,
 				purpose,
 				createdBy: null,
@@ -804,20 +797,20 @@ dbDescribe("completing a reset", () => {
 
 	test("a forced Dex failure leaves the account gated and a retry completes", async () => {
 		const { id, token } = await linkFor("alice@example.edu");
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ must_change_password: false })
 			.where("id", "=", id)
 			.execute();
-		await createSession(testDb.db, id, 3600, { method: "oidc", courseUserId: null });
-		const other = await issueAccountEmailToken(testDb.db, {
+		await createSession(world.db, id, 3600, { method: "oidc", courseUserId: null });
+		const other = await issueAccountEmailToken(world.db, {
 			userId: id,
 			purpose: "invite",
 			createdBy: null,
 		});
 		const gated = async () =>
 			(
-				await testDb.db
+				await world.db
 					.selectFrom("users")
 					.select("must_change_password")
 					.where("id", "=", id)
@@ -829,7 +822,7 @@ dbDescribe("completing a reset", () => {
 		expect(failed.statusCode).toBe(503);
 		expect(failed.json().code).toBe("DEX_UNAVAILABLE");
 		expect(await gated()).toBe(true);
-		const sessions = await testDb.db
+		const sessions = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", id)

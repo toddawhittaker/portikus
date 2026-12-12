@@ -3,25 +3,19 @@
  * only, session only, each change audited without page text; the table
  * itself readable by any signed-in user.
  */
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	AdminModelPrice,
 	AI_NOTICE_VERSION,
 	PriceRun,
 	PricingTable,
 } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { createFakeModelClient } from "../ai/fake-model.js";
 import type { SourcePage } from "../pricing/fetch.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 const state = vi.hoisted(() => ({ client: null as unknown, page: null as unknown }));
 
@@ -34,8 +28,6 @@ vi.mock("../pricing/fetch.js", async (importOriginal) => ({
 	fetchSource: async () => state.page as SourcePage,
 }));
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 const SOURCE = "https://openai.com/api/pricing";
 const QUOTE = "Model A input $2.00 per million";
 
@@ -54,17 +46,9 @@ const ROW = {
 	sourceQuote: QUOTE,
 };
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ server: false });
 beforeEach(async () => {
-	await testDb.truncate();
-	await testDb.db
+	await world.db
 		.updateTable("ai_settings")
 		.set({
 			enabled: false,
@@ -110,7 +94,7 @@ async function as(app: FastifyInstance, who: string): Promise<Call> {
 }
 
 async function withApp(run: (admin: Call, app: FastifyInstance) => Promise<void>) {
-	const app = buildTestServer(testDb.db, mock.issuer);
+	const app = buildTestServer(world.db, world.mock.issuer);
 	await app.ready();
 	try {
 		await run(await as(app, "carol"), app);
@@ -133,7 +117,7 @@ async function switchOn(admin: Call) {
 
 async function waitForRun(): Promise<void> {
 	for (let i = 0; i < 100; i++) {
-		const runs = await testDb.db.selectFrom("price_runs").select("status").execute();
+		const runs = await world.db.selectFrom("price_runs").select("status").execute();
 		if (runs.length > 0 && runs.every((r) => r.status !== "running")) return;
 		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
@@ -141,7 +125,7 @@ async function waitForRun(): Promise<void> {
 }
 
 async function audit(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", action)
@@ -154,7 +138,7 @@ dbDescribe("who may use the price routes", () => {
 		await withApp(async (_admin, app) => {
 			const alice = await as(app, "alice");
 			const bob = await as(app, "bob");
-			await testDb.db
+			await world.db
 				.updateTable("users")
 				.set({ granted_role: "instructor", role: "instructor" })
 				.where("oidc_subject", "=", "bob")
@@ -214,11 +198,11 @@ dbDescribe("a price check from the page", () => {
 	test("refresh starts a run (202), a second while it runs is 409, and accept stores the row", async () => {
 		await withApp(async (admin) => {
 			await switchOn(admin);
-			await testDb.db.insertInto("price_runs").values({ trigger: "manual" }).execute();
+			await world.db.insertInto("price_runs").values({ trigger: "manual" }).execute();
 			const busy = await admin("POST", "/admin/pricing/refresh");
 			expect(busy.statusCode).toBe(409);
 			expect(busy.json()).toMatchObject({ code: "OPERATION_IN_PROGRESS" });
-			await testDb.db.deleteFrom("price_runs").execute();
+			await world.db.deleteFrom("price_runs").execute();
 
 			const res = await admin("POST", "/admin/pricing/refresh");
 			expect(res.statusCode).toBe(202);
@@ -253,7 +237,7 @@ dbDescribe("a price check from the page", () => {
 			);
 			expect(unknown.statusCode).toBe(404);
 
-			const prices = await testDb.db.selectFrom("model_prices").selectAll().execute();
+			const prices = await world.db.selectFrom("model_prices").selectAll().execute();
 			expect(prices).toHaveLength(1);
 			expect(prices[0]?.updated_by).not.toBeNull();
 			expect(await audit("pricing.proposal_decided")).toMatchObject([
@@ -269,7 +253,7 @@ dbDescribe("a price check from the page", () => {
 			await switchOn(admin);
 			await admin("POST", "/admin/pricing/refresh");
 			await waitForRun();
-			const [older] = await testDb.db
+			const [older] = await world.db
 				.selectFrom("price_proposals")
 				.select("id")
 				.execute();
@@ -300,7 +284,7 @@ dbDescribe("a price check from the page", () => {
 			);
 			expect(res.statusCode).toBe(409);
 			expect(
-				await testDb.db.selectFrom("model_prices").selectAll().execute(),
+				await world.db.selectFrom("model_prices").selectAll().execute(),
 			).toHaveLength(0);
 		});
 	});
@@ -310,12 +294,12 @@ dbDescribe("a price check from the page", () => {
 			await switchOn(admin);
 			await admin("POST", "/admin/pricing/refresh");
 			await waitForRun();
-			const [stale] = await testDb.db
+			const [stale] = await world.db
 				.selectFrom("price_proposals")
 				.select("id")
 				.execute();
 			// Publish different figures by hand, then let a check report exactly those.
-			await testDb.db
+			await world.db
 				.insertInto("model_prices")
 				.values({
 					provider: "openai",
@@ -357,19 +341,19 @@ dbDescribe("a price check from the page", () => {
 				{ decision: "accept" },
 			);
 			expect(res.statusCode).toBe(409);
-			const prices = await testDb.db.selectFrom("model_prices").selectAll().execute();
+			const prices = await world.db.selectFrom("model_prices").selectAll().execute();
 			expect(prices.map((p) => Number(p.input_price_per_million))).toEqual([1]);
 		});
 	});
 
 	test("a proposal saved before output prices needs one entered to be accepted", async () => {
 		await withApp(async (admin) => {
-			const run = await testDb.db
+			const run = await world.db
 				.insertInto("price_runs")
 				.values({ trigger: "manual", status: "done" })
 				.returning("id")
 				.executeTakeFirstOrThrow();
-			const old = await testDb.db
+			const old = await world.db
 				.insertInto("price_proposals")
 				.values({ run_id: run.id, ...figures(), output_price_per_million: null })
 				.returning("id")
@@ -386,10 +370,10 @@ dbDescribe("a price check from the page", () => {
 			expect(zero.statusCode).toBe(400);
 			// Still pending, nothing stored, nothing audited.
 			expect(
-				await testDb.db.selectFrom("model_prices").selectAll().execute(),
+				await world.db.selectFrom("model_prices").selectAll().execute(),
 			).toHaveLength(0);
 			expect(
-				await testDb.db
+				await world.db
 					.selectFrom("price_proposals")
 					.select("status")
 					.where("id", "=", old.id)
@@ -402,19 +386,19 @@ dbDescribe("a price check from the page", () => {
 				outputPricePerMillion: 12.5,
 			});
 			expect(ok.statusCode).toBe(200);
-			const [price] = await testDb.db.selectFrom("model_prices").selectAll().execute();
+			const [price] = await world.db.selectFrom("model_prices").selectAll().execute();
 			expect(Number(price?.output_price_per_million)).toBe(12.5);
 		});
 	});
 
 	test("an old proposal may be rejected without an output price", async () => {
 		await withApp(async (admin) => {
-			const run = await testDb.db
+			const run = await world.db
 				.insertInto("price_runs")
 				.values({ trigger: "manual", status: "done" })
 				.returning("id")
 				.executeTakeFirstOrThrow();
-			const old = await testDb.db
+			const old = await world.db
 				.insertInto("price_proposals")
 				.values({ run_id: run.id, ...figures(), output_price_per_million: null })
 				.returning("id")
@@ -431,13 +415,13 @@ dbDescribe("a price check from the page", () => {
 			await switchOn(admin);
 			await admin("POST", "/admin/pricing/refresh");
 			await waitForRun();
-			const [p] = await testDb.db.selectFrom("price_proposals").select("id").execute();
+			const [p] = await world.db.selectFrom("price_proposals").select("id").execute();
 			const res = await admin("POST", `/admin/pricing/proposals/${p?.id}/decision`, {
 				decision: "reject",
 			});
 			expect(res.statusCode).toBe(200);
 			expect(
-				await testDb.db.selectFrom("model_prices").selectAll().execute(),
+				await world.db.selectFrom("model_prices").selectAll().execute(),
 			).toHaveLength(0);
 			expect(await audit("pricing.proposal_decided")).toMatchObject([
 				{ metadata: { decision: "rejected" } },

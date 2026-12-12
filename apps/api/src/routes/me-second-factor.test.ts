@@ -4,18 +4,15 @@ import {
 	CookieJar,
 	csrfHeaders,
 	loginAs,
-	type MockOidcProvider,
 	SoftPasskey,
-	startMockOidcProvider,
 	totpCode,
 	totpStep,
 } from "@portikus/auth/testing";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { expect, test, vi } from "vitest";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * Two-step sign-in for Dex local passwords (SPEC.md section 24.13). The mock
@@ -24,38 +21,26 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
  * provider and is never asked.
  */
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let app: FastifyInstance;
 let lines: Record<string, unknown>[];
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
-
-beforeEach(async () => {
-	await testDb.truncate();
-	const collected = collectingLogger("debug");
-	lines = collected.lines;
-	app = buildTestServer(testDb.db, mock.issuer, {}, collected.logger);
-	await app.ready();
-	return async () => {
-		await app.close();
-	};
+const world = useApiWorld({
+	logger: () => {
+		const collected = collectingLogger("debug");
+		lines = collected.lines;
+		return collected.logger;
+	},
 });
 
 function get(jar: CookieJar, url: string) {
-	return app.inject({ method: "GET", url, headers: { cookie: jar.cookieHeader() } });
+	return world.app.inject({
+		method: "GET",
+		url,
+		headers: { cookie: jar.cookieHeader() },
+	});
 }
 
 async function post(jar: CookieJar, url: string, payload: object = {}) {
-	const res = await app.inject({
+	const res = await world.app.inject({
 		method: "POST",
 		url,
 		headers: csrfHeaders(jar, PUBLIC_URL),
@@ -68,7 +53,7 @@ async function post(jar: CookieJar, url: string, payload: object = {}) {
 
 async function signIn(user: string): Promise<CookieJar> {
 	const jar = new CookieJar();
-	await loginAs(app, user, jar);
+	await loginAs(world.app, user, jar);
 	return jar;
 }
 
@@ -111,7 +96,7 @@ async function spendTheDay(
 }
 
 async function auditActions(): Promise<string[]> {
-	const rows = await testDb.db
+	const rows = await world.db
 		.selectFrom("audit_events")
 		.select("action")
 		.where("action", "like", "auth.second_factor%")
@@ -189,7 +174,7 @@ dbDescribe("the second-factor gate", () => {
 	test("the next sign-in must verify, even before changing a password", async () => {
 		const first = await signIn("admin");
 		const { secret } = await enrol(first);
-		await testDb.db.updateTable("users").set({ must_change_password: true }).execute();
+		await world.db.updateTable("users").set({ must_change_password: true }).execute();
 
 		const jar = await signIn("admin");
 		expect((await get(jar, "/auth/me")).json()).toMatchObject({
@@ -236,11 +221,11 @@ dbDescribe("the second-factor gate", () => {
 
 	test("a new session secret, as on a restored server, leaves the factor working", async () => {
 		const { secret } = await enrol(await signIn("admin"));
-		await app.close();
-		app = buildTestServer(testDb.db, mock.issuer, {
+		await world.app.close();
+		world.app = buildTestServer(world.db, world.mock.issuer, {
 			SESSION_COOKIE_SECRET: "a rotated session secret, nothing like the first one",
 		});
-		await app.ready();
+		await world.app.ready();
 		const jar = await signIn("admin");
 		const ok = await post(jar, "/me/second-factor/verify", {
 			code: totpCode(secret, totpStep(Date.now()) + 1),
@@ -250,11 +235,11 @@ dbDescribe("the second-factor gate", () => {
 
 	test("another second-factor key cannot open the factor", async () => {
 		const { secret } = await enrol(await signIn("admin"));
-		await app.close();
-		app = buildTestServer(testDb.db, mock.issuer, {
+		await world.app.close();
+		world.app = buildTestServer(world.db, world.mock.issuer, {
 			SECOND_FACTOR_KEY: "9a".repeat(32),
 		});
-		await app.ready();
+		await world.app.ready();
 		const jar = await signIn("admin");
 		const refused = await post(jar, "/me/second-factor/verify", {
 			code: totpCode(secret, totpStep(Date.now()) + 1),
@@ -294,7 +279,7 @@ dbDescribe("the second-factor gate", () => {
 			message: "Too many wrong codes. Wait a few minutes, or use a recovery code.",
 		});
 		await post(jar, "/me/second-factor/verify", { code: "WRONG-CODE" });
-		const throttled = await testDb.db
+		const throttled = await world.db
 			.selectFrom("audit_events")
 			.select("metadata")
 			.where("action", "=", "auth.throttled")
@@ -332,14 +317,14 @@ dbDescribe("the second-factor gate", () => {
 		} finally {
 			vi.useRealTimers();
 		}
-		const throttled = await testDb.db
+		const throttled = await world.db
 			.selectFrom("audit_events")
 			.select("metadata")
 			.where("action", "=", "auth.throttled")
 			.execute();
 		expect(throttled).toHaveLength(1);
 		expect(throttled[0]?.metadata).toMatchObject({ scope: "second-factor-daily" });
-		const notices = await testDb.db
+		const notices = await world.db
 			.selectFrom("notifications")
 			.select(["body", "kept"])
 			.execute();
@@ -399,7 +384,7 @@ dbDescribe("the second-factor gate", () => {
 		await enrol(jar);
 		const [only] = (await get(jar, "/me/second-factor")).json().factors;
 		const remove = (id: string) =>
-			app.inject({
+			world.app.inject({
 				method: "DELETE",
 				url: `/me/second-factor/${id}`,
 				headers: csrfHeaders(jar, PUBLIC_URL),
@@ -444,7 +429,7 @@ async function passkeySignIn(jar: CookieJar, key: SoftPasskey) {
 }
 
 async function auditRows(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.select("metadata")
 		.where("action", "=", action)
@@ -571,7 +556,7 @@ dbDescribe("managing factors", () => {
 		await enrol(jar);
 		const [factor] = (await get(jar, "/me/second-factor")).json().factors;
 		const rename = (who: CookieJar, label: string) =>
-			app.inject({
+			world.app.inject({
 				method: "PATCH",
 				url: `/me/second-factor/${factor.id}`,
 				headers: csrfHeaders(who, PUBLIC_URL),
@@ -620,7 +605,7 @@ dbDescribe("managing factors", () => {
 		const passkey = (await get(jar, "/me/second-factor"))
 			.json()
 			.factors.find((f: { kind: string }) => f.kind === "webauthn");
-		const res = await app.inject({
+		const res = await world.app.inject({
 			method: "DELETE",
 			url: `/me/second-factor/${passkey.id}`,
 			headers: csrfHeaders(jar, PUBLIC_URL),
@@ -638,12 +623,12 @@ dbDescribe("a course launch into a local-password account", () => {
 		const own = await signIn("lena");
 		await enrol(own);
 		const [factor] = (await get(own, "/me/second-factor")).json().factors;
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("users")
 			.select("id")
 			.where("email", "=", "lena@example.edu")
 			.executeTakeFirstOrThrow();
-		const session = await createSession(testDb.db, row.id, 3600, {
+		const session = await createSession(world.db, row.id, 3600, {
 			method: "lti",
 			courseUserId: null,
 		});
@@ -660,13 +645,13 @@ dbDescribe("a course launch into a local-password account", () => {
 	test("cannot remove the account's factors, even the last one", async () => {
 		const { jar, factorId } = await launched();
 		refusedAsLaunch(
-			await app.inject({
+			await world.app.inject({
 				method: "DELETE",
 				url: `/me/second-factor/${factorId}`,
 				headers: csrfHeaders(jar, PUBLIC_URL),
 			}),
 		);
-		const left = await testDb.db
+		const left = await world.db
 			.selectFrom("user_second_factors")
 			.select("id")
 			.execute();
@@ -682,7 +667,7 @@ dbDescribe("a course launch into a local-password account", () => {
 		refusedAsLaunch(await post(jar, "/me/second-factor/webauthn/start"));
 		refusedAsLaunch(await post(jar, "/me/second-factor/recovery-codes"));
 		refusedAsLaunch(
-			await app.inject({
+			await world.app.inject({
 				method: "PATCH",
 				url: `/me/second-factor/${factorId}`,
 				headers: csrfHeaders(jar, PUBLIC_URL),
@@ -803,7 +788,7 @@ dbDescribe("past a refused count", () => {
 		const { secret } = await enrol(first);
 		const jar = await signIn("admin");
 		await sql`alter table signin_counters rename to signin_counters_away`.execute(
-			testDb.db,
+			world.db,
 		);
 		try {
 			const res = await post(jar, "/me/second-factor/verify", {
@@ -813,7 +798,7 @@ dbDescribe("past a refused count", () => {
 			expect(res.json().code).toBe("SERVICE_BUSY");
 		} finally {
 			await sql`alter table signin_counters_away rename to signin_counters`.execute(
-				testDb.db,
+				world.db,
 			);
 		}
 		expect((await get(jar, "/auth/me")).json().secondFactor).toBe("verify");
@@ -885,11 +870,11 @@ dbDescribe("one enrolment makes one factor (SPEC.md sections 5.3 and 24.13)", ()
 	}
 
 	async function storedCounts() {
-		const factors = await testDb.db
+		const factors = await world.db
 			.selectFrom("user_second_factors")
 			.select("id")
 			.execute();
-		const codes = await testDb.db
+		const codes = await world.db
 			.selectFrom("user_recovery_codes")
 			.select("code_hash")
 			.execute();
@@ -903,7 +888,12 @@ dbDescribe("one enrolment makes one factor (SPEC.md sections 5.3 and 24.13)", ()
 		const headers = csrfHeaders(jar, PUBLIC_URL);
 		const results = await Promise.all(
 			[0, 1, 2].map(() =>
-				app.inject({ method: "POST", url: "/me/second-factor/totp", headers, payload }),
+				world.app.inject({
+					method: "POST",
+					url: "/me/second-factor/totp",
+					headers,
+					payload,
+				}),
 			),
 		);
 		const won = results.filter((r) => r.statusCode === 200);
@@ -942,7 +932,7 @@ dbDescribe("a second-factor change cleans up the account (SPEC.md section 5.3)",
 	/** Another signed-in session and a live reset link, which the change must end. */
 	async function bystanders(id: string) {
 		const other = await signIn("admin");
-		const link = await testDb.db
+		const link = await world.db
 			.insertInto("account_email_tokens")
 			.values({
 				user_id: id,
@@ -959,7 +949,7 @@ dbDescribe("a second-factor change cleans up the account (SPEC.md section 5.3)",
 	async function expectCleaned(jar: CookieJar, other: CookieJar, linkId: string) {
 		expect((await get(jar, "/auth/me")).statusCode).toBe(200);
 		expect((await get(other, "/auth/me")).statusCode).toBe(401);
-		const link = await testDb.db
+		const link = await world.db
 			.selectFrom("account_email_tokens")
 			.select("revoked_at")
 			.where("id", "=", linkId)
@@ -981,7 +971,7 @@ dbDescribe("a second-factor change cleans up the account (SPEC.md section 5.3)",
 		await enrolPasskey(jar, new SoftPasskey(PUBLIC_URL));
 		const [first] = (await get(jar, "/me/second-factor")).json().factors;
 		const { other, linkId } = await bystanders(await userId(jar));
-		const res = await app.inject({
+		const res = await world.app.inject({
 			method: "DELETE",
 			url: `/me/second-factor/${first.id}`,
 			headers: csrfHeaders(jar, PUBLIC_URL),
@@ -1003,7 +993,7 @@ dbDescribe("a second-factor change cleans up the account (SPEC.md section 5.3)",
 		await enrol(jar);
 		const [only] = (await get(jar, "/me/second-factor")).json().factors;
 		const { other } = await bystanders(await userId(jar));
-		const res = await app.inject({
+		const res = await world.app.inject({
 			method: "DELETE",
 			url: `/me/second-factor/${only.id}`,
 			headers: csrfHeaders(jar, PUBLIC_URL),

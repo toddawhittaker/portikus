@@ -9,14 +9,8 @@ import {
 	dexLocalSubject,
 	LOCAL_ADMIN_USER_ID,
 } from "@portikus/auth";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
@@ -29,43 +23,38 @@ import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
 import { failAuditFor } from "../testing/fail-audit.js";
 import { stubDex } from "../testing/stub-dex.js";
-import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import { PUBLIC_URL, testConfig, useApiWorld } from "../testing/test-support.js";
 
 /**
  * Account email an administrator sends, and editing a Dex user's email or
  * username (SPEC.md sections 5.1 and 5.3). Mail goes to MAIL_CAPTURE_FILE.
  */
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let app: FastifyInstance;
 let stub: ReturnType<typeof stubDex>;
 let mailDir: string;
 let mailFile: string;
 let lines: Record<string, unknown>[];
 
+const world = useApiWorld({ server: false });
+
 beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	mailDir = await mkdtemp(join(tmpdir(), "portikus-admin-mail-"));
 	mailFile = join(mailDir, "mail.jsonl");
 });
 
 afterAll(async () => {
-	await testDb.close();
-	await mock.close();
 	await rm(mailDir, { recursive: true, force: true });
 });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	await rm(mailFile, { force: true });
 	stub = stubDex();
 	const collected = collectingLogger("debug");
 	lines = collected.lines;
-	const config = { ...testConfig(mock.issuer), MAIL_CAPTURE_FILE: mailFile };
+	const config = { ...testConfig(world.mock.issuer), MAIL_CAPTURE_FILE: mailFile };
 	app = buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: collected.logger,
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -110,7 +99,7 @@ function tokenIn(message: Mail | undefined): string {
 }
 
 async function switchOn(): Promise<void> {
-	await testDb.db
+	await world.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 600, account_email_enabled: true })
 		.onConflict((oc) => oc.column("id").doUpdateSet({ account_email_enabled: true }))
@@ -150,7 +139,7 @@ async function addDana(jar: CookieJar, extra: object = {}) {
 }
 
 async function tokenRows(userId: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("account_email_tokens")
 		.select(["id", "purpose", "token_hash", "expires_at", "created_at", "revoked_at"])
 		.where("user_id", "=", userId)
@@ -159,7 +148,7 @@ async function tokenRows(userId: string) {
 }
 
 async function audit(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.select(["target", "result", "metadata"])
 		.where("action", "=", action)
@@ -218,7 +207,7 @@ dbDescribe("Send reset link", () => {
 		const jar = await adminJar();
 		const { user } = await addDana(jar);
 		// Portikus's copy of the email is not trusted for the address.
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ email: "elsewhere@example.edu" })
 			.where("id", "=", user.id)
@@ -239,7 +228,7 @@ dbDescribe("Send reset link", () => {
 		const jar = await adminJar();
 		const { user } = await addDana(jar);
 		await send(jar, "POST", `/admin/dex-users/${user.id}/send-reset-link`);
-		const restore = await failAuditFor(testDb.db, "dex_user.reset_link_sent");
+		const restore = await failAuditFor(world.db, "dex_user.reset_link_sent");
 		try {
 			const res = await send(
 				jar,
@@ -286,9 +275,9 @@ dbDescribe("Send reset link", () => {
 		await send(jar, "POST", `/admin/dex-users/${user.id}/send-reset-link`);
 		// Mail now fails: no capture file, and no SMTP server is set.
 		await app.close();
-		const config = testConfig(mock.issuer);
+		const config = testConfig(world.mock.issuer);
 		app = buildServer({
-			db: testDb.db,
+			db: world.db,
 			config,
 			logger: collectingLogger("debug").logger,
 			oidc: createOidcClient(toAuthOptions(config)),
@@ -317,7 +306,7 @@ dbDescribe("Send reset link", () => {
 	test("is refused for the install administrator", async () => {
 		await switchOn();
 		const jar = await adminJar();
-		const install = await testDb.db
+		const install = await world.db
 			.insertInto("users")
 			.values({
 				oidc_issuer: DEX_ACCOUNT_ISSUER,
@@ -356,7 +345,7 @@ dbDescribe("Editing a Dex user", () => {
 		const jar = await adminJar();
 		const { user } = await addDana(jar);
 		const hash = stub.passwords.get("dana@example.edu")?.hash;
-		await createSession(testDb.db, user.id, 3600, {
+		await createSession(world.db, user.id, 3600, {
 			method: "oidc",
 			courseUserId: null,
 		});
@@ -369,7 +358,7 @@ dbDescribe("Editing a Dex user", () => {
 		const stored = stub.passwords.get("dana@example.edu");
 		expect(stored?.username).toBe("dana2");
 		expect(stored?.hash).toBe(hash);
-		const sessions = await testDb.db
+		const sessions = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", user.id)
@@ -383,7 +372,7 @@ dbDescribe("Editing a Dex user", () => {
 		const jar = await adminJar();
 		const { user } = await addDana(jar);
 		const before = stub.passwords.get("dana@example.edu");
-		await createSession(testDb.db, user.id, 3600, {
+		await createSession(world.db, user.id, 3600, {
 			method: "oidc",
 			courseUserId: null,
 		});
@@ -401,14 +390,14 @@ dbDescribe("Editing a Dex user", () => {
 		const after = stub.passwords.get("dana.new@example.edu");
 		expect(after?.userId).toBe(before?.userId);
 		expect(after?.hash).not.toBe(before?.hash);
-		const account = await testDb.db
+		const account = await world.db
 			.selectFrom("users")
 			.select(["oidc_subject", "must_change_password"])
 			.where("id", "=", user.id)
 			.executeTakeFirstOrThrow();
 		expect(account.oidc_subject).toBe(dexLocalSubject(before?.userId ?? ""));
 		expect(account.must_change_password).toBe(true);
-		const sessions = await testDb.db
+		const sessions = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", user.id)
@@ -423,11 +412,11 @@ dbDescribe("Editing a Dex user", () => {
 		const jar = await adminJar();
 		const { user } = await addDana(jar);
 		const before = stub.passwords.get("dana@example.edu");
-		await createSession(testDb.db, user.id, 3600, {
+		await createSession(world.db, user.id, 3600, {
 			method: "oidc",
 			courseUserId: null,
 		});
-		const restore = await failAuditFor(testDb.db, "dex_user.password_reset");
+		const restore = await failAuditFor(world.db, "dex_user.password_reset");
 		try {
 			const res = await send(jar, "PATCH", `/admin/dex-users/${user.id}`, {
 				email: "Dana.New@Example.edu",
@@ -438,7 +427,7 @@ dbDescribe("Editing a Dex user", () => {
 		}
 		expect(stub.passwords.get("dana@example.edu")).toEqual(before);
 		expect(stub.passwords.has("dana.new@example.edu")).toBe(false);
-		const sessions = await testDb.db
+		const sessions = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", user.id)
@@ -564,7 +553,7 @@ dbDescribe("Editing a Dex user", () => {
 		await send(jar, "PATCH", `/admin/dex-users/${user.id}`, {
 			email: "dana.new@example.edu",
 		});
-		const notices = await testDb.db
+		const notices = await world.db
 			.selectFrom("notifications")
 			.select("title")
 			.where("user_id", "=", user.id)
@@ -575,11 +564,11 @@ dbDescribe("Editing a Dex user", () => {
 	test("sessions and links end before Dex is touched, so a Dex failure leaves none", async () => {
 		const jar = await adminJar();
 		const { user } = await addDana(jar);
-		await createSession(testDb.db, user.id, 3600, {
+		await createSession(world.db, user.id, 3600, {
 			method: "oidc",
 			courseUserId: null,
 		});
-		await issueAccountEmailToken(testDb.db, {
+		await issueAccountEmailToken(world.db, {
 			userId: user.id,
 			purpose: "reset",
 			createdBy: null,
@@ -591,7 +580,7 @@ dbDescribe("Editing a Dex user", () => {
 			email: "dana.new@example.edu",
 		});
 		expect(res.statusCode).toBe(503);
-		const sessions = await testDb.db
+		const sessions = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", user.id)
@@ -604,7 +593,7 @@ dbDescribe("Editing a Dex user", () => {
 	test("a new email revokes the person's API keys even when Dex then fails; a new username does not", async () => {
 		const jar = await adminJar();
 		const { user } = await addDana(jar, { role: "instructor" });
-		const made = await createApiKey(testDb.db, user.id, {
+		const made = await createApiKey(world.db, user.id, {
 			name: "Laptop",
 			scope: "read",
 			periodDays: 30,
@@ -612,7 +601,7 @@ dbDescribe("Editing a Dex user", () => {
 		if (!made.ok) throw new Error(made.reason);
 		const revokedAt = async () =>
 			(
-				await testDb.db
+				await world.db
 					.selectFrom("api_keys")
 					.select("revoked_at")
 					.where("id", "=", made.key.id)
@@ -699,7 +688,7 @@ dbDescribe("Editing a Dex user", () => {
 		expect(
 			(await send(jar, "PATCH", `/admin/dex-users/${user.id}`, {})).statusCode,
 		).toBe(400);
-		const me = await testDb.db
+		const me = await world.db
 			.selectFrom("users")
 			.select("id")
 			.where("oidc_subject", "=", "carol")
@@ -720,7 +709,7 @@ dbDescribe("Emailed links end on every credential change", () => {
 		const jar = await adminJar();
 		const { user } = await addDana(jar);
 		for (const purpose of ["reset", "invite"] as const) {
-			await issueAccountEmailToken(testDb.db, {
+			await issueAccountEmailToken(world.db, {
 				userId: user.id,
 				purpose,
 				createdBy: null,
@@ -754,7 +743,7 @@ dbDescribe("Emailed links end on every credential change", () => {
 
 	test("enabling gives no link from before back", async () => {
 		const { jar, id } = await withLinks();
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ disabled_at: new Date().toISOString() })
 			.where("id", "=", id)
@@ -802,7 +791,7 @@ dbDescribe("SSO invitations by email", () => {
 			sendEmail: true,
 		});
 		expect(res.statusCode).toBe(409);
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("account_invitations")
 			.select("id")
 			.where("email", "=", NINA.email)

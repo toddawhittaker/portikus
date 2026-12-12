@@ -31,7 +31,7 @@ import {
 	spawnAppServer,
 } from "./app-server.js";
 import { codexCache } from "./cache.js";
-import { codexCommands, slashCommand } from "./commands.js";
+import { codexCommands, slashCommand, startsTurn } from "./commands.js";
 import { CodexContextWindows } from "./context-window.js";
 import { CodexHandoff, codexTranscript } from "./handoff.js";
 import { recentTurns, replayTurns, turnStatus, userShell } from "./history.js";
@@ -649,35 +649,29 @@ export class CodexAgent implements ChatAgent {
 	async revokeRule(_rule: string): Promise<void> {}
 
 	async interrupt(): Promise<void> {
+		if (!this.shell.running && !this.turnRunning) return;
+		const turnId = this.shell.running ? this.shell.turnId : this.turnId;
 		const client = this.client;
-		if (!client || !this.threadId) return;
-		const turnId = this.shell.running
-			? this.shell.turnId
-			: this.turnRunning
-				? this.turnId
-				: null;
-		if (turnId) {
-			await client
-				.request("turn/interrupt", { threadId: this.threadId, turnId })
-				.catch(() => undefined);
-		} else if (this.shell.running || this.turnRunning) {
+		// Codex may still be starting; the Stop is sent once the turn's id arrives.
+		if (!turnId || !client || !this.threadId) {
 			this.stopPending = true;
+			return;
 		}
+		await client
+			.request("turn/interrupt", { threadId: this.threadId, turnId })
+			.catch(() => undefined);
 	}
 
-	/** Every command `runCommand` handles without a turn: all but /compact, /review and /plan with a prompt. */
 	runsLocally(text: string, attachments: ChatAttachment[]): boolean {
 		const command = attachments.length === 0 ? slashCommand(text) : null;
-		if (!command) return false;
-		if (command.name === "plan") return command.rest === "";
-		return command.name !== "compact" && command.name !== "review";
+		return command !== null && !startsTurn(command);
 	}
 
 	async send(text: string, attachments: ChatAttachment[]): Promise<void> {
 		if (this.shell.running) throw new Error(SHELL_RUNNING_MESSAGE);
 		if (isShellCommand(text)) return this.runShell(shellCommandText(text), attachments);
 		const command = attachments.length === 0 ? slashCommand(text) : null;
-		if (command) return this.runCommand(command.name, command.rest, text);
+		if (command) return this.runCommand(command, text);
 		return this.startOrQueue(text, attachments);
 	}
 
@@ -807,8 +801,13 @@ export class CodexAgent implements ChatAgent {
 		);
 	}
 
-	/** A slash command the chat runs itself (the fixed list in commands.ts). */
-	private async runCommand(name: string, rest: string, typed: string): Promise<void> {
+	/** A slash command from the fixed list in commands.ts. */
+	private async runCommand(
+		command: { name: string; rest: string },
+		typed: string,
+	): Promise<void> {
+		if (startsTurn(command)) return this.runTurnCommand(command, typed);
+		const { name, rest } = command;
 		switch (name) {
 			case "model":
 				if (!rest) throw new Error("Choose a model with the Model picker.");
@@ -826,9 +825,7 @@ export class CodexAgent implements ChatAgent {
 				return this.set({ mode: mode.id });
 			}
 			case "plan":
-				await this.set({ mode: "plan" });
-				if (rest) await this.send(rest, []);
-				return;
+				return this.set({ mode: "plan" });
 			case "rename": {
 				if (!rest) throw new Error("Type the new title after /rename.");
 				const result = await this.rename(rest);
@@ -838,10 +835,25 @@ export class CodexAgent implements ChatAgent {
 			}
 			case "mcp":
 				return this.mcp.read(await this.ready());
+			case "new":
+			case "clear": {
+				if (this.turnRunning) throw new Error(BUSY_MESSAGE);
+				return this.newConversation(await this.ready());
+			}
+		}
+	}
+
+	/** /compact, /review, or /plan with a prompt. */
+	private async runTurnCommand(
+		{ name, rest }: { name: string; rest: string },
+		typed: string,
+	): Promise<void> {
+		if (name === "plan") {
+			await this.set({ mode: "plan" });
+			return this.send(rest, []);
 		}
 		if (this.turnRunning) throw new Error(BUSY_MESSAGE);
 		const client = await this.ready();
-		if (name === "new" || name === "clear") return this.newConversation(client);
 		this.userMessage(typed, []);
 		if (name === "compact") {
 			await client.request("thread/compact/start", { threadId: this.threadId });

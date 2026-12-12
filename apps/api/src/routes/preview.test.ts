@@ -186,10 +186,6 @@ async function bobsWorkspace(): Promise<{ id: string; label: string }> {
 const world = useApiWorld({ agent: AGENT_TOKEN });
 
 beforeEach(async () => {
-	world.agent.listening.clear();
-	world.agent.forwards.clear();
-	world.agent.probes.clear();
-	world.agent.failForward = false;
 	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	bob = new CookieJar();
