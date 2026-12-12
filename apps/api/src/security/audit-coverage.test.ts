@@ -66,9 +66,6 @@ describe("SPEC.md section 24.11 action names", () => {
 });
 
 const skip = !hasTestDb();
-if (skip && process.env.CI) {
-	throw new Error("the audit coverage test must run in CI: set TEST_DATABASE_URL");
-}
 
 const AGENT_TOKEN = "audit-coverage-agent-token";
 const PREVIEW_SUFFIX = "preview.localhost";

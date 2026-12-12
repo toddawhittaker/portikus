@@ -1,6 +1,7 @@
 import { sql } from "kysely";
-import { afterAll, beforeAll, expect } from "vitest";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import {
+	assertTestDbInCi,
 	createTestDb,
 	dbDescribe,
 	dbTest,
@@ -135,4 +136,23 @@ dbDescribe("TestDb.truncate", () => {
 			}
 		},
 	);
+});
+
+describe("assertTestDbInCi", () => {
+	test("throws in CI without a test database", () => {
+		expect(() => assertTestDbInCi({ CI: "true" })).toThrow(/TEST_DATABASE_URL/);
+	});
+
+	test("passes in CI with a test database", () => {
+		expect(() =>
+			assertTestDbInCi({ CI: "true", TEST_DATABASE_URL: "postgres://x/y" }),
+		).not.toThrow();
+	});
+
+	test("passes outside CI with or without a test database", () => {
+		expect(() => assertTestDbInCi({})).not.toThrow();
+		expect(() =>
+			assertTestDbInCi({ TEST_DATABASE_URL: "postgres://x/y" }),
+		).not.toThrow();
+	});
 });

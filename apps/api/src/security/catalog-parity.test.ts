@@ -54,9 +54,6 @@ import { MATRIX_MOCK_USERS, PUBLIC_URL } from "../testing/test-support.js";
  */
 
 const skip = !hasTestDb();
-if (skip && process.env.CI) {
-	throw new Error("the catalog parity tests must run in CI: set TEST_DATABASE_URL");
-}
 
 const AGENT_TOKEN = "parity-agent-token";
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);

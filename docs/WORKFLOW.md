@@ -561,10 +561,22 @@ fetches them from `https://mirrors.edge.kernel.org/ubuntu`, never Ubuntu's
 own mirrors (whose lookups can hang on the runners), through a temporary
 copy of the runner's sources, still checked against the Ubuntu archive key.
 
-Each job detects whether its inputs exist and skips cleanly otherwise, so
-the pipeline is green on a repo with no code and starts enforcing as code
-lands. Do not remove the detection steps; remove the skip once a check is
-expected to always run.
+A job whose area did not change skips its steps through the `changes` job's
+outputs, below, so a documentation-only change still reports every required
+check green. A step's condition is `needs.changes.outputs.app == 'true'` (or
+`infra`), nothing more.
+
+A `glibc` job runs on app changes, on `ubuntu-24.04` (glibc 2.39) while every
+other job runs on 26.04 (glibc 2.42). It builds the Debian package with no pnpm
+cache and runs `scripts/check-glibc.sh` on it, the check the release workflow
+makes too, so a native module built against a glibc newer than Debian 13's 2.41
+(as `pty.node` was in #2887 and #2900) fails the pull request, not the release
+after the merge. It is not a required check on the rulesets; the `record-pass`
+job waits for it.
+
+A CI job that imports the database test helper (`packages/db/src/testing.ts`)
+must set `TEST_DATABASE_URL`: with `CI` set and no database, the import throws
+instead of skipping the database tests.
 
 A `changes` job runs once, before the app, e2e, and infra jobs. It checks
 out full history and detects what changed, and it also runs the comment-history
@@ -597,8 +609,7 @@ and infra jobs declare `needs: changes` and read these two outputs instead
 of running their own copy of the detection script. The heavy steps in each
 job (the installs, typecheck, lint, `test:coverage`, build, package build,
 Playwright, and the OpenTofu, Ansible, and shellcheck steps) only run when
-both the existing "does this input exist" detection and the matching
-`needs.changes.outputs.*` value are true. A pull request that only touches
+the matching `needs.changes.outputs.*` value is true. A pull request that only touches
 documentation, such as this paragraph, still gets all seven required checks
 green (Secret scan, Docs links, Application checks, Unit tests, Browser
 end-to-end tests, Infrastructure checks, Dex sign-in),
