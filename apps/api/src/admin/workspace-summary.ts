@@ -1,17 +1,14 @@
 import {
 	type AdminImageVersion,
 	type AdminWorkspaceSummary,
-	type CpuThrottle,
 	countIncusCpus,
 	HealthSample,
-	type MemoryFlag,
 	type QuotaConfig,
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { Kysely } from "kysely";
 import {
 	effectiveNetworkMbit,
-	fromJson,
 	type WorkspaceRow,
 } from "../workspaces/workspace-view.js";
 
@@ -104,13 +101,13 @@ export function toWorkspaceSummary(
 		desiredState: row.desired_state,
 		activeConnections,
 		lastActiveConnectionAt: iso(row.last_active_connection_at),
-		quotaConfig: fromJson<QuotaConfig>(row.quota_config) ?? defaults,
-		quotaApplied: fromJson<QuotaConfig>(row.quota_applied),
+		quotaConfig: row.quota_config ?? defaults,
+		quotaApplied: row.quota_applied,
 		image: toImageVersion(row.incus_instance_name, row.image_version, facts),
 		archivedAt: iso(row.archived_at),
 		pendingOperation: row.pending_operation,
-		cpuThrottle: fromJson<CpuThrottle>(row.cpu_throttle),
-		memoryFlag: fromJson<MemoryFlag>(row.memory_flag),
+		cpuThrottle: row.cpu_throttle,
+		memoryFlag: row.memory_flag,
 		networkMbit: effectiveNetworkMbit(row, siteNetworkMbit),
 	};
 }

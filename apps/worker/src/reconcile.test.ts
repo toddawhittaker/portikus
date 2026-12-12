@@ -2409,6 +2409,45 @@ test.skipIf(skip)("setting idle to 0 after the warning withdraws it", async () =
 	expect(ws.state).toBe("running");
 });
 
+test.skipIf(skip)(
+	"raising the idle time after the warning withdraws it on the next sweep",
+	async () => {
+		const now = new Date();
+		const id = await activeWorkspace(now, 60 * MIN);
+		await sweepAt(now);
+		expect((await getWorkspace(id)).idle_stop_at).not.toBeNull();
+
+		await setIdleMinutes(120);
+		await sweepAt(new Date(now.getTime() + MIN));
+		expect((await getWorkspace(id)).idle_stop_at).toBeNull();
+
+		await sweepAt(new Date(now.getTime() + 6 * MIN));
+		const ws = await getWorkspace(id);
+		expect(ws.state).toBe("running");
+		expect(ws.idle_stop_at).toBeNull();
+	},
+);
+
+test.skipIf(skip)(
+	"a longer override added after the warning withdraws it on the next sweep",
+	async () => {
+		const now = new Date();
+		const id = await activeWorkspace(now, 60 * MIN);
+		await sweepAt(now);
+		expect((await getWorkspace(id)).idle_stop_at).not.toBeNull();
+
+		await tdb.db
+			.updateTable("workspaces")
+			.set({ guard_config: JSON.stringify({ idleStopMinutes: 240 }) })
+			.where("id", "=", id)
+			.execute();
+		await sweepAt(new Date(now.getTime() + 6 * MIN));
+		const ws = await getWorkspace(id);
+		expect(ws.state).toBe("running");
+		expect(ws.idle_stop_at).toBeNull();
+	},
+);
+
 test.skipIf(skip)("a workspace override wins over the platform value", async () => {
 	const now = new Date();
 	const shorter = await activeWorkspace(now, 20 * MIN, {

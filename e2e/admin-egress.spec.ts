@@ -295,6 +295,122 @@ test("ports are checked and saved", async ({ page }) => {
 	await expect(page.getByTestId("egress-ports")).toHaveValue("22, 443, 8443");
 });
 
+/**
+ * Another administrator's change lands while a dialog is open: the policy
+ * version moves on, and the tab's next poll shows it as a change still to
+ * apply. The open dialog still holds the version it opened with.
+ */
+async function changeElsewhere(page: Page): Promise<void> {
+	await query("update settings set egress_version = egress_version + 1 where id = 1");
+	await expect(page.getByTestId("egress-apply-status")).toContainText("Applying", {
+		timeout: 20_000,
+	});
+}
+
+const REFUSED =
+	"Someone else changed the network policy, so it was reloaded. Check it and try again.";
+
+for (const colorScheme of ["light", "dark"] as const) {
+	test(`a save after another change is refused, in each dialog, confirmation and the ports form, and the entry dialog saves on a retry (${colorScheme})`, async ({
+		page,
+	}) => {
+		// Each change waits for the tab's next poll, up to ten seconds when idle.
+		test.setTimeout(120_000);
+		await reset("open");
+		await page.emulateMedia({ colorScheme });
+		await open(page);
+
+		const entry = page.getByTestId("egress-entry-dialog");
+		await page.getByTestId("egress-add").click();
+		const retried = `retried.${SUFFIX}`;
+		await entry.getByTestId("egress-entry-value").fill(retried);
+		await changeElsewhere(page);
+		await entry.getByTestId("egress-entry-save").click();
+		await expect(entry.getByTestId("egress-entry-error")).toHaveText(REFUSED);
+		// The refusal reloaded the policy and kept the dialog, so Save again carries
+		// the current version and goes through.
+		await entry.getByTestId("egress-entry-save").click();
+		await expect(entry).toBeHidden();
+		await expect(
+			page.getByTestId("egress-entry-row").filter({ hasText: retried }),
+		).toHaveCount(1);
+		await markApplied();
+		await expect(page.getByTestId("egress-apply-status")).toContainText("Applied");
+
+		const block = page.getByTestId("egress-block-dialog");
+		await page.getByTestId("egress-block-add").click();
+		await block.getByTestId("egress-block-value").fill(`stale.${SUFFIX}`);
+		await changeElsewhere(page);
+		await block.getByTestId("egress-block-save").click();
+		await expect(block.getByTestId("egress-block-error")).toHaveText(REFUSED);
+		await block.getByRole("button", { name: "Cancel" }).click();
+		await expect(block).toBeHidden();
+		await markApplied();
+		await expect(page.getByTestId("egress-apply-status")).toContainText("Applied");
+
+		// The ports form: editing began before the change, so the save is refused;
+		// the next try, after the reload, goes through.
+		await page.getByTestId("egress-ports").fill("22, 443");
+		await changeElsewhere(page);
+		await page.getByTestId("egress-ports-save").click();
+		await expect(page.getByRole("alert")).toHaveText(REFUSED);
+		await page.getByTestId("egress-ports-save").click();
+		await expect(page.getByRole("alert")).toHaveCount(0);
+		await expect(page.getByTestId("egress-ports")).toHaveValue("22, 443");
+
+		await markApplied();
+		await expect(page.getByTestId("egress-apply-status")).toContainText("Applied");
+
+		// The mode confirmation opened before the change, so switching is refused
+		// and the mode stays as it was.
+		const mode = page.getByTestId("egress-mode-dialog");
+		await page.getByTestId("egress-mode-allow-list").click();
+		await changeElsewhere(page);
+		await mode.getByRole("button", { name: "Switch to allow-list" }).click();
+		await expect(mode.getByRole("alert")).toHaveText(REFUSED);
+		await mode.getByRole("button", { name: "Cancel" }).click();
+		await expect(mode).toBeHidden();
+		await expect(page.getByTestId("egress-mode-open")).toHaveAttribute(
+			"aria-pressed",
+			"true",
+		);
+		await markApplied();
+		await expect(page.getByTestId("egress-apply-status")).toContainText("Applied");
+
+		// The removal confirmation likewise keeps the entry in place.
+		const kept = `kept.${SUFFIX}`;
+		await page.getByTestId("egress-add").click();
+		await entry.getByTestId("egress-entry-value").fill(kept);
+		await entry.getByTestId("egress-entry-save").click();
+		await expect(entry).toBeHidden();
+		await markApplied();
+		await expect(page.getByTestId("egress-apply-status")).toContainText("Applied");
+		const removal = page.getByTestId("egress-remove-dialog");
+		await page.getByRole("button", { name: `Remove ${kept}` }).click();
+		await changeElsewhere(page);
+		await removal.getByRole("button", { name: "Remove" }).click();
+		await expect(removal.getByRole("alert")).toHaveText(REFUSED);
+		await removal.getByRole("button", { name: "Cancel" }).click();
+		await expect(removal).toBeHidden();
+		await expect(
+			page.getByTestId("egress-entry-row").filter({ hasText: kept }),
+		).toHaveCount(1);
+
+		// The refused saves wrote nothing, and the retried one wrote its entry once.
+		const rows = await query<{ n: number }>(
+			`select (select count(*) from egress_entries where value like $1)
+			 + (select count(*) from egress_blocked_entries where value like $1) as n`,
+			[`stale.${SUFFIX}`],
+		);
+		expect(Number(rows[0]?.n)).toBe(0);
+		const written = await query<{ n: number }>(
+			"select count(*) as n from egress_entries where value = $1",
+			[retried],
+		);
+		expect(Number(written[0]?.n)).toBe(1);
+	});
+}
+
 test("Test a host explains every answer and can allow an unlisted name", async ({
 	page,
 }) => {

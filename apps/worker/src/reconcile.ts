@@ -1,6 +1,7 @@
 import {
 	DEFAULT_KEEP_RUNNING_MAX_HOURS,
 	PendingOperation,
+	type QuotaConfig,
 	type WorkspaceState,
 } from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
@@ -298,7 +299,7 @@ async function startInBackground(
 		id: string;
 		incus_instance_name: string | null;
 		label: string;
-		quota_config: { dockerGiB?: number; recoveryGiB?: number } | null;
+		quota_config: QuotaConfig | null;
 	},
 	fromState: WorkspaceState,
 	lastRetry: boolean,
@@ -427,12 +428,14 @@ async function stopIdle(ctx: SweepContext): Promise<void> {
 	// grace period above may still stop a workspace first.
 	const idle = sql`coalesce((ws.guard_config->>'idleStopMinutes')::int, s.idle_stop_minutes)`;
 
-	// Idle turned off since the warning, or a hold set: withdraw it.
+	// Idle turned off or raised past the idle time so far since the warning,
+	// or a hold set: withdraw it (SPEC.md 6.4, a change applies on the next sweep).
 	await sql`
 		update workspaces w set idle_stop_at = null
 		from workspaces ws left join settings s on s.id = 1
 		where w.id = ws.id and ws.idle_stop_at is not null
-			and (coalesce(${idle}, 0) = 0 or ws.keep_running_until is not null)
+			and (coalesce(${idle}, 0) = 0 or ws.keep_running_until is not null
+				or ws.last_activity_at + ${idle} * interval '1 minute' > ${now.toISOString()}::timestamptz)
 	`.execute(db);
 
 	// Idle for long enough: warn, and stop five minutes later. A shortened

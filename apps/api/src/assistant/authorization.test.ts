@@ -12,6 +12,7 @@ import { OPERATIONS, operationByKey } from "../catalog/index.js";
 import { runOperation } from "../catalog/run.js";
 import { ROUTE_POLICY, splitKey } from "../route-policy.js";
 import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
+import { prepareMatrix, type WithWorld } from "../testing/matrix-fixture.js";
 import { PAYLOADS, QUERIES } from "../testing/matrix-samples.js";
 import {
 	type Answer,
@@ -20,13 +21,10 @@ import {
 	type CourseTarget,
 	fillPath,
 	type ParityWorld,
+	parityChange,
 	pathValues,
 } from "../testing/parity-world.js";
-import {
-	buildTestServer,
-	MATRIX_MOCK_USERS,
-	PUBLIC_URL,
-} from "../testing/test-support.js";
+import { MATRIX_MOCK_USERS, PUBLIC_URL } from "../testing/test-support.js";
 import { assistantTools, systemPrompt } from "./tools.js";
 
 /**
@@ -48,6 +46,7 @@ const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const PUBLIC_ORIGIN = new URL(PUBLIC_URL).origin;
 const TIMEOUT = 60_000;
 
+let withWorld: WithWorld<ParityWorld>;
 let testDb: TestDb;
 let mock: MockOidcProvider;
 let agent: FakeAgent;
@@ -57,6 +56,9 @@ beforeAll(async () => {
 	testDb = await createTestDb();
 	mock = await startMockOidcProvider({ users: MATRIX_MOCK_USERS });
 	agent = await startFakeAgent(AGENT_TOKEN);
+	withWorld = await prepareMatrix(testDb, mock.issuer, agent, (app) =>
+		buildParityWorld(app, testDb.db, AGENT_TOKEN),
+	);
 });
 
 afterAll(async () => {
@@ -65,22 +67,6 @@ afterAll(async () => {
 	await mock.close();
 	await agent.close();
 });
-
-/** A fresh server and world, so a change one caller made cannot alter the next one's answer. */
-async function withWorld(
-	run: (app: FastifyInstance, world: ParityWorld) => Promise<void>,
-	options: { listen?: boolean } = {},
-): Promise<void> {
-	await testDb.truncate();
-	const app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	if (options.listen) await app.listen({ port: 0, host: "127.0.0.1" });
-	else await app.ready();
-	try {
-		await run(app, await buildParityWorld(app, testDb.db, AGENT_TOKEN));
-	} finally {
-		await app.close();
-	}
-}
 
 type Channel = "http" | "assistant";
 
@@ -191,7 +177,9 @@ dbDescribe("a change through the assistant gets the session's HTTP answer", () =
 					const answers: Partial<Record<Channel, Answer>> = {};
 					for (const channel of ["http", "assistant"] as const) {
 						await withWorld(async (app, world) => {
-							answers[channel] = await ask(app, world, key, holder, channel);
+							answers[channel] = await parityChange(key, () =>
+								ask(app, world, key, holder, channel),
+							);
 						});
 					}
 					expect(answers.http?.status, `${key}: ${holder.name} over HTTP`).not.toBe(

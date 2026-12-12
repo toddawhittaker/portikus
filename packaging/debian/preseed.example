@@ -49,8 +49,8 @@ portikus portikus/admin_email string admin@example.edu
 portikus portikus/tls select internal
 
 # For letsencrypt: the account email (portikus_acme_email) and a Cloudflare
-# API token with "Edit zone DNS" permission, for the site's name and, unless
-# a second token is given, the preview wildcard (secrets.yaml:
+# API token with "Edit zone DNS" and "Zone Read" permissions, for the site's
+# name and, unless a second token is given, the preview wildcard (secrets.yaml:
 # portikus_cloudflare_api_token).
 #portikus portikus/acme_email string admin@example.edu
 #portikus portikus/cloudflare_api_token password REPLACE-WITH-CLOUDFLARE-TOKEN

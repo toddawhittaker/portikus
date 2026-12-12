@@ -663,7 +663,7 @@ deploy-app: ## Build the Debian package and install it on the VM
 	deb="portikus_$${version}_amd64.deb"; \
 	echo "Installing $$deb on $(VM_IP)"; \
 	scp "dist/deb/$$deb" $(SSH_USER)@$(VM_IP):"~/"; \
-	ssh -n $(SSH_USER)@$(VM_IP) "sudo apt-get install -y --reinstall --allow-downgrades ./$$deb; rm -f ./$$deb"
+	ssh -n $(SSH_USER)@$(VM_IP) "status=0; sudo apt-get install -y --reinstall --allow-downgrades ./$$deb || status=\$$?; rm -f ./$$deb; exit \$$status"
 
 # ── Workspace image and lifecycle targets ─────────────────────────
 

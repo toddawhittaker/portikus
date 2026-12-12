@@ -2,7 +2,7 @@ import { Button, Dialog, DialogRoot, TextField, useToast } from "@portikus/ui";
 import { type KeyboardEvent, useState } from "react";
 import { announced } from "../../common/announced.js";
 import { entryLabelError, entryValueError } from "./EntryDialog.js";
-import { egressErrorText, useEgressWrite } from "./queries.js";
+import { egressErrorText, isStale, useEgressWrite } from "./queries.js";
 
 /** What the dialog starts with: a blocked site to edit, or a new one. */
 export interface BlockedSiteDraft {
@@ -15,10 +15,13 @@ export interface BlockedSiteDraft {
 export function BlockedSiteDialog({
 	draft,
 	version,
+	onStale,
 	onClose,
 }: {
 	draft: BlockedSiteDraft;
 	version: number;
+	/** The save was refused as stale: the owner moves `version` to the reloaded policy's. */
+	onStale: () => void;
 	onClose: () => void;
 }) {
 	const write = useEgressWrite();
@@ -48,6 +51,9 @@ export function BlockedSiteDialog({
 							: `${value.trim().toLowerCase()} blocked`,
 					});
 					onClose();
+				},
+				onError: (failure) => {
+					if (isStale(failure)) onStale();
 				},
 			},
 		);

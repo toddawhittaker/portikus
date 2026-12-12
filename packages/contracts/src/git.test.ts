@@ -5,6 +5,7 @@ import {
 	GitRef,
 	GitStatus,
 	GitStatusQuery,
+	MAX_DIFF_REPLY_BYTES,
 	MAX_DIFF_SIDE_BYTES,
 	MAX_GIT_ENTRIES,
 } from "./git.js";
@@ -93,6 +94,10 @@ test("hidden defaults to false and parses as a boolean", () => {
 test("the caps are the ones SPEC.md §12.6 asks the agent to enforce", () => {
 	expect(MAX_GIT_ENTRIES).toBe(5000);
 	expect(MAX_DIFF_SIDE_BYTES).toBe(1024 * 1024);
+});
+
+test("a diff reply may carry two full sides and 64 KiB of framing", () => {
+	expect(MAX_DIFF_REPLY_BYTES).toBe(2 * MAX_DIFF_SIDE_BYTES + 64 * 1024);
 });
 
 test("a ref is a branch, tag, commit id, or relative name", () => {

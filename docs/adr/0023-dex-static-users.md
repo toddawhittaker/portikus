@@ -1,6 +1,6 @@
 # 0023. Dex with static users as the pilot's sign-in provider
 
-- **Status**: Accepted; supersedes ADR 0008's rejection of Dex; its users file and in-memory storage are superseded by ADR 0028, and Dex is the only sign-in front door on every site since Epic 14.2 (ADR 0031)
+- **Status**: Accepted; supersedes ADR 0008's rejection of Dex; its users file and in-memory storage are superseded by ADR 0028, and Dex is the only sign-in front door on every site since Epic 14.2 (ADR 0031). `PORTIKUS_IDP`, `PORTIKUS_API_IP_ALLOW`, the `make users-*` targets and the users-file tool it names no longer exist
 - **Date**: 2026-09-22
 - **References**: SPEC.md §5, §24; STACK.md §8, §27; ADR 0004, ADR 0008; docs/archive/epics/EPIC-12B.md
 
@@ -115,3 +115,7 @@ distrobuilder.
   carried over again by email.
 - Signing out of Portikus does not end a Dex session, because Dex's password
   login keeps none; the next sign-in asks for the password again.
+
+## Update, 2026-12-11
+
+Several names above are gone. `PORTIKUS_IDP` (`dex`, `mock` or `external`) was removed because Dex is the only sign-in front door (ADR 0031); `PORTIKUS_API_IP_ALLOW` was replaced by the API's egress by hostname through a forward proxy (ADR 0027); the users file, `@portikus/users-file` and the `make users-add`, `users-remove`, `users-list`, `users-check` and `users-deploy` targets were retired when Dex's accounts moved to PostgreSQL and the Users view (ADR 0028). Dex's storage is no longer `memory` (ADR 0028). This record keeps the original decision as written.

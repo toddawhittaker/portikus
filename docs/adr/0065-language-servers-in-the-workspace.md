@@ -1,6 +1,6 @@
 # 0065. Language servers in the workspace
 
-- **Status**: Accepted (Epic 52). Supersedes the language-service part of ADR 0015 (its decision to leave out IntelliSense); the rest of 0015 stands.
+- **Status**: Accepted (Epic 52). Supersedes the language-service part of ADR 0015 (its decision to leave out IntelliSense); the rest of 0015 stands. Decision 5's `settings.code_help_enabled` switch is superseded by ADR 0067, which replaced the column with `code_help_languages`.
 - **Date**: 2026-10-20
 - **References**: SPEC.md sections 13.1, 13.6, 24.1 and 25.2; STACK.md sections 3, 10 and 35; ADRs 0012 and 0015; issue #1246
 
@@ -49,3 +49,5 @@ format and error marks.
 - We own about 800 lines of client code, in return for no extra editor packages.
 - Rejected: Monaco's in-browser TypeScript service, monaco-languageclient,
   Monaco's built-in LSP client and openvscode-server (STACK.md section 35).
+
+**Amended 2026-12-11:** decision 5's boolean `settings.code_help_enabled` no longer exists. ADR 0067 (Epic 53, migration 0051) replaced it with `settings.code_help_languages`, the set of languages an administrator has enabled; an empty set is code help off for the site.

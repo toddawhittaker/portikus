@@ -9,7 +9,7 @@ import {
 	MeasuringStrategy,
 	pointerWithin,
 } from "@dnd-kit/core";
-import type { SplitNode } from "@portikus/contracts";
+import type { ProjectLayout, SplitNode } from "@portikus/contracts";
 import {
 	Button,
 	ConfirmDialog,
@@ -42,6 +42,7 @@ import { TerminalGroup } from "../terminal/TerminalGroup.js";
 import { useTerminals } from "../terminal/useTerminals.js";
 import { LauncherItems } from "./LauncherItems.js";
 import { dropTreeFiles, type MoveIntoTarget } from "./moveInto.js";
+import { focusAfterPane } from "./paneFocus.js";
 import { usePointerDismiss } from "./pointerDismiss.js";
 import { TreeFileDrop } from "./TreeFileDrop.js";
 import { tabItem } from "./tabItems.js";
@@ -102,6 +103,14 @@ function closeTabWarning(unsaved: string[], terminals: number): string {
 	return `${files} Closing the tab discards them and ${ends}.`;
 }
 
+/** What a closing tab or file pane asks before it drops anything. */
+interface CloseQuestion {
+	title: string;
+	description: string;
+	confirmLabel: string;
+	onConfirm: () => void;
+}
+
 export interface WorkAreaProps extends UrlIntents {
 	workspaceId: string;
 	projectId: string;
@@ -127,6 +136,10 @@ export function WorkArea({
 	const loaded = useLayoutPersistence(workspaceId, projectId, store);
 	const terminals = useTerminals(workspaceId, projectId, true);
 	const [closingTabId, setClosingTabId] = useState<string | null>(null);
+	const [closingFilePath, setClosingFilePath] = useState<string | null>(null);
+	// A file pane the dialog confirmed closing, with the layout it was in; the
+	// dialog's focus trap holds the keyboard until it closes.
+	const closedFilePane = useRef<{ layout: ProjectLayout; pane: string } | null>(null);
 	const [emptyCreating, setEmptyCreating] = useState<EmptyChoice | null>(null);
 	// Open when set; `replacing` is a refused preview tab the choice replaces.
 	const [pickingPreview, setPickingPreview] = useState<{
@@ -252,6 +265,12 @@ export function WorkArea({
 		store.getState().closeFile(path);
 	}
 
+	/** A pane whose file has edits not on disk asks first, as its tab would (SPEC.md §8.3). */
+	function requestCloseFile(path: string) {
+		if (unsavedTabs[fileTabId(path)]) setClosingFilePath(path);
+		else closeFile(path);
+	}
+
 	/** Terminals in the tab that are still running; closing the tab ends only those. */
 	function liveTerminalCount(root: SplitNode): number {
 		return terminalIds(root).filter((id) => byId.get(id)?.endedAt == null).length;
@@ -326,6 +345,50 @@ export function WorkArea({
 	});
 
 	const closingTab = layout.tabs.find((tab) => tab.id === closingTabId);
+	const closing: CloseQuestion | null = closingTab
+		? {
+				title: "Close this tab?",
+				description: closeTabWarning(
+					unsavedFiles(closingTab.root),
+					liveTerminalCount(closingTab.root),
+				),
+				confirmLabel: "Close tab",
+				onConfirm: () => panes.confirmCloseTab(closingTab.id),
+			}
+		: closingFilePath !== null
+			? {
+					title: "Close this file?",
+					description: `${displayName(baseName(closingFilePath))} has changes that are not saved. Closing the file discards them.`,
+					confirmLabel: "Close file",
+					onConfirm: () => {
+						closedFilePane.current = { layout, pane: fileTabId(closingFilePath) };
+						store.getState().closeFile(closingFilePath);
+						setClosingFilePath(null);
+					},
+				}
+			: null;
+
+	function dismissClose() {
+		setClosingTabId(null);
+		setClosingFilePath(null);
+	}
+
+	/** Where the keyboard lands as the dialog closes: the pane or tab that took over. */
+	function focusAfterCloseDialog(): HTMLElement | null {
+		const closed = closedFilePane.current;
+		closedFilePane.current = null;
+		if (closed === null) return panes.focusAfterCloseDialog();
+		const next = focusAfterPane(closed.layout, closed.pane, launcher());
+		if (next) store.getState().setFocused(next);
+		// Nothing took the keyboard: answer null, not the body, so the dialog's
+		// own return of focus runs (SPEC.md §25.8).
+		const active = document.activeElement;
+		return active instanceof HTMLElement &&
+			active !== document.body &&
+			area.current?.contains(active)
+			? active
+			: null;
+	}
 
 	return (
 		<DndContext
@@ -488,7 +551,7 @@ export function WorkArea({
 							onMoveToNewTab={panes.moveToNewTab}
 							moveTargetsFor={panes.moveTargetsFor}
 							onMoveInto={panes.moveInto}
-							onCloseFile={closeFile}
+							onCloseFile={requestCloseFile}
 							pendingViews={pendingView}
 							consumePendingView={(id) => store.getState().consumePendingView(id)}
 							diffBaselines={diffBaseline}
@@ -514,27 +577,18 @@ export function WorkArea({
 				) : null}
 
 				<ConfirmDialogRoot
-					open={closingTab !== undefined}
+					open={closing !== null}
 					onOpenChange={(open) => {
-						if (!open) setClosingTabId(null);
+						if (!open) dismissClose();
 					}}
 				>
 					<ConfirmDialog
-						title="Close this tab?"
-						description={
-							closingTab
-								? closeTabWarning(
-										unsavedFiles(closingTab.root),
-										liveTerminalCount(closingTab.root),
-									)
-								: ""
-						}
-						confirmLabel="Close tab"
-						onConfirm={() => {
-							if (closingTabId) panes.confirmCloseTab(closingTabId);
-						}}
-						onCancel={() => setClosingTabId(null)}
-						returnFocusTo={panes.focusAfterCloseDialog}
+						title={closing?.title ?? ""}
+						description={closing?.description ?? ""}
+						confirmLabel={closing?.confirmLabel ?? ""}
+						onConfirm={() => closing?.onConfirm()}
+						onCancel={dismissClose}
+						returnFocusTo={focusAfterCloseDialog}
 					/>
 				</ConfirmDialogRoot>
 			</div>

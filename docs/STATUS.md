@@ -64,6 +64,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - **Student walk-through video.** An 11-minute video of a student's first session, published on YouTube and linked from the README, with its recorder and build in `e2e/demo/`, the finished files in `docs/video/`, the `make demo*` targets and the `demo-video` skill for rebuilding it.
 - **Epic 94, fix batch.** Chat shell output shows colours and file names in Claude's replies open the file, code help clears missing-module errors after a dependency install, a student's own Node servers are labelled `node` in the Running pane, admin-only, workspace-not-found and last-project pages go to the right place, three API hardening fixes (a size check that stops with the browser, a masked audit user agent, a read budget on agent status frames), flaky tests are fixed, and every preview stream goes through the API relay, with per-workspace and gateway connection limits (SPEC.md sections 5.2, 7.2, 10.8, 13.6, 18.2, 24.2, 24.7 and 24.10, ADR 0088).
 - **Epic 95, fix batch.** Student dev servers preview with no change for the common frameworks: every workspace sets the allowed-host variables for Vite and the frameworks built on it, Angular, Rails, Create React App and uvicorn in its login profile and in a platform-owned `/etc/portikus/workspace.env` the coding agents also read, Jupyter allows the preview host, and the preview hint, student guide, Help and agent instructions give the one line Django, Next.js 16, webpack, Vue CLI and Laravel need; the Health heat map's owner links meet the 24 px target size, and two Health test flakes are fixed (SPEC.md sections 14.5 and 25.8, docs/BROWSER-HANDLING.md sections 12 to 14).
+- **Epic 96, fix batch.** The defects the 2026-12-11 code audit found are fixed: a file keeps its unsaved mark after a failed or conflicted save and closing a file pane asks first, a short write on a full disk keeps the original file, a pipe at `~/.codex/AGENTS.md` no longer hangs the agent, a Claude chat cleared under Codex no longer comes back after a swap, every root job (site, certificate, alerts, image and Docker) goes through one submit order that writes its audit row before the request file, Codex chats keep handoff notices across a reload and wait for the start-up handshake, diffs with two near-limit sides or a file in a deleted folder work, a failed project copy says so without paths (`COPY_FAILED`), a terminal resize sent during the history capture is applied, a socket dropped during setup leaks nothing and only a true retry joins a running project operation, worker limits converge on a revert made mid-change, a raised idle time withdraws an armed idle warning and a streaming project download counts as activity, the API waits 3.5 seconds for a port probe, network dialogs save against the version they opened with so another administrator's change is refused, and the deploy and packaging fixes (`make deploy-app` fails when the install fails, no test helpers in the package); four flaky tests are fixed, one of them a real bug where a submenu closed with Escape reopened; and SPEC.md, the ADRs, the operator docs, the guides and Help now match the code (SPEC.md sections 5.1, 5.2, 6.4, 7.3, 7.6, 8.3, 8.5, 9.7, 10.2, 10.8, 11.6, 12.6, 13.5, 14, 15.10, 16.6, 19.4, 20.1, 20.4, 21.12, 24.2, 24.3, 24.6, 24.9, 24.11, 25.3, 25.8, 25.10 and 27).
 
 ## Open items
 
@@ -123,9 +124,12 @@ that is not a gap in something built goes in a GitHub issue instead.
 - Live file updates in hidden and generated folders reach one level deep, at the project root only.
 - The destination of a create-folder or move can race, because Node has no `RENAME_NOREPLACE`.
 - Git, search, watch, checks, recovery, chat attachments and language servers still reopen a project folder by path after the agent's check, so a folder swapped in that moment is missed; file, archive and extract operations use held handles.
+- The recovery diff reads the resolved path by name after its check, so a link the student swaps in at that moment can change what is read (within the student's own home).
 - Without a recorded creation time, a project folder's identity is its inode alone, so a folder deleted and remade can inherit the old share; the event, language server and check sockets do not send that identity.
 - A clone or template refused at the project limit in a race leaves its folder on disk without a row.
 - Clone URLs of the form `https://user@host` are refused, because any user name may be a token (SPEC.md section 7.6).
+- A diff reply is capped at two side limits plus 64 KiB counted after JSON escaping, so two near-limit sides full of quotes or newlines can still be refused.
+- The terminals exit record's time is read by path after its bounded read, so a swap in between gives another file's time.
 - Undo history is lost when an editor remounts, and a layout change saved as the page closes can come back after a reload if the browser drops the reply (not seen in Chrome).
 - A PDF, audio or video file over 50 MB is offered as a download, because file reads have no Range support and a player cannot seek past what it has loaded; CSV view is read-only up to 1,000 rows and 200 columns.
 - Screen-reader mode is off by default, because xterm.js then drops text that arrives without a key press, such as dictation.
@@ -164,6 +168,8 @@ that is not a gap in something built goes in a GitHub issue instead.
 - The shared Checkbox's unavailable look is faint in both themes, and a course profile change picked up on window focus can remove the focused control.
 - Audit has no date-range or result filter (both need an API change), and each course card asks for its own member and live help counts.
 - `useFocusFirstError` does not blur before focusing, unlike `focusField`.
+- After the upload Replace toast closes, focus is on the page body.
+- On narrow panes the usage tables are restyled as blocks, which some screen readers may not read as tables.
 
 ### Infrastructure, packaging and backups
 
@@ -198,3 +204,5 @@ that is not a gap in something built goes in a GitHub issue instead.
 - The build script for `design/mockups/portikus-console.css` is not committed, and `design/system/components/index.d.ts` still declares the deleted `DialogTrigger`.
 - `projects.state` and `projects.source` are typed as strings in the database schema, and the Vite dev proxy in `apps/web/vite.config.ts` lacks `/mcp`, `/openapi.json` and `/.well-known/portikus-preflight/*`.
 - Dozens of API test files build their own server instead of `useApiWorld`, and `apps/api/src/site/signin.ts` swallows `OidcError` without a log line.
+- CI's change classifier lists by hand the infra files the app jobs read, so a new one must be added there.
+- `apps/workspace-agent/src/chat/codex/host.ts` is over 800 lines.

@@ -130,6 +130,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
 	for (const c of provider.calls) c.reject(new Error("test over"));
+	// An aborted fetch can leave an idle replacement socket until its keep-alive expires.
+	app.server.closeAllConnections();
 	await app.close();
 });
 

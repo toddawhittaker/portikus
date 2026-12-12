@@ -58,11 +58,15 @@ function segments(path: string): string[] {
  * `noLinks`, any link at all answers as missing, and so does a final
  * regular file with more than one link, which could be an alias of a hidden
  * file (SPEC.md §24.6). Handles opened on the way close with the project.
+ * With `absentBelowMissing`, a folder missing partway down means the target
+ * is absent: `info` is null and `rel` is the whole path. Nothing below a
+ * missing folder is looked at, and a `..` after it is refused, so a missing
+ * folder never leads anywhere else.
  */
 export async function locate(
 	project: OpenProject,
 	relPath: string,
-	options: { follow: boolean; noLinks?: boolean },
+	options: { follow: boolean; noLinks?: boolean; absentBelowMissing?: boolean },
 ): Promise<Located> {
 	if (relPath !== "" && !ProjectPath.safeParse(relPath).success) throw invalid();
 	return walkTo(new Walk(project, segments(relPath)), options);
@@ -87,7 +91,7 @@ export async function locateFrom(
 
 async function walkTo(
 	walk: Walk,
-	options: { follow: boolean; noLinks?: boolean },
+	options: { follow: boolean; noLinks?: boolean; absentBelowMissing?: boolean },
 ): Promise<Located> {
 	for (let name = walk.next(); name !== undefined; name = walk.next()) {
 		if (name === "..") {
@@ -100,7 +104,10 @@ async function walkTo(
 		});
 		const found = { parent: walk.current, name, rel: walk.relOf(name), info };
 		if (info === null) {
-			if (!last) throw notFound();
+			if (!last) {
+				if (!options.absentBelowMissing) throw notFound();
+				return { ...found, rel: walk.relBelow(name) };
+			}
 			return found;
 		}
 		if (info.isSymbolicLink()) {
@@ -153,6 +160,16 @@ class Walk {
 
 	relOf(name: string): string {
 		return [...this.walked, name].filter((part) => part !== "").join("/");
+	}
+
+	/**
+	 * The path of a missing folder with the names still to go after it. A
+	 * `..` among them could climb out of what was never walked, so it is
+	 * refused.
+	 */
+	relBelow(name: string): string {
+		if (this.pending.includes("..")) throw leaves();
+		return [...this.walked, name, ...this.pending].join("/");
 	}
 
 	/** Step into a folder found by the walk. */

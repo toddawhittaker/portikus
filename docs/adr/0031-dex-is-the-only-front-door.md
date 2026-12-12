@@ -1,6 +1,6 @@
 # 0031. Dex is the only sign-in front door, with a local administrator made at install
 
-- **Status**: Accepted (Todd, 2026-09-25); built by Epic 14.2 (issue #537). Supersedes in part ADR 0008 and ADR 0023 (Dex is every site's only provider) and the first-administrator part of ADR 0028; its consequence about managing Dex connectors is amended by ADR 0059
+- **Status**: Accepted (Todd, 2026-09-25); built by Epic 14.2 (issue #537). Supersedes in part ADR 0008 and ADR 0023 (Dex is every site's only provider) and the first-administrator part of ADR 0028; its consequence about managing Dex connectors is amended by ADR 0059, and its consequence that the local administrator is password-only is superseded by ADR 0048
 - **Date**: 2026-09-25; amended the same day after the Epic 14.2 brief's open questions (Entra through the `oidc` connector; administrator-set passwords must be changed)
 - **References**: SPEC.md sections 5.1, 5.2 and 24.11; docs/archive/epics/EPIC-14.md
   rulings 1 to 3, 6, 13 and 15 to 18; SPEC.md section
@@ -91,3 +91,5 @@ working throughout, which is the way back from a bad trial.
 Dex accounts are keyed by the logical issuer `urn:portikus:dex` and the
 Dex subject, not by Dex's URL, so an address move keeps every account
 (migration 0044 moves existing rows; SPEC.md section 5.1).
+
+**Superseded in part 2026-12-11 by ADR 0048:** the consequence that the local administrator is a password-only account no longer holds. Portikus builds the second factor itself, so a Dex local-password account, the local administrator included, is asked for a time-based code, a passkey or a recovery code after Dex accepts the password (SPEC.md section 5.3). Accounts that sign in through an institution's provider still rely on that provider's second factor.

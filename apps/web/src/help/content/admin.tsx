@@ -146,13 +146,30 @@ export const ADMIN_HELP: HelpPart = {
 			id: "admin-guard",
 			title: "The resource guard",
 			body: (
-				<p>
-					Portikus slows a workspace that keeps its CPUs busy for a long time, and flags
-					one that uses a lot of memory. A memory flag slows nothing. Set the thresholds
-					on <strong>Settings</strong>, and change them for one workspace with{" "}
-					<strong>Guard settings</strong> in its panel. Throttled and flagged workspaces
-					are listed on <strong>Health</strong>.
-				</p>
+				<>
+					<p>
+						Portikus slows a workspace that keeps its CPUs busy for a long time, and
+						flags one that uses a lot of memory. A memory flag slows nothing. Set the
+						thresholds on <strong>Settings</strong>, and change them for one workspace
+						with <strong>Guard settings</strong> in its panel. Throttled and flagged
+						workspaces are listed on <strong>Health</strong>.
+					</p>
+					<p>
+						Use is averaged over the <strong>Measuring period</strong> (30 minutes
+						unless you change it), so a short burst such as a build barely counts.{" "}
+						<strong>Heavy CPU use</strong> (80%) is the average that slows a workspace,
+						and <strong>Speed while slowed</strong> (25%) is the share of its CPUs a
+						slowed workspace keeps. <strong>High memory</strong> (90%) is the average
+						that flags one. Setting Heavy CPU use or High memory to 100 turns slowing or
+						flagging off. Under <strong>Advanced rules</strong>,{" "}
+						<strong>Quiet time</strong> (5 minutes) and{" "}
+						<strong>Quiet means under</strong> (10% CPU; 0 turns the automatic return
+						off) decide when a slowed workspace gets full speed back, and{" "}
+						<strong>Slowdowns before a hold</strong> (3; 0 turns holds off) within the{" "}
+						<strong>Hold period</strong> (24 hours) keep a repeat case slowed even
+						through a restart. Save with <strong>Save resource guard</strong>.
+					</p>
+				</>
 			),
 		},
 		{
@@ -251,6 +268,20 @@ export const ADMIN_HELP: HelpPart = {
 						only their owner can see them, and backups keep them until each backup
 						expires. The monthly token cap stops the assistant for the rest of the month
 						once it is reached.
+					</p>
+					<p>
+						<strong>Alert explanations</strong> can add a short explanation to a new
+						warning or error alert, under the label "Explanation written by AI. It can
+						be wrong." It is off until you turn on <strong>Explain alerts</strong>, and
+						it is the one time Portikus calls the model when nobody asked, so read the
+						privacy notice first. It writes only while the assistant is on and its
+						notice is accepted. <strong>Most explanations a day</strong> (0 to 100,
+						default 5, counted by UTC day) caps it, and it writes at most one for each
+						alert title an hour.{" "}
+						<strong>Add explanations to email and Pushover alerts</strong> is off by
+						default; those two wait up to a minute for the explanation, and webhook,
+						ntfy and Teams alerts never carry it. Email and Pushover leave your site, so
+						turn that on only if your recipients may see text drawn from your logs.
 					</p>
 					<p>
 						<strong>Coding agent keys</strong>, at the end of the page, pay for
@@ -595,8 +626,10 @@ export const ADMIN_HELP: HelpPart = {
 						it. Students see a change when they next load the page or return to the
 						window. Languages marked <strong>Coming later</strong> cannot be ticked yet.
 						HTML, CSS and JSON always have code help, because it runs in the student's
-						browser. Course interfaces do not change this, and each change is written to
-						the audit log. If a student's browser cannot read the settings, voice input
+						browser. <strong>Allow voice input</strong>, below the languages, turns the
+						microphone on or off for every student, in terminals, files and chats.
+						Course interfaces do not change this, and each change is written to the
+						audit log. If a student's browser cannot read the settings, voice input
 						stays hidden, because the browser cannot know whether you left it on.
 					</p>
 					<p>
@@ -605,10 +638,10 @@ export const ADMIN_HELP: HelpPart = {
 						it: 1 to 120, 24 unless you change it. Saving asks for your second-factor
 						code, unless you confirmed one in the last 30 minutes. Once a day, Portikus
 						emails each student who is past the period, about 30 days before deleting
-						them, with the date and a link to the <strong>Course closed</strong> page
-						where they download their projects. It deletes them only if the mail server
-						accepted that email, at least 30 days have passed and they are still past
-						due. With account email off, no mail server, no address, or a refused
+						them, with the date and a link to the <strong>Your course has ended</strong>{" "}
+						page where they download their projects. It deletes them only if the mail
+						server accepted that email, at least 30 days have passed and they are still
+						past due. With account email off, no mail server, no address, or a refused
 						message, nothing is recorded and the student is kept; it tries again the
 						next day. Students in an open course, instructors, administrators, accounts
 						with no course and accounts with a hold are never deleted. Joining an open
@@ -737,11 +770,12 @@ export const ADMIN_HELP: HelpPart = {
 				<>
 					<p>
 						The <strong>Root shell</strong> tab opens a root shell on the server, in
-						panes you can split and drag like workspace terminals. Nothing you type or
-						see is recorded; opening and closing each shell is audited. Closing a pane,
-						reloading the page or leaving the admin area ends its shell. Signing out,
-						losing the administrator role or a disabled account ends every shell at
-						once, including programs it left running.
+						panes you can split and drag like workspace terminals. Every shell you open
+						asks for your second factor first, even if you confirmed one a moment ago.
+						Nothing you type or see is recorded; opening and closing each shell is
+						audited. Closing a pane, reloading the page or leaving the admin area ends
+						its shell. Signing out, losing the administrator role or a disabled account
+						ends every shell at once, including programs it left running.
 					</p>
 					<p>
 						Restarting Portikus ends every root shell, so run{" "}

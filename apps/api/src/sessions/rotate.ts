@@ -199,6 +199,22 @@ export function whenReplaced(token: string, run: () => void): () => void {
 }
 
 /**
+ * For tests only: the ID of every session this process still remembers as
+ * replaced, followed, waited on or queued. Read-only; a test fixture that
+ * reuses session IDs checks that none of its sessions are left here.
+ */
+export function rememberedSessionIdsForTests(): string[] {
+	return [
+		...[...byOldToken.keys()].map(hashSessionToken),
+		...[...replacedAt.keys()].map(hashSessionToken),
+		...[...onReplaced.keys()].map(hashSessionToken),
+		...byCurrentId.keys(),
+		...[...byCurrentId.values()].map((lineage) => lineage.firstId),
+		...queued.keys(),
+	];
+}
+
+/**
  * A key for in-memory state tied to one session that stays the same when
  * the session gets a new ID, such as a passkey challenge or a try count.
  */

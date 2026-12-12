@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-09-21.
+Accepted, 2026-09-21. Decisions 1 and 2 are superseded: decision 1 by ADR 0085 (previews on a registrable domain of their own are supported) and decision 2 by ADR 0088 (Caddy dials only the API's relay; the upstream header no longer routes).
 
 ## Context
 
@@ -44,3 +44,9 @@ by threat-model tests in this epic. The upstream lookup costs one
 subrequest per request and WebSocket upgrade, which the design already
 requires for authorization. Media-course applications that need camera
 or microphone use Open in new tab.
+
+## Update, 2026-12-11
+
+Decision 1 no longer holds. ADR 0085 (Epic 76) supports a preview suffix that is a registrable domain of its own, with a partitioned cookie when the embedded bootstrap is cross-site, and an internet-facing install should use it; the same-site shape stays supported for installs that cannot issue a second domain (BROWSER-HANDLING.md section 7).
+
+Decision 2 no longer holds as written. Since ADR 0088 (Epic 94) the authorization answer names a loopback relay in `X-Portikus-Relay`, and Caddy dials only that relay. `X-Portikus-Upstream` is still returned, but only drives the redirect rewrite and the TLS server name; Caddy never dials it (BROWSER-HANDLING.md section 10). Decision 3 is not affected by these records.

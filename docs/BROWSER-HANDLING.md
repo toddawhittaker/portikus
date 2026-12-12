@@ -25,8 +25,8 @@ The implementation must follow these decisions unless a later architecture decis
 | Student application preview | Authenticated hostname-based HTTP/WebSocket proxy rendered in an iframe or separate browser tab |
 | Rendering location | The student's browser; no server-side browser is involved |
 | Preview routing | One origin per workspace/port using a wildcard preview namespace, named by the workspace label from `SPEC.md` Epic 8 |
-| Edge | Caddy terminates TLS, performs an authorization subrequest, and carries preview traffic |
-| Control plane | Fastify issues preview grants and answers authorization questions; it does not carry arbitrary student application bodies |
+| Edge | Caddy terminates TLS, performs an authorization subrequest, and sends preview traffic to the API's loopback relay |
+| Control plane | Fastify issues preview grants, answers authorization questions, and runs a loopback relay that carries every preview stream to the workspace as plain TCP, without parsing application bytes (ADR 0088) |
 | Main session cookie | Host-only `__Host-` cookie on the exact Portikus application hostname |
 | Preview authorization | Short-lived, single-use bootstrap ticket exchanged for a host-only preview session cookie that lives as long as the main Portikus session |
 | Same-domain deployment | Supported baseline using `portikus.school.edu` and `*.preview.portikus.school.edu` |
@@ -154,7 +154,7 @@ Top-level preview tabs may use an unpartitioned host-only cookie. The embedded a
 
 Added by Epic 76 (ADR 0085): this mode is supported. The cookie is chosen from the request's `Sec-Fetch-Site`: a cross-site embedded bootstrap gets `SameSite=None; Partitioned`, and every other case keeps `SameSite=Strict`. A refused cookie shows "Preview blocked by your browser" with **Open in new tab**. Real Safari is expected to take that fallback and has not been tried; STATUS.md keeps it as an open item.
 
-The embedded preview tells a blocked cookie from an ended session by timing. A session revoked, or a user signed out, within 60 seconds of the embedded preview opening shows "Preview blocked by your browser" instead of the sign-in page. A cookie the browser blocks after those 60 seconds, for example when the frame is reloaded later, shows the sign-in page.
+The embedded preview tells a blocked cookie from an ended session by what the request carries, not by timing alone. The API remembers each embedded bootstrap for 60 seconds, keyed on the preview host and a random code `b` that the Portikus page puts on the bootstrap fetch and the frame address (SPEC.md section 14.6). A framed request (`Sec-Fetch-Dest: iframe`) with no preview cookie at all, whose host and `b` match a remembered bootstrap, is shown "Preview blocked by your browser" with **Open in new tab**. A session that really ended still sends its revoked cookie and keeps "Preview session ended". Any request without a matching host and code, or after the 60 seconds, for example when the frame is reloaded later, gets the plain "Preview needs a Portikus sign-in" page.
 
 Added by the 2026-12 security review (#2466): an internet-facing production install puts previews on a registrable domain separate from the application's and used for nothing else, and setup warns when it is not. The same-site layout of section 7.1 stays supported for installs that cannot issue a second domain.
 
@@ -312,7 +312,7 @@ The preview session must:
 - be revocable independently of the main Portikus session (reset preview data, workspace deletion); and
 - contain no username, internal address, or provider token.
 
-Added by the 2026-12 security review (#2423): "immediately" above covers new requests and a helper's streams, which close within 2 seconds through the session-tracked bridge (section 10). A student's own preview connections to their own app are not re-checked once open; they end when the page closes.
+Added by the 2026-12 security review (#2423): "immediately" above covers new requests and a helper's streams, which close within 2 seconds through the session-tracked bridge (section 10). Since Epic 94 (ADR 0088) a student's own preview streams are re-checked too, through the same relay (section 10).
 
 Added by Epic 84 (ADR 0086): a helper's streams run through a loopback relay in the API that ending live help, a preview reset or a failed once-a-second re-check closes, with its sockets (section 10).
 
@@ -372,7 +372,7 @@ that matches no live session is never kept. One preview session may make
 2,000 authorized requests per 10 seconds; past that it gets a 429 "Too many
 requests" page with `Retry-After` (SPEC.md section 24.7).
 
-Added by the 2026-12 security review (#2423): the authorization answer says whether the viewer is the owner or a helper (live help, instructors). A helper's traffic, both requests and WebSocket upgrades, is always routed through the session-tracked bridge (`apps/api/src/preview/bridge.ts`), which tracks helper connections by preview session and closes only those, within 2 seconds, when that access ends; other authorized streams to the same port stay open. A student's own preview streams are not cut once open: development servers such as Vite reload the whole page when their socket drops, and cutting them on a timer would interrupt the student's work while protecting the owner only from their own data.
+Added by the 2026-12 security review (#2423): the authorization answer says whether the viewer is the owner or a helper (live help, instructors). A helper's traffic, both requests and WebSocket upgrades, is always routed through the session-tracked bridge (`apps/api/src/preview/bridge.ts`), which tracks helper connections by preview session and closes only those, within 2 seconds, when that access ends; other authorized streams to the same port stay open. Changed by Epic 94 (ADR 0088): the owner's streams go through the relay as well and close when the owner's access ends (signed out, disabled, gated, or the workspace stopped). A check that cannot be made leaves an owner's streams open, because development servers such as Vite reload the whole page when their socket drops.
 
 Added by Epic 84 (ADR 0086): how the edge and the API split this work. The session-tracked bridge for a helper is a loopback relay in the API, not the workspace agent's bridge path.
 
@@ -399,7 +399,7 @@ The data plane must support:
 - long requests under a configurable development timeout; and
 - backpressure without buffering an entire response in the control plane.
 
-Added by Epic 84: the limits are Caddy role defaults, not settings. A request body to the app or the bridge is capped at 100 MB (`caddy_preview_max_body`) and answered 413 past it; an upstream that sends no response headers within 2 minutes (`caddy_preview_response_header_timeout`) is answered 504. A stream already begun, such as server-sent events or HMR, is not cut. Changed by Epic 94 (ADR 0088): the API counts the preview connections open now through its relays, WebSockets and event streams included for as long as they stay open, released when either side closes or the dial to the workspace fails. One workspace may have 512 open across all its ports, sessions and viewers, and the whole gateway 2,048. Past either, `/preview/authorize` answers 503 with a "Too many open connections" page and `Retry-After: 5`, and the relay refuses the connection, which Caddy answers 502. Live reload is unaffected below the limit. Caddy keeps no stream count of its own. A refusal is logged at most once a minute per workspace, with the workspace and the limit only.
+Added by Epic 84: the limits are Caddy role defaults, not settings. A request body to the app or the bridge is capped at 100 MB (`caddy_preview_max_body`) and answered 413 past it; an upstream that sends no response headers within 2 minutes (`caddy_preview_response_header_timeout`) is answered 504. A stream already begun, such as server-sent events or HMR, is not cut. Changed by Epic 94 (ADR 0088): the API counts the preview connections open now through its relays, WebSockets and event streams included for as long as they stay open, released when either side closes or the dial to the workspace fails. One workspace may have 512 open across all its ports, sessions and viewers, and the whole gateway 2,048. Each workspace also has a floor of 32 that the gateway limit never refuses, so the gateway's count can pass 2,048 by at most 32 for each workspace with connections open, and four workspaces at 512 cannot lock every other student out. Past either limit, `/preview/authorize` answers 503 with a "Too many open connections" page and `Retry-After: 5`, and the relay refuses the connection, which Caddy answers 502. Live reload is unaffected below the limit. Caddy keeps no stream count of its own. A refusal is logged at most once a minute per workspace, with the workspace and the limit only.
 
 ## 11. Reaching services inside the workspace
 
@@ -415,7 +415,7 @@ The loopback forward must:
 - close when the preview grant, the workspace, or the loopback listener goes away; and
 - be invisible to the student except as the preview working.
 
-Services already bound to `0.0.0.0` or the workspace interface are reached directly. Do not route preview bodies through the Fastify control-plane process to solve loopback reachability.
+Services already bound to `0.0.0.0` or the workspace interface are reached directly. The API's relay is not a solution to loopback reachability: it dials the same workspace-reachable address the gateway would, which for a loopback-only server is the agent's forward.
 
 Listener discovery must record at least:
 
@@ -432,7 +432,7 @@ type ListeningService = {
 };
 ```
 
-`protocolHint` is `https` when the agent's one TLS handshake with a student listener (port 1024 or above, certificate checks off, one-second timeout) completes; otherwise it keeps the label from the port number. The agent makes that handshake only the first time a preview of the port is requested, never during discovery, and caches the answer by socket inode. A failed or unsettled probe is not retried for 30 seconds; the port keeps its guessed protocol meanwhile. For an `https` listener the gateway speaks TLS to the upstream, with certificate checks off on that hop only, from a scheme header the registry sets (SPEC.md section 14.5, ADR 0041); section 16.3 still holds.
+`protocolHint` is `https` when the agent's probe of a student listener (port 1024 or above) settles on TLS; otherwise it keeps the label from the port number. The probe asks in plain HTTP first (two seconds), and only when the answer is not an HTTP status line, or is a 400, tries one TLS handshake (one second, certificate checks off). The API waits 3.5 seconds for the whole probe. The agent probes only the first time a preview of the port is requested, never during discovery, and caches the answer by socket inode. A failed or unsettled probe is not retried for 30 seconds; the port keeps its guessed protocol meanwhile. For an `https` listener the gateway speaks TLS to the upstream, with certificate checks off on that hop only, from a scheme header the registry sets (SPEC.md section 14.5, ADR 0041); section 16.3 still holds.
 
 `forwarded` means the service is loopback-only and a loopback forward is open for it. If a forward cannot be opened (the port is denied, or the agent cannot bind the interface), the UI must not simply fail; it explains what happened and offers the next action.
 

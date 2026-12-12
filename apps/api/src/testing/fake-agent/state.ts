@@ -371,6 +371,8 @@ export function createFakeAgentState(token: string) {
 	const reinstallNotes = new Map<string, { packages: string[]; missing: string[] }>();
 
 	return {
+		perKey,
+		perKeyFiles,
 		token,
 		flags,
 		terminals,

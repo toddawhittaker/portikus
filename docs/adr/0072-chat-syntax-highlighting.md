@@ -36,7 +36,7 @@ draws it must not turn it into markup.
    only that shape and rebuilds it as React text and spans; anything else
    draws the block plain.
 5. **Colours are CSS custom properties.** Seven token colours are set with
-   `light-dark()` in `chat.css`, each meeting 4.5:1 on the code background
+   `light-dark()` in `highlight.css`, each meeting 4.5:1 on the code background
    and on both diff backgrounds in both themes (SPEC.md section 25.8).
    Colour only decorates: the language is named in text, and a diff line
    keeps its `+` or `-` mark.
@@ -65,3 +65,5 @@ draws it must not turn it into markup.
   comment, a multi-line string) is coloured only on the line where it
   starts to be recognisable.
 - A diff is coloured only where its caller passes the file's path.
+
+**Amended 2026-12-11:** the token colours live in `apps/web/src/chat/highlight.css`, not `chat.css`.

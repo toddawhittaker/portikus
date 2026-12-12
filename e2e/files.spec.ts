@@ -358,6 +358,11 @@ test.describe("file tree", () => {
 		await expect
 			.poll(async () => readSeededFile(student.workspaceId, project.slug, "README.md"))
 			.toBe("# replaced\n");
+		// Choosing Replace answers the question: the toast closes and offers it no more.
+		await expect(page.getByTestId("upload-replace")).toHaveCount(0);
+		await expect(
+			toast(page, "Something with that name already exists here"),
+		).toHaveCount(0);
 	});
 
 	/** SPEC.md §11.2: several rows at once. */

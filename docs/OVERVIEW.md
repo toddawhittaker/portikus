@@ -9,8 +9,8 @@ server, follow `docs/INSTALL.md`.
 ## Current state
 
 `docs/STATUS.md` holds a one-sentence summary of each epic and the open
-items. Epics 0 through 93, ending with security batch 9 of the December
-2026 reviews, have landed on `main`. Portikus installs on a Debian 13 server with
+items. Epics 0 through 95, ending with fix batch 95, have landed on
+`main`. Portikus installs on a Debian 13 server with
 `apt install portikus` (`docs/INSTALL.md`), and lab VM 140 is the test
 target until it becomes the production install (`docs/OPERATIONS.md`,
 "The lab VM").
@@ -37,8 +37,10 @@ Components, each a separate trust zone (SPEC.md section 24.1):
   control-plane restart, so they live in the database, never in memory.
   It is a reconcile loop over PostgreSQL (ADR 0006); a job queue was
   deferred until a job needs its retries. STACK.md section 7.
-- **Workspace controller** (`apps/workspace-controller`): the only process
-  that talks to Incus. STACK.md section 9.
+- **Workspace controller** (`apps/workspace-controller`): the only
+  Portikus service that talks to Incus; the API never calls it, the worker
+  does. A few root jobs and units (image builds, backups, the egress DNS
+  unit) run the `incus` command themselves. STACK.md section 9.
 - **Workspace agent** (`apps/workspace-agent`): runs inside each user
   container. PTYs, filesystem watching, file operations, Git status, port
   discovery. It is not a coding agent. SPEC.md section 2.6, STACK.md
@@ -69,9 +71,12 @@ terminals inside the workspace, on the same files the UI shows.
   Git status is real Git status. SPEC.md sections 12.2, 12.5, 15.
 - **Persistent data, ephemeral processes.** Files, Git, dotfiles, Docker
   state, and UI layout survive a stop. Processes do not. A workspace stops
-  10 minutes after the last browser disconnects. Terminal processes outlive
-  the WebSocket during that grace period (tmux). No CRIU, no hibernation.
-  SPEC.md section 6.
+  after a grace period (10 minutes by default; an administrator can change
+  it for the platform or for one user, and 0 turns it off) once the last
+  browser disconnects. A separate idle stop (60 minutes by default) stops
+  one that has seen no activity even with a browser still connected.
+  Terminal processes outlive the WebSocket during the grace period (tmux).
+  No CRIU, no hibernation. SPEC.md section 6 (6.4 for the timers).
 - **Infrastructure is cattle.** VM, Incus config, images, and services are
   rebuildable from automation under `infra/`. User data is not cattle and
   lives on separate volumes. SPEC.md section 21, STACK.md Part II.
@@ -79,8 +84,9 @@ terminals inside the workspace, on the same files the UI shows.
   provider, preview routing, recovery storage, and agent launch definitions
   each sit behind an interface. P0 implements only an Incus provider.
   SPEC.md section 25.7, STACK.md section 32.
-- **Server-side authorization only**, denied by default. HTTP APIs carry an
-  OpenAPI schema generated from Zod. Live events go over WebSocket.
+- **Server-side authorization only**, denied by default. Zod contracts
+  validate input, and the OpenAPI document at `/openapi.json` describes the
+  operations an API key may run (ADR 0077). Live events go over WebSocket.
   SPEC.md sections 5.2, 27; STACK.md section 5.
 - **Errors in user terms first**, technical detail kept for admins.
   SPEC.md section 28.

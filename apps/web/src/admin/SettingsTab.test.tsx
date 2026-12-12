@@ -568,6 +568,17 @@ describe("Student tools", () => {
 		);
 	});
 
+	// SPEC.md section 25.10: voice input works in terminals, files and the chat box.
+	test("the voice switch says where students can dictate, chat included", async () => {
+		stubSettings();
+		await openSettings();
+		const description = screen
+			.getByRole("checkbox", { name: "Allow voice input" })
+			.getAttribute("aria-describedby");
+		const text = document.getElementById(description ?? "")?.textContent ?? "";
+		expect(text).toContain("terminals, files and the chat box");
+	});
+
 	test("a voice-only save leaves code help alone", async () => {
 		const writes = stubSettings();
 		await openSettings();

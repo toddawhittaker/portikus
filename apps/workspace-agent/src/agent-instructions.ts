@@ -7,8 +7,11 @@
  */
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, unlink } from "node:fs/promises";
+import { type FileHandle, lstat, open, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { MAX_EDITOR_FILE_BYTES } from "@portikus/contracts";
+import { type BoundedRead, readBounded } from "./bounded-read.js";
+import { errorCode } from "./errors.js";
 
 /** Codex's global instructions file, relative to the home folder. */
 export const CODEX_INSTRUCTIONS = ".codex/AGENTS.md";
@@ -28,27 +31,57 @@ const PAST_TEMPLATE_HASHES: readonly string[] = [
 	"d1a0de6225863daf3555d18c40511eeb926fce732d61523d47849cbc9e1349bf",
 ];
 
-/** Read a regular file without following a symbolic link; null if absent or not plain. */
+/**
+ * Read a regular file without following a symbolic link. Null if it is absent,
+ * not a plain file (a pipe, a device, a link, a folder), or larger than an
+ * instruction file can be: the home folder is the student's, and none of
+ * these may block the agent's start or fill its memory (SPEC.md §24.2).
+ */
 async function readPlainFile(path: string): Promise<string | null> {
-	let handle: Awaited<ReturnType<typeof open>>;
+	let read: BoundedRead;
 	try {
-		handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+		read = await readBounded(path, MAX_EDITOR_FILE_BYTES, { noFollow: true });
 	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		if (code === "ENOENT" || code === "ELOOP") return null;
+		if (errorCode(error) === "ENOENT") return null;
+		throw error;
+	}
+	return read.status === "ok" ? read.bytes.toString("utf8") : null;
+}
+
+/** Unlink only if the path is still a regular file, never a link; false when it was skipped. */
+async function unlinkPlainFile(path: string): Promise<boolean> {
+	if (!(await lstat(path)).isFile()) return false;
+	await unlink(path);
+	return true;
+}
+
+/**
+ * Replace a regular file's text. False, with nothing written, if the file
+ * was swapped for a pipe, a device or a link since it was read: O_NOFOLLOW
+ * refuses a link, and O_NONBLOCK keeps a pipe from holding the open or the
+ * write (SPEC.md §24.2). Truncation waits until the open handle is known
+ * to be a regular file.
+ */
+async function rewritePlainFile(path: string, text: string): Promise<boolean> {
+	let handle: FileHandle;
+	try {
+		handle = await open(
+			path,
+			constants.O_WRONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+		);
+	} catch (error) {
+		// A link, or a pipe with no reader.
+		if (errorCode(error) === "ELOOP" || errorCode(error) === "ENXIO") return false;
 		throw error;
 	}
 	try {
-		if (!(await handle.stat()).isFile()) return null;
-		return await handle.readFile("utf8");
+		if (!(await handle.stat()).isFile()) return false;
+		await handle.truncate(0);
+		await handle.writeFile(text);
+		return true;
 	} finally {
 		await handle.close();
 	}
-}
-
-/** Unlink only if the path is still a regular file, never a link. */
-async function unlinkPlainFile(path: string): Promise<void> {
-	if ((await lstat(path)).isFile()) await unlink(path);
 }
 
 /**
@@ -66,8 +99,7 @@ export async function returnHomeInstructions(
 	if (codexText !== null) {
 		const hash = createHash("sha256").update(codexText).digest("hex");
 		if (pastHashes.includes(hash)) {
-			await unlinkPlainFile(codex);
-			changed.push(CODEX_INSTRUCTIONS);
+			if (await unlinkPlainFile(codex)) changed.push(CODEX_INSTRUCTIONS);
 		}
 	}
 
@@ -87,21 +119,11 @@ export async function returnHomeInstructions(
 		const kept = lines.filter((line) => line !== CLAUDE_IMPORT_LINE);
 		if (kept.length !== lines.length) {
 			const rest = kept.join("\n");
-			if (rest.trim() === "") {
-				await unlinkPlainFile(claude);
-			} else {
-				// O_NOFOLLOW: the file was swapped for a link since the read.
-				const handle = await open(
-					claude,
-					constants.O_WRONLY | constants.O_TRUNC | constants.O_NOFOLLOW,
-				);
-				try {
-					await handle.writeFile(rest);
-				} finally {
-					await handle.close();
-				}
-			}
-			changed.push(CLAUDE_INSTRUCTIONS);
+			const done =
+				rest.trim() === ""
+					? await unlinkPlainFile(claude)
+					: await rewritePlainFile(claude, rest);
+			if (done) changed.push(CLAUDE_INSTRUCTIONS);
 		}
 	}
 	return changed;
