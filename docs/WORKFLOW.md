@@ -531,6 +531,13 @@ step 8).
   lines covered. The lcov report is uploaded as the `coverage-lcov`
   artifact and kept for three days. `make check` runs `pnpm test:coverage`,
   so a local check catches the same floor failure.
+  A file is test-only if it is a test (`*.test.*`), sits in a `testing/`,
+  `test-support/` or `test-fixtures/` folder, or is named `testing.*`,
+  `*-testing.*`, `fake-*` or `test-*`. `testOnlyFiles` in `vitest.config.ts`
+  lists these patterns, keeps those files out of the coverage count, and
+  `biome.json` repeats them; `scripts/test-only-files.test.ts` fails if the
+  two differ. Name a new helper, double or fixture to match, or it counts as
+  product code.
 - **Browser end-to-end tests**: `pnpm test:e2e` with Playwright, split
   across seven parallel jobs, each with its own database service.
   `scripts/e2e-shard-list.mjs` packs the spec files into shards by the
