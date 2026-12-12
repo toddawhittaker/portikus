@@ -1,5 +1,4 @@
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import type { WebSocket } from "@fastify/websocket";
 import {
 	type AgentTerminalsExit,
@@ -12,6 +11,7 @@ import { errorMessage } from "@portikus/observability";
 import type { FastifyBaseLogger } from "fastify";
 import { type IPty, spawn } from "node-pty";
 import { type Hold, holdWhileBackedUp } from "./backpressure.js";
+import { readBounded } from "./bounded-read.js";
 import { type PaneWatcher, watchPanes } from "./cwd.js";
 import { AgentFailure } from "./errors.js";
 import { studentEnv } from "./student-env.js";
@@ -91,6 +91,9 @@ export interface AttachOptions {
 /** Where the terminals unit records how it last stopped (SPEC.md §9.7). */
 const TERMINALS_EXIT_PATH = "/run/portikus-terminals/last-exit";
 
+/** The longest plain result word, one byte shorter than a record that may go on. */
+const TERMINALS_EXIT_MAX_BYTES = 63;
+
 /**
  * The terminals unit's last stop: systemd's `$SERVICE_RESULT` and the time
  * the record was written. Null when there is none, as on older images. The
@@ -100,26 +103,18 @@ const TERMINALS_EXIT_PATH = "/run/portikus-terminals/last-exit";
 export async function readTerminalsExit(
 	path: string = TERMINALS_EXIT_PATH,
 ): Promise<AgentTerminalsExit["exit"]> {
-	let handle: Awaited<ReturnType<typeof open>> | undefined;
 	try {
-		// No symlink, no FIFO that blocks, and never more than a result word.
-		handle = await open(
-			path,
-			constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-		);
-		const info = await handle.stat();
-		if (!info.isFile()) return null;
-		const buffer = Buffer.alloc(64);
-		const { bytesRead } = await handle.read(buffer, 0, 64, 0);
-		// A full buffer means the record may go on: not a plain result word.
-		if (bytesRead === buffer.length) return null;
-		const result = buffer.subarray(0, bytesRead).toString("utf8").trim();
+		// No symlink, no FIFO that blocks, and never more than a result word:
+		// a record of 64 bytes or more may go on, so it is not one.
+		const read = await readBounded(path, TERMINALS_EXIT_MAX_BYTES, {
+			noFollow: true,
+		});
+		if (read.status !== "ok") return null;
+		const result = read.bytes.toString("utf8").trim();
 		if (!/^[a-z][a-z-]{0,62}$/.test(result)) return null;
-		return { result, at: info.mtime.toISOString() };
+		return { result, at: (await lstat(path)).mtime.toISOString() };
 	} catch {
 		return null;
-	} finally {
-		await handle?.close();
 	}
 }
 

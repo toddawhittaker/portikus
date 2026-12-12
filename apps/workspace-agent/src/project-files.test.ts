@@ -252,6 +252,79 @@ test.skipIf(!haveGit)(
 	},
 );
 
+/**
+ * Clone a repository whose README.md is replaced right after the clone by the
+ * given shell lines (a stand-in for whatever a student's repository holds), and
+ * report the name the clone suggests. package.json names it when the README
+ * cannot be used (SPEC.md §24.2).
+ */
+async function suggestedAfter(replaceReadme: string): Promise<string | undefined> {
+	const origin = await startOrigin({
+		"README.md": "# Readme Heading\n",
+		"package.json": JSON.stringify({ name: "todo-api" }),
+	});
+	const fakeBin = await mkdtemp(join(tmpdir(), "portikus-fakebin-"));
+	const realGit = (await run("sh", ["-c", "command -v git"])).stdout.trim();
+	// The last argument of a clone is the folder it lands in.
+	await writeFile(
+		join(fakeBin, "git"),
+		`#!/bin/sh\n'${realGit}' "$@" || exit $?\nfor arg in "$@"; do last="$arg"; done\ncase " $* " in *" clone "*) cd "$last" && { ${replaceReadme}; } ;; esac\nexit 0\n`,
+		{ mode: 0o755 },
+	);
+	const realPath = process.env.PATH;
+	process.env.PATH = `${fakeBin}:${realPath}`;
+	try {
+		const response = await post("/projects", {
+			slug: "named",
+			source: "clone",
+			url: origin.url,
+			gitInit: true,
+		});
+		expect(response.statusCode).toBe(201);
+		return response.json().suggestedName;
+	} finally {
+		process.env.PATH = realPath;
+		await rm(fakeBin, { recursive: true, force: true });
+		await origin.stop();
+	}
+}
+
+describe.skipIf(!haveGit)("the files that name a clone are read safely", () => {
+	test("a README within the size limit names the project", async () => {
+		expect(await suggestedAfter("true")).toBe("Readme Heading");
+	});
+
+	test("a README of exactly 64 KiB is still read", async () => {
+		const readme =
+			"{ printf '# Edge Heading\\n'; head -c 65521 /dev/zero | tr '\\0' a; } > README.md";
+		expect(await suggestedAfter(readme)).toBe("Edge Heading");
+	});
+
+	test("a README past 64 KiB is not read", async () => {
+		const readme =
+			"{ printf '# Big Heading\\n'; head -c 65523 /dev/zero | tr '\\0' a; } > README.md";
+		expect(await suggestedAfter(readme)).toBe("Todo Api");
+	});
+
+	test("a missing README falls through to package.json", async () => {
+		expect(await suggestedAfter("rm README.md")).toBe("Todo Api");
+	});
+
+	test("a named pipe for a README does not block and is not read", async () => {
+		expect(await suggestedAfter("rm README.md && mkfifo README.md")).toBe("Todo Api");
+	});
+
+	test("a symlinked README is not followed", async () => {
+		const replaceReadme =
+			"printf '# Linked Heading\\n' > linked.txt && rm README.md && ln -s linked.txt README.md";
+		expect(await suggestedAfter(replaceReadme)).toBe("Todo Api");
+	});
+
+	test("a folder named README.md is not read", async () => {
+		expect(await suggestedAfter("rm README.md && mkdir README.md")).toBe("Todo Api");
+	});
+});
+
 test("the exclude lines are added once", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "portikus-exclude-"));
 	await mkdir(join(dir, ".git", "info"), { recursive: true });
