@@ -3,6 +3,7 @@
  * §5.2, ADR 0057): files, Git changes and check results, polled every 10
  * seconds, with secrets filtered out and no way to write.
  */
+
 import {
 	type Browser,
 	type BrowserContext,
@@ -10,6 +11,7 @@ import {
 	type Page,
 	test,
 } from "@playwright/test";
+import { course } from "./course-profile-helpers";
 import {
 	createProject,
 	createSignedInUser,
@@ -88,17 +90,10 @@ async function sharedProject(
 		owner.userId,
 		`Shari ${tag}`,
 	]);
-	const [course] = await query<{ id: string }>(
-		`insert into lti_contexts (platform_issuer, context_id, title, platform_name)
-		 values ('e2e-share', $1, $2, 'E2E LMS') returning id`,
-		[`share-${tag}`, `Share ${tag}`],
-	);
-	if (!course) throw new Error("could not create the course");
-	await query(
-		`insert into lti_memberships (context_id, user_id, role, last_launch_at)
-		 values ($1, $2, 'instructor', now()), ($1, $3, 'student', now())`,
-		[course.id, teacher.userId, owner.userId],
-	);
+	const sharedCourse = await course({
+		instructors: [teacher.userId],
+		students: [owner.userId],
+	});
 
 	const project = await createProject(owner.workspaceId, { name: `Shared ${tag}` });
 	const files: Record<string, string | Buffer> = {
@@ -134,13 +129,13 @@ async function sharedProject(
 	expect(shared.ok()).toBe(true);
 
 	const page = await instructor.newPage();
-	await page.goto(`/course/${course.id}/shares/${project.id}`);
+	await page.goto(`/course/${sharedCourse.id}/shares/${project.id}`);
 	await expect(page.getByRole("heading", { level: 1, name: project.name })).toBeVisible(
 		{
 			timeout: 15_000,
 		},
 	);
-	return { instructor, student, owner, project, courseId: course.id, page };
+	return { instructor, student, owner, project, courseId: sharedCourse.id, page };
 }
 
 async function close(shared: Shared) {
