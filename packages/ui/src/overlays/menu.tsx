@@ -309,22 +309,32 @@ export function MenuSub({
 	const P = parts(React.useContext(MenuKindContext));
 	const [open, setOpen] = React.useState(false);
 	const trigger = React.useRef<HTMLDivElement | null>(null);
-	// Set by Escape and cleared when the pointer leaves the item: Radix reopens
-	// a submenu on any pointer move over its item, even one resting there.
+	// Set by Escape; cleared when the pointer leaves the item, or by a click or
+	// key on it. While set, hover cannot reopen the submenu: Radix reopens it on
+	// any pointer move over its item, even one resting there, and its 100 ms
+	// hover timer still fires when Escape came before the timer ran out.
 	const closedByEscape = React.useRef(false);
+	const clearEscape = () => {
+		closedByEscape.current = false;
+	};
 	return (
-		<P.Sub open={open} onOpenChange={setOpen}>
+		<P.Sub
+			open={open}
+			onOpenChange={(next) => {
+				if (!(next && closedByEscape.current)) setOpen(next);
+			}}
+		>
 			<P.SubTrigger
 				ref={trigger}
 				className={`${itemClass(false)} pk-menu-subtrigger`}
 				disabled={disabled}
 				data-testid={testId}
-				onPointerMove={(event) => {
-					if (closedByEscape.current) event.preventDefault();
+				onClick={clearEscape}
+				// The Escape that closed the submenu reaches the focused item too.
+				onKeyDown={(event) => {
+					if (event.key !== "Escape") clearEscape();
 				}}
-				onPointerLeave={() => {
-					closedByEscape.current = false;
-				}}
+				onPointerLeave={clearEscape}
 			>
 				<span className="pk-menu-item-label flex-1">{label}</span>
 				{/* Wrapped, so the menu's icon gutter still applies to this item. */}
