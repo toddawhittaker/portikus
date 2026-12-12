@@ -56,6 +56,12 @@ export function parseTimings(log) {
 	return timings;
 }
 
+/** Add `more` into `found`; a spec that ran in two shard jobs counts both times. */
+export function addTimings(found, more) {
+	for (const [file, seconds] of Object.entries(more))
+		found[file] = (found[file] ?? 0) + seconds;
+}
+
 /** Spec files the browser projects would run, relative to the test directory. */
 function listSpecFiles() {
 	const json = execFileSync(
@@ -98,7 +104,7 @@ function refresh(runId) {
 	const timingsOf = (jobs) => {
 		const found = {};
 		for (const job of jobs.filter((j) => j.name.startsWith(SHARD_PREFIX)))
-			Object.assign(
+			addTimings(
 				found,
 				parseTimings(gh("run", "view", "--job", String(job.databaseId), "--log")),
 			);

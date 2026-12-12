@@ -418,17 +418,19 @@ export function registerProjectRoutes(
 			// so it is answered at once and finished in the background.
 			const plan = await planProject(db, config, scope, reply, body);
 			if (!plan) return;
-			// Only a true retry joins (SPEC.md §7.3): the same name from another
-			// url or template is a different request.
+			// Only a true retry joins (SPEC.md §7.3): a request that differs in
+			// any field that changes the project is a different request.
 			const from = body.source === "template" ? body.template : plan.url;
-			return replyWithBackgroundCreate(
-				db,
-				request,
-				reply,
-				scope,
-				plan,
-				`create:${body.source}:${from}:${plan.slug}`,
-			);
+			const key = JSON.stringify([
+				"create",
+				body.source,
+				from,
+				plan.slug,
+				body.name,
+				body.gitInit,
+				body.nameFromRepository ?? false,
+			]);
+			return replyWithBackgroundCreate(db, request, reply, scope, plan, key);
 		},
 	);
 

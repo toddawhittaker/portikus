@@ -1512,6 +1512,46 @@ dbTest(
 	},
 );
 
+dbTest(
+	"a create that differs in git, naming or display name does not join the running one",
+	async () => {
+		const payload = {
+			name: "lab",
+			source: "clone",
+			url: "https://example.com/held-sameFields.git",
+		};
+		const started = await startCreate(alice, workspaceId, payload);
+		expect(started.statusCode).toBe(202);
+
+		// Each of these changes what the project is, so none is a retry (SPEC.md §7.3).
+		for (const other of [
+			{ ...payload, gitInit: false },
+			{ ...payload, nameFromRepository: true },
+			{ ...payload, name: "LAB" },
+		]) {
+			const refused = await startCreate(alice, workspaceId, other);
+			expect(refused.statusCode).toBe(409);
+			expect(refused.json().code).toBe("OPERATION_IN_PROGRESS");
+		}
+		// The default gitInit is true, so spelling it out is the same request.
+		const repeat = await startCreate(alice, workspaceId, {
+			...payload,
+			gitInit: true,
+		});
+		expect(repeat.statusCode).toBe(202);
+		expect(repeat.json().id).toBe(started.json().id);
+
+		releaseHeld("sameFields");
+		const done = await waitForOperation(
+			world.app,
+			alice.cookieHeader(),
+			workspaceId,
+			started.json().id,
+		);
+		expect(done.state).toBe("succeeded");
+	},
+);
+
 dbTest("a repeated duplicate joins the copy already running", async () => {
 	const project = (
 		await createProject(alice, workspaceId, { name: "held-dupretry", source: "new" })

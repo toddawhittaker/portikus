@@ -1,6 +1,11 @@
 import { describe, expect, test } from "vitest";
 // @ts-expect-error The shard script is a plain .mjs script with no type declarations.
-import { packShards, parseTimings, ranAllShards } from "./e2e-shard-list.mjs";
+import {
+	addTimings,
+	packShards,
+	parseTimings,
+	ranAllShards,
+} from "./e2e-shard-list.mjs";
 
 type Shard = { files: string[]; seconds: number };
 const pack = (
@@ -96,5 +101,21 @@ describe("ranAllShards", () => {
 
 	test("rejects a run with no shard jobs at all", () => {
 		expect(ranAllShards([gate])).toBe(false);
+	});
+});
+
+describe("addTimings", () => {
+	test("sums a spec that ran in two shard jobs instead of keeping the last", () => {
+		const first = parseTimings(
+			"job\tstep\t2026Z   ✓    1 [chromium] › e2e/files.spec.ts:1:1 › one (3.0s)",
+		);
+		const second = parseTimings(
+			"job\tstep\t2026Z   ✓    1 [docker] › e2e/files.spec.ts:9:1 › two (2.0s)\n" +
+				"job\tstep\t2026Z   ✓    2 [docker] › e2e/other.spec.ts:1:1 › three (1.0s)",
+		);
+		const found = {};
+		addTimings(found, first);
+		addTimings(found, second);
+		expect(found).toEqual({ "files.spec.ts": 5, "other.spec.ts": 1 });
 	});
 });

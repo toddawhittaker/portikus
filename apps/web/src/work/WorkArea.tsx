@@ -380,8 +380,13 @@ export function WorkArea({
 		if (closed === null) return panes.focusAfterCloseDialog();
 		const next = focusAfterPane(closed.layout, closed.pane, launcher());
 		if (next) store.getState().setFocused(next);
-		return document.activeElement instanceof HTMLElement
-			? document.activeElement
+		// Nothing took the keyboard: answer null, not the body, so the dialog's
+		// own return of focus runs (SPEC.md §25.8).
+		const active = document.activeElement;
+		return active instanceof HTMLElement &&
+			active !== document.body &&
+			area.current?.contains(active)
+			? active
 			: null;
 	}
 
