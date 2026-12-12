@@ -268,6 +268,35 @@ dbTest("a truncated listing marks nothing missing", async () => {
 	expect(row.missing_since).toBeNull();
 });
 
+dbTest("a row past a truncated listing is neither shown missing nor removed", async () => {
+	// Its directory sorts after the listing's cut, and an older listing
+	// marked it missing long ago.
+	await world.db
+		.insertInto("projects")
+		.values({
+			workspace_id: workspaceId,
+			slug: "zz-late",
+			name: "Late",
+			path: "/home/student/projects/zz-late",
+			source: "discovered",
+			missing_since: new Date(Date.now() - 31 * 86_400_000).toISOString(),
+		})
+		.execute();
+	for (let index = 0; index < 250; index += 1) {
+		world.agent.projects.set(`dir-${String(index).padStart(3, "0")}`, {
+			isGitRepo: false,
+		});
+	}
+	world.agent.projects.set("zz-late", { isGitRepo: true });
+
+	const listed = await listProjects();
+	expect(listed.statusCode).toBe(200);
+	const late = listed.json().projects.find((p: { slug: string }) => p.slug === "zz-late");
+	// The listing cannot tell, so it does not say missing.
+	expect(late?.missing).toBeNull();
+	expect(await rowCount()).toBe(1);
+});
+
 dbTest(
 	"retention deletes only long-missing discovered rows that hold nothing of the student's",
 	async () => {

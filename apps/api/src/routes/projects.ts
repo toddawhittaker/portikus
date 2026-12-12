@@ -335,7 +335,9 @@ export function registerProjectRoutes(
 				await ownedSlugs(db, scope.workspaceId, directories),
 				!truncated,
 			);
-			const pruned = await pruneMissing(db, scope.workspaceId);
+			// A cut listing cannot show that a row's directory is still there,
+			// so nothing is removed on its word.
+			const pruned = truncated ? 0 : await pruneMissing(db, scope.workspaceId);
 			if (pruned > 0) {
 				request.log.info(
 					{ workspaceId: scope.workspaceId, count: pruned },
@@ -372,7 +374,10 @@ export function registerProjectRoutes(
 			rows.map((row) => row.id),
 		);
 		const listed = (row: ProjectRow) => {
-			if (!directories) return toProject(row, null, null);
+			// Past a cut listing's end the directory is unknown, not missing.
+			if (!directories || (truncated && !directories.has(row.slug))) {
+				return toProject(row, null, null);
+			}
 			const own = holdsOwnDirectory(row, directories);
 			return toProject(
 				row,
