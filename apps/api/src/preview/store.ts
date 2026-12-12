@@ -2,9 +2,13 @@ import * as crypto from "node:crypto";
 import { hashSessionToken, loadSessionById, loadSessionsByIds } from "@portikus/auth";
 import type { PreviewPresentation } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
-import { type Kysely, sql } from "kysely";
+import { expressionBuilder, type Kysely, sql } from "kysely";
 import { sharesCourse, sharesCourseWith } from "../courses/membership.js";
-import { countActive, type PresenceConfig } from "../workspaces/workspace-view.js";
+import {
+	countActive,
+	type PresenceConfig,
+	presentConnections,
+} from "../workspaces/workspace-view.js";
 
 /** The session user with its gate state, as `loadSessionById` gives it. */
 type SessionUser = NonNullable<Awaited<ReturnType<typeof loadSessionById>>>;
@@ -469,9 +473,6 @@ export async function loadPreviewLookupsByIds(
 ): Promise<Map<string, PreviewLookup>> {
 	const lookups = new Map<string, PreviewLookup>();
 	if (ids.length === 0) return lookups;
-	const cutoff = new Date(
-		Date.now() - config.PRESENCE_TTL_SECONDS * 1000,
-	).toISOString();
 	const rows = await db
 		.selectFrom("preview_sessions as ps")
 		.leftJoin("workspaces as w", "w.id", "ps.workspace_id")
@@ -505,14 +506,13 @@ export async function loadPreviewLookupsByIds(
 				.as("linked"),
 		)
 		.select((eb) =>
-			// Kept in step with `countActive` (workspaces/workspace-view.ts).
 			eb
 				.exists(
-					eb
-						.selectFrom("workspace_connections as wc")
-						.select("wc.workspace_id")
-						.whereRef("wc.workspace_id", "=", "lh.workspace_id")
-						.where("wc.last_seen_at", ">", sql<Date>`${cutoff}::timestamptz`),
+					presentConnections(
+						expressionBuilder<Database, never>(),
+						eb.ref("lh.workspace_id"),
+						config,
+					).select("workspace_id"),
 				)
 				.$castTo<boolean>()
 				.as("student_present"),
