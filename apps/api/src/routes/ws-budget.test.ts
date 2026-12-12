@@ -25,8 +25,8 @@ import { MAX_MESSAGES_PER_SECOND } from "./ws.js";
 
 // Counts the frames the server validates as client messages.
 const parses = vi.hoisted(() => ({ count: 0 }));
-vi.mock("@portikus/events", async (importOriginal) => {
-	const real = await importOriginal<typeof import("@portikus/events")>();
+vi.mock("@portikus/contracts", async (importOriginal) => {
+	const real = await importOriginal<typeof import("@portikus/contracts")>();
 	return {
 		...real,
 		ClientMessage: {

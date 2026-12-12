@@ -5,8 +5,9 @@ import {
 	MAX_ATTACHMENTS_PER_TERMINAL,
 	MAX_INPUT_FRAME_BYTES,
 	type TerminalAttachMode,
+	TerminalClientMessage,
+	type TerminalServerMessage,
 } from "@portikus/contracts";
-import { TerminalClientMessage, type TerminalServerMessage } from "@portikus/events";
 import { errorMessage } from "@portikus/observability";
 import type { FastifyBaseLogger } from "fastify";
 import { type IPty, spawn } from "node-pty";

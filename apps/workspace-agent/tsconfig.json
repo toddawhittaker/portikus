@@ -11,7 +11,6 @@
 	"references": [
 		{ "path": "../../packages/config" },
 		{ "path": "../../packages/contracts" },
-		{ "path": "../../packages/observability" },
-		{ "path": "../../packages/events" }
+		{ "path": "../../packages/observability" }
 	]
 }

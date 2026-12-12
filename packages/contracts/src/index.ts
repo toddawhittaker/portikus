@@ -67,6 +67,7 @@ export * from "./secret-paths.js";
 export * from "./settings.js";
 export * from "./shares.js";
 export * from "./site.js";
+export * from "./sockets.js";
 export * from "./step-up.js";
 export * from "./terminal.js";
 export * from "./usage.js";

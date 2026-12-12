@@ -4,7 +4,7 @@ import {
 	ServerMessage,
 	TerminalClientMessage,
 	TerminalServerMessage,
-} from "./index.js";
+} from "./sockets.js";
 
 const workspace = {
 	id: "550e8400-e29b-41d4-a716-446655440000",
