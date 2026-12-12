@@ -19,12 +19,11 @@ cat >/usr/bin/systemctl <<'EOF'
 echo "$*" >>/tmp/systemctl.log
 # Units listed in /tmp/active-units are "activating", as a running oneshot is;
 # is-active then exits 3, the same as real systemd.  Units listed in
-# /tmp/running-units are active, a restart notes whether notify.json exists,
-# and a restart of a unit listed in /tmp/failing-units fails.
+# /tmp/running-units are active, and a restart of a unit listed in
+# /tmp/failing-units fails.
 for unit; do :; done
 case "$1" in
 is-active) grep -qxF "$unit" /tmp/running-units 2>/dev/null || exit 3 ;;
-restart) [ -e /etc/portikus/notify.json ] && echo "notify.json present" >>/tmp/systemctl.log ;;
 esac
 case "$1" in
 restart | try-restart) ! grep -qxF "$unit" /tmp/failing-units 2>/dev/null || exit 1 ;;
@@ -556,19 +555,8 @@ portikus portikus/storage_size string 1
 EOF
 	[ "$(getent passwd portikus-worker | cut -d: -f7)" = /usr/sbin/nologin ] || fail "no portikus-worker system account"
 	[ "$(id -nG portikus-worker)" = portikus-worker ] || fail "portikus-worker is in groups: $(id -nG portikus-worker)"
-	# An upgrade from a release whose worker ran as portikus.
-	old_url='DATABASE_URL=postgresql://portikus@/portikus?host=/var/run/postgresql'
-	printf 'NODE_ENV=production\n%s\n' "$old_url" >/etc/portikus/worker.env
-	chown root:portikus /etc/portikus/worker.env
-	chmod 0640 /etc/portikus/worker.env
-	# With no PostgreSQL yet the settings stay as they were, and it says so.
-	DEBIAN_FRONTEND=noninteractive dpkg-reconfigure portikus >/tmp/install.log 2>&1 || fail "reconfigure failed"
-	grep -qxF "$old_url" /etc/portikus/worker.env || fail "worker.env changed with no database role"
-	grep -qF 'could not add the portikus-worker database role' /tmp/install.log || fail "no warning without PostgreSQL"
-	[ "$(stat -c '%a %U %G' /etc/portikus/worker.env)" = "640 root portikus-worker" ] ||
-		fail "worker.env is $(stat -c '%a %U %G' /etc/portikus/worker.env)"
-	# With PostgreSQL, the role is made first, then the settings name it, and
-	# it gets only the worker's grants.  A query (-c) finds the role.
+	# With PostgreSQL, the worker gets only its grants on every configure.  A
+	# query (-c) finds the role.
 	adduser --system --group --no-create-home postgres >/dev/null
 	cat >/usr/bin/psql <<'EOF'
 #!/bin/sh
@@ -576,65 +564,13 @@ for a; do [ "$a" = -c ] && { echo 1; exit 0; }; done
 { id -un; echo "args: $*"; cat; } >>/tmp/psql.log
 EOF
 	chmod 0755 /usr/bin/psql
-	chown root:portikus /etc/portikus/worker.env
-	DEBIAN_FRONTEND=noninteractive dpkg-reconfigure portikus >/tmp/install.log 2>&1 || fail "second reconfigure failed"
+	DEBIAN_FRONTEND=noninteractive dpkg-reconfigure portikus >/tmp/install.log 2>&1 || fail "reconfigure failed"
 	grep -qx postgres /tmp/psql.log || fail "psql did not run as postgres"
-	grep -qF 'CREATE ROLE "portikus-worker" LOGIN;' /tmp/psql.log || fail "the worker's role was not made"
 	! grep -qF 'GRANT portikus TO' /tmp/psql.log || fail "the worker's role was made a member of portikus"
 	grep -qF 'REVOKE portikus FROM "portikus-worker";' /tmp/psql.log || fail "the worker's grants were not applied"
 	# The file has its own transaction; one around it all would keep the
 	# membership whenever a grant failed.
 	! grep -qE '^args: (.* )?(-1|--single-transaction)( |$)' /tmp/psql.log || fail "psql ran the grants in a single transaction"
-	grep -qxF 'DATABASE_URL=postgresql://portikus-worker@/portikus?host=/var/run/postgresql' /etc/portikus/worker.env ||
-		fail "worker.env does not name the portikus-worker role"
-	grep -qxF 'NODE_ENV=production' /etc/portikus/worker.env || fail "worker.env lost its other lines"
-	[ "$(stat -c '%a %U %G' /etc/portikus/worker.env)" = "640 root portikus-worker" ] ||
-		fail "worker.env is $(stat -c '%a %U %G' /etc/portikus/worker.env)"
-	# The move is done once; the grants are applied on every configure.
-	rm -f /tmp/psql.log
-	DEBIAN_FRONTEND=noninteractive dpkg-reconfigure portikus >/tmp/install.log 2>&1 || fail "third reconfigure failed"
-	! grep -qF 'CREATE ROLE' /tmp/psql.log || fail "the role was made again after the move"
-	grep -qF 'REVOKE portikus FROM "portikus-worker";' /tmp/psql.log || fail "the grants were not applied again"
-	;;
-alerts-upgrade)
-	# An upgrade from a release that kept alerts in alerts.env: notify.json is
-	# made before the API restarts, since setup may stop before it does (ADR 0052).
-	install_with <<'EOF'
-portikus portikus/public_host string portikus.example.edu
-portikus portikus/tls select internal
-portikus portikus/provider select dex
-portikus portikus/storage select file
-portikus portikus/storage_size string 1
-EOF
-	[ ! -e /etc/portikus/notify.json ] || fail "notify.json was made with no alerts.env"
-	printf 'ALERT_PUSHOVER_USER_KEY=\nALERT_PUSHOVER_APP_TOKEN=\nALERT_WEBHOOK_URL=https://hooks.example.com/services/x\n' \
-		>/etc/portikus/alerts.env
-	echo portikus-api.service >/tmp/running-units
-	: >/tmp/systemctl.log
-	DEBIAN_FRONTEND=noninteractive dpkg-reconfigure portikus >/tmp/install.log 2>&1 || fail "reconfigure failed"
-	grep -qF '"url": "https://hooks.example.com/services/x"' /etc/portikus/notify.json ||
-		fail "notify.json does not hold the webhook from alerts.env"
-	[ "$(stat -c '%a %U %G' /etc/portikus/notify.json)" = "640 root portikus-notify" ] ||
-		fail "notify.json is $(stat -c '%a %U %G' /etc/portikus/notify.json)"
-	[ "$(grep -A1 -xF 'restart portikus-api.service' /tmp/systemctl.log | tail -1)" = "notify.json present" ] ||
-		fail "the API restarted before notify.json was made"
-	! grep -qF 'alerts are off' /tmp/install.log || fail "a good seed printed the warning"
-	# A notify.json that exists is the admin page's; the old file is not read again.
-	printf 'ALERT_WEBHOOK_URL=https://other.example.com/y\n' >/etc/portikus/alerts.env
-	DEBIAN_FRONTEND=noninteractive dpkg-reconfigure portikus >/tmp/install.log 2>&1 || fail "second reconfigure failed"
-	! grep -qF other.example.com /etc/portikus/notify.json || fail "an existing notify.json was replaced"
-	# Older releases took a webhook on any port; the job takes only 443 (ADR 0052),
-	# so the install completes and says alerts are off.
-	rm /etc/portikus/notify.json
-	printf 'ALERT_WEBHOOK_URL=https://hooks.example.com:8443/x\n' >/etc/portikus/alerts.env
-	DEBIAN_FRONTEND=noninteractive dpkg-reconfigure portikus >/tmp/install.log 2>&1 || fail "the install failed on a refused webhook"
-	[ ! -e /etc/portikus/notify.json ] || fail "notify.json was made from a refused webhook"
-	grep -qF 'Warning: alerts are off until this is fixed' /tmp/install.log || fail "no warning for a refused webhook"
-	grep -qF 'were refused: invalid_webhook.' /tmp/install.log || fail "the warning does not name the problem"
-	long=$(sed -n '/Warning: alerts are off/,/sudo portikus setup/p' /tmp/install.log | awk 'length > 78')
-	[ -z "$long" ] || fail "the warning has a line over 78 columns: $long"
-	grep -qF 'port 443' /tmp/install.log || fail "the warning does not name the 443 rule"
-	! grep -qF 'hooks.example.com' /tmp/install.log || fail "the warning printed the webhook URL"
 	;;
 restart-failure)
 	# A unit that will not restart is named with a journalctl hint, and the

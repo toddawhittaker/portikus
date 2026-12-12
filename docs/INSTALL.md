@@ -528,15 +528,15 @@ makes a new one (docs/OPERATIONS.md, "The local administrator").
 
   The keys in `/etc/portikus/secrets.yaml`
   (`portikus_alert_pushover_user_key`,
-  `portikus_alert_pushover_app_token` and `portikus_alert_webhook_url`),
-  or on an old install `/etc/portikus/alerts.env`, are the install-time
-  channels. Setup copies them to `/etc/portikus/notify-operator.json`
+  `portikus_alert_pushover_app_token` and `portikus_alert_webhook_url`)
+  are the install-time channels. Setup copies them to
+  `/etc/portikus/notify-operator.json`
   every time it runs, and the page can never change that file. They also
   fill `notify.json` once, when setup runs and the file does not exist
   yet; after that the page owns `notify.json` and setup never changes it.
 
   **Put the channels that must always hear about a staff change in
-  `secrets.yaml` (or `alerts.env`) before you run `sudo portikus setup`.**
+  `secrets.yaml` before you run `sudo portikus setup`.**
   An alert about a staff change made with an API key or through MCP always
   goes to the install-time channels as well as the page's, and the egress
   proxy always lets their hosts through, so an administrator who turns
