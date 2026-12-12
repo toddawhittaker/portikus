@@ -326,8 +326,8 @@
 /* The figure is in the terminal's face and its unit in the interface face, so a reading looks like a reading. */
 .pk-stat-value {
 	font-family: var(--font-mono);
-	font-size: var(--text-admin-title);
-	line-height: var(--text-admin-title--line-height);
+	font-size: var(--text-stat-value);
+	line-height: var(--text-stat-value--line-height);
 	font-weight: 500;
 	letter-spacing: -0.02em;
 	font-variant-numeric: tabular-nums;

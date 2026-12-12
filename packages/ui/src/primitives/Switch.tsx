@@ -52,6 +52,7 @@ export function Switch({
 			<span className="relative inline-flex flex-none">
 				<input
 					type="checkbox"
+					// biome-ignore lint/a11y/useAriaPropsForRole: a native checkbox exposes its checked state itself, so aria-checked would only repeat it.
 					role="switch"
 					className="pk-focus-ring peer m-0 h-5 w-9 cursor-[inherit] appearance-none rounded-full border border-line-strong bg-surface-sunken checked:border-accent checked:bg-accent forced-colors:border-[ButtonText] forced-colors:checked:border-[ButtonText] forced-colors:checked:bg-[Highlight]"
 					checked={checked}

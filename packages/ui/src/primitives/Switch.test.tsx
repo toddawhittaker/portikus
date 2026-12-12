@@ -10,7 +10,9 @@ describe("Switch", () => {
 		const toggle = screen.getByRole("switch", { name: "Light terminal" });
 		expect(toggle.getAttribute("aria-checked")).toBeNull();
 		expect((toggle as HTMLInputElement).checked).toBe(false);
-		expect(screen.queryByRole("switch", { name: "Light terminal", checked: true })).toBeNull();
+		expect(
+			screen.queryByRole("switch", { name: "Light terminal", checked: true }),
+		).toBeNull();
 		rerender(<Switch label="Light terminal" checked onChange={() => {}} />);
 		expect(
 			screen.getByRole("switch", { name: "Light terminal", checked: true }),
