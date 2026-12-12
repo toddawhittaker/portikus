@@ -72,6 +72,7 @@ run_group() {
       check bash infra/tests/clipboard-shim-test.sh
       check bash infra/tests/claude-login-test.sh
       check bash infra/tests/agent-clear-test.sh
+      check bash infra/tests/apt-packages-test.sh
       check bash infra/tests/playwright-link-test.sh
       check bash infra/tests/host-hardening-test.sh
       check bash infra/tests/alert-command-test.sh
