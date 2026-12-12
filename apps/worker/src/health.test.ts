@@ -1,12 +1,7 @@
 import { HealthSample, type Role } from "@portikus/contracts";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbTest, insertTestUser, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { ControllerClientError } from "./controller-client.js";
 import { FakeControllerClient } from "./fake-controller.js";
 import {
@@ -16,24 +11,9 @@ import {
 	nextPoolLevel,
 	startHealthSampling,
 } from "./health.js";
+import { useTestDb } from "./test-db.js";
 
-const skip = !hasTestDb();
-let tdb: TestDb;
-
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await tdb.close();
-});
-
-beforeEach(async () => {
-	if (skip) return;
-	await tdb.truncate();
-});
+const tdb = useTestDb();
 
 afterEach(() => {
 	vi.useRealTimers();
@@ -47,55 +27,49 @@ async function samples() {
 		.execute();
 }
 
-test.skipIf(skip)(
-	"a reachable controller gives a sample with the host snapshot",
-	async () => {
-		const controller = new FakeControllerClient();
-		const { logger } = collectingLogger();
-		const at = new Date("2026-09-22T12:00:00Z");
-		await createHealthSampler({ db: tdb.db, controller, logger, now: () => at })();
+dbTest("a reachable controller gives a sample with the host snapshot", async () => {
+	const controller = new FakeControllerClient();
+	const { logger } = collectingLogger();
+	const at = new Date("2026-09-22T12:00:00Z");
+	await createHealthSampler({ db: tdb.db, controller, logger, now: () => at })();
 
-		const rows = await samples();
-		expect(rows).toHaveLength(1);
-		expect(rows[0]?.observed_at.toISOString()).toBe(at.toISOString());
-		const sample = HealthSample.parse(rows[0]?.sample);
-		expect(sample.controller).toEqual({ reachable: true, errorCode: null });
-		expect(sample.host?.image.serial).toBe("2026.09.9");
-	},
-);
+	const rows = await samples();
+	expect(rows).toHaveLength(1);
+	expect(rows[0]?.observed_at.toISOString()).toBe(at.toISOString());
+	const sample = HealthSample.parse(rows[0]?.sample);
+	expect(sample.controller).toEqual({ reachable: true, errorCode: null });
+	expect(sample.host?.image.serial).toBe("2026.09.9");
+});
 
-test.skipIf(skip)(
-	"each sample counts the workspaces the database says are running",
-	async () => {
-		for (const [i, state] of (
-			["running", "running", "stopped", "starting"] as const
-		).entries()) {
-			await tdb.db
-				.insertInto("workspaces")
-				.values({
-					label: `ws-health-${i}`,
-					owner_user_id: await insertTestUser(tdb.db),
-					incus_instance_name: `ws-health-${i}`,
-					state,
-					desired_state: "running",
-				})
-				.execute();
-		}
-		const controller = new FakeControllerClient();
-		const { logger } = collectingLogger();
-		const tick = createHealthSampler({ db: tdb.db, controller, logger });
-		await tick();
-		controller.hostResult = new ControllerClientError("INCUS_UNAVAILABLE", "down");
-		await tick();
+dbTest("each sample counts the workspaces the database says are running", async () => {
+	for (const [i, state] of (
+		["running", "running", "stopped", "starting"] as const
+	).entries()) {
+		await tdb.db
+			.insertInto("workspaces")
+			.values({
+				label: `ws-health-${i}`,
+				owner_user_id: await insertTestUser(tdb.db),
+				incus_instance_name: `ws-health-${i}`,
+				state,
+				desired_state: "running",
+			})
+			.execute();
+	}
+	const controller = new FakeControllerClient();
+	const { logger } = collectingLogger();
+	const tick = createHealthSampler({ db: tdb.db, controller, logger });
+	await tick();
+	controller.hostResult = new ControllerClientError("INCUS_UNAVAILABLE", "down");
+	await tick();
 
-		const counts = (await samples()).map(
-			(row) => HealthSample.parse(row.sample).runningWorkspaces,
-		);
-		expect(counts).toEqual([2, 2]);
-	},
-);
+	const counts = (await samples()).map(
+		(row) => HealthSample.parse(row.sample).runningWorkspaces,
+	);
+	expect(counts).toEqual([2, 2]);
+});
 
-test.skipIf(skip)("the host snapshot is asked with a 20 second budget", async () => {
+dbTest("the host snapshot is asked with a 20 second budget", async () => {
 	const controller = new FakeControllerClient();
 	const { logger } = collectingLogger();
 	await createHealthSampler({ db: tdb.db, controller, logger })();
@@ -103,7 +77,7 @@ test.skipIf(skip)("the host snapshot is asked with a 20 second budget", async ()
 	expect(call?.args).toEqual([20_000]);
 });
 
-test.skipIf(skip)("only the newest sample keeps the instance list", async () => {
+dbTest("only the newest sample keeps the instance list", async () => {
 	const controller = new FakeControllerClient();
 	const host = controller.hostResult as Exclude<typeof controller.hostResult, Error>;
 	controller.hostResult = {
@@ -122,25 +96,22 @@ test.skipIf(skip)("only the newest sample keeps the instance list", async () => 
 	expect(lists).toEqual([0, 0, 1]);
 });
 
-test.skipIf(skip)(
-	"an unreachable controller still writes a row with the error code",
-	async () => {
-		const controller = new FakeControllerClient();
-		controller.hostResult = new ControllerClientError("INCUS_UNAVAILABLE", "down");
-		const { logger } = collectingLogger();
-		await createHealthSampler({ db: tdb.db, controller, logger })();
+dbTest("an unreachable controller still writes a row with the error code", async () => {
+	const controller = new FakeControllerClient();
+	controller.hostResult = new ControllerClientError("INCUS_UNAVAILABLE", "down");
+	const { logger } = collectingLogger();
+	await createHealthSampler({ db: tdb.db, controller, logger })();
 
-		const rows = await samples();
-		expect(rows).toHaveLength(1);
-		expect(HealthSample.parse(rows[0]?.sample)).toEqual({
-			controller: { reachable: false, errorCode: "INCUS_UNAVAILABLE" },
-			host: null,
-			runningWorkspaces: 0,
-		});
-	},
-);
+	const rows = await samples();
+	expect(rows).toHaveLength(1);
+	expect(HealthSample.parse(rows[0]?.sample)).toEqual({
+		controller: { reachable: false, errorCode: "INCUS_UNAVAILABLE" },
+		host: null,
+		runningWorkspaces: 0,
+	});
+});
 
-test.skipIf(skip)("an unexpected failure is recorded as OPERATION_FAILED", async () => {
+dbTest("an unexpected failure is recorded as OPERATION_FAILED", async () => {
 	const controller = new FakeControllerClient();
 	controller.hostResult = new Error("schema mismatch");
 	const { logger } = collectingLogger();
@@ -149,7 +120,7 @@ test.skipIf(skip)("an unexpected failure is recorded as OPERATION_FAILED", async
 	expect(sample.controller.errorCode).toBe("OPERATION_FAILED");
 });
 
-test.skipIf(skip)("rows older than 7 days are pruned, newer ones kept", async () => {
+dbTest("rows older than 7 days are pruned, newer ones kept", async () => {
 	const now = new Date("2026-09-22T12:00:00Z");
 	const day = 86_400_000;
 	for (const age of [8 * day, 7 * day + 60_000, 6 * day]) {
@@ -176,7 +147,7 @@ test.skipIf(skip)("rows older than 7 days are pruned, newer ones kept", async ()
 	expect(kept).toEqual([6 * day, 0]);
 });
 
-test.skipIf(skip)("a database failure is logged and does not throw", async () => {
+dbTest("a database failure is logged and does not throw", async () => {
 	const { logger, lines } = collectingLogger();
 	const broken = {
 		insertInto: () => {
@@ -216,31 +187,28 @@ test("the sampler runs once at start, then once every 60 seconds until stopped",
 	expect(calls).toBe(4);
 });
 
-test.skipIf(skip)(
-	"each sample is stamped with the clock time of its tick",
-	async () => {
-		const start = new Date("2026-09-22T12:00:00Z").getTime();
-		let at = start;
-		const { logger } = collectingLogger();
-		const tick = createHealthSampler({
-			db: tdb.db,
-			controller: new FakeControllerClient(),
-			logger,
-			now: () => new Date(at),
-		});
-		for (let n = 0; n < 4; n++) {
-			at = start + n * HEALTH_SAMPLE_SECONDS * 1000;
-			await tick();
-		}
-		const times = (await samples()).map((r) => r.observed_at.toISOString());
-		expect(times).toEqual([
-			"2026-09-22T12:00:00.000Z",
-			"2026-09-22T12:01:00.000Z",
-			"2026-09-22T12:02:00.000Z",
-			"2026-09-22T12:03:00.000Z",
-		]);
-	},
-);
+dbTest("each sample is stamped with the clock time of its tick", async () => {
+	const start = new Date("2026-09-22T12:00:00Z").getTime();
+	let at = start;
+	const { logger } = collectingLogger();
+	const tick = createHealthSampler({
+		db: tdb.db,
+		controller: new FakeControllerClient(),
+		logger,
+		now: () => new Date(at),
+	});
+	for (let n = 0; n < 4; n++) {
+		at = start + n * HEALTH_SAMPLE_SECONDS * 1000;
+		await tick();
+	}
+	const times = (await samples()).map((r) => r.observed_at.toISOString());
+	expect(times).toEqual([
+		"2026-09-22T12:00:00.000Z",
+		"2026-09-22T12:01:00.000Z",
+		"2026-09-22T12:02:00.000Z",
+		"2026-09-22T12:03:00.000Z",
+	]);
+});
 
 test("the pool level rises at 70 and 90 and re-arms 5 points below", () => {
 	expect(nextPoolLevel(0, 69.9)).toBe(0);
@@ -253,7 +221,7 @@ test("the pool level rises at 70 and 90 and re-arms 5 points below", () => {
 	expect(nextPoolLevel(90, 50)).toBe(0);
 });
 
-test.skipIf(skip)(
+dbTest(
 	"administrators are told when the pool crosses 70 and 90 percent, once per crossing",
 	async () => {
 		const users = await tdb.db
@@ -319,34 +287,31 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
-	"administrators hear once per outage that the controller is down",
-	async () => {
-		const admin = await insertTestUser(tdb.db, { role: "administrator" });
-		const controller = new FakeControllerClient();
-		const up = controller.hostResult;
-		const down = new ControllerClientError("INCUS_UNAVAILABLE", "down");
-		const { logger } = collectingLogger();
-		const tick = createHealthSampler({ db: tdb.db, controller, logger });
-		const titles = async () =>
-			(
-				await tdb.db
-					.selectFrom("notifications")
-					.select("title")
-					.where("user_id", "=", admin)
-					.execute()
-			).map((n) => n.title);
+dbTest("administrators hear once per outage that the controller is down", async () => {
+	const admin = await insertTestUser(tdb.db, { role: "administrator" });
+	const controller = new FakeControllerClient();
+	const up = controller.hostResult;
+	const down = new ControllerClientError("INCUS_UNAVAILABLE", "down");
+	const { logger } = collectingLogger();
+	const tick = createHealthSampler({ db: tdb.db, controller, logger });
+	const titles = async () =>
+		(
+			await tdb.db
+				.selectFrom("notifications")
+				.select("title")
+				.where("user_id", "=", admin)
+				.execute()
+		).map((n) => n.title);
 
-		controller.hostResult = down;
-		for (let i = 1; i < CONTROLLER_DOWN_SAMPLES; i++) await tick();
-		expect(await titles()).toEqual([]);
-		await tick();
-		await tick();
-		expect(await titles()).toEqual(["The workspace controller is not responding"]);
-		controller.hostResult = up;
-		await tick();
-		controller.hostResult = down;
-		for (let i = 0; i < CONTROLLER_DOWN_SAMPLES; i++) await tick();
-		expect(await titles()).toHaveLength(2);
-	},
-);
+	controller.hostResult = down;
+	for (let i = 1; i < CONTROLLER_DOWN_SAMPLES; i++) await tick();
+	expect(await titles()).toEqual([]);
+	await tick();
+	await tick();
+	expect(await titles()).toEqual(["The workspace controller is not responding"]);
+	controller.hostResult = up;
+	await tick();
+	controller.hostResult = down;
+	for (let i = 0; i < CONTROLLER_DOWN_SAMPLES; i++) await tick();
+	expect(await titles()).toHaveLength(2);
+});

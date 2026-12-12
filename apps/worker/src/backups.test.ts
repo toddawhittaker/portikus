@@ -4,14 +4,9 @@ import {
 	type BackupRequestState,
 	type HostBackupStatus,
 } from "@portikus/contracts";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { hasTestDb, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 import {
 	acceptReport,
 	BACKUP_CLAIM_TIMEOUT_MS,
@@ -26,28 +21,18 @@ import { ControllerClientError } from "./controller-client.js";
 import { FakeControllerClient } from "./fake-controller.js";
 import { settleInFlight } from "./lifecycle.js";
 import { type ReconcileConfig, reconcile } from "./reconcile.js";
+import { useTestDb } from "./test-db.js";
 
 const skip = !hasTestDb();
-let tdb: TestDb;
+const tdb = useTestDb();
 let fake: FakeControllerClient;
 
 const INSTANCE = "ws-0123456789abcdef01234567";
 const STAMP = "20260924T023000Z";
 const NOW = new Date("2026-09-27T12:00:00Z");
 
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await tdb.close();
-});
-
 beforeEach(async () => {
 	if (skip) return;
-	await tdb.truncate();
 	fake = new FakeControllerClient();
 });
 

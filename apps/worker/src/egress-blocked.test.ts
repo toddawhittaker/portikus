@@ -1,17 +1,9 @@
 import { createSocket } from "node:dgram";
 import { connect } from "node:net";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import { sql } from "kysely";
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	test,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
 	BLOCKED_NAMES_PER_DAY,
 	type BlockedCounter,
@@ -21,6 +13,7 @@ import {
 	OTHER_NAMES,
 	queryName,
 } from "./egress-blocked.js";
+import { useTestDb } from "./test-db.js";
 
 /** A DNS query for `name`, type A unless given, with the given id and RD set. */
 function query(name: string, id = 0x1234, type = 1): Buffer {
@@ -103,26 +96,13 @@ describe("countableName never keeps an address", () => {
 	});
 });
 
-const skip = !hasTestDb();
-let tdb: TestDb;
-
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await tdb.close();
-});
+const tdb = useTestDb();
 
 let counter: BlockedCounter | null = null;
 let now = new Date("2026-09-27T12:00:00Z");
 
-beforeEach(async () => {
+beforeEach(() => {
 	now = new Date("2026-09-27T12:00:00Z");
-	if (skip) return;
-	await tdb.truncate();
 });
 
 afterEach(async () => {
@@ -195,7 +175,7 @@ function tcpAsk(port: number, msgs: Buffer[]): Promise<Buffer[]> {
 	});
 }
 
-describe.skipIf(skip)("the blocked-name counter (ADR 0038)", () => {
+dbDescribe("the blocked-name counter (ADR 0038)", () => {
 	test("answers NXDOMAIN over UDP and TCP, on loopback, and counts each name", async () => {
 		const c = await listening();
 		const { dns, dnsTcp } = c.ports();

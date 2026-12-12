@@ -1,34 +1,14 @@
 import type { WorkspaceState } from "@portikus/contracts";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbTest, insertTestUser, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { expect, vi } from "vitest";
 import { ControllerClientError } from "./controller-client.js";
 import { FakeControllerClient } from "./fake-controller.js";
 import { createLimitsSync, LIMITS_RETRY_SECONDS, startLimitsSync } from "./limits.js";
+import { useTestDb } from "./test-db.js";
 
-const skip = !hasTestDb();
-let tdb: TestDb;
+const tdb = useTestDb();
 let counter = 0;
-
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await tdb.close();
-});
-
-beforeEach(async () => {
-	if (skip) return;
-	await tdb.truncate();
-});
 
 type Limits = {
 	cpu?: number;
@@ -87,7 +67,7 @@ function build(now: () => Date = () => new Date()) {
 	return { controller, lines, tick, sets };
 }
 
-test.skipIf(skip)(
+dbTest(
 	"new limits are set on the running instance once, recorded and audited",
 	async () => {
 		const ws = await insertWorkspace({
@@ -115,7 +95,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("clearing every limit removes them from the instance", async () => {
+dbTest("clearing every limit removes them from the instance", async () => {
 	const ws = await insertWorkspace({ config: null, applied: { processes: 2000 } });
 	const { tick, sets } = build();
 	await tick();
@@ -129,7 +109,7 @@ test.skipIf(skip)("clearing every limit removes them from the instance", async (
 	});
 });
 
-test.skipIf(skip)(
+dbTest(
 	"after a re-provision clears limits_applied, the recreated instance gets the limits again",
 	async () => {
 		const ws = await insertWorkspace({ config: { cpu: 2 }, applied: { cpu: 2 } });
@@ -159,36 +139,33 @@ test.skipIf(skip)(
 );
 
 // SPEC.md 19.4: the network cap goes through the same sync, set and cleared like the others.
-test.skipIf(skip)(
-	"a network cap is set on the instance and cleared again",
-	async () => {
-		const ws = await insertWorkspace({ config: { networkMbit: 20 }, applied: null });
-		const { tick, sets } = build();
-		await tick();
-		expect(sets().map((c) => c.args)).toEqual([
-			[ws.instance, { cpu: null, memoryMiB: null, processes: null, networkMbit: 20 }],
-		]);
-		expect(await applied(ws.id)).toEqual({ networkMbit: 20 });
+dbTest("a network cap is set on the instance and cleared again", async () => {
+	const ws = await insertWorkspace({ config: { networkMbit: 20 }, applied: null });
+	const { tick, sets } = build();
+	await tick();
+	expect(sets().map((c) => c.args)).toEqual([
+		[ws.instance, { cpu: null, memoryMiB: null, processes: null, networkMbit: 20 }],
+	]);
+	expect(await applied(ws.id)).toEqual({ networkMbit: 20 });
 
-		await tdb.db
-			.updateTable("workspaces")
-			.set({ limits_config: null })
-			.where("id", "=", ws.id)
-			.execute();
-		await tick();
-		expect(sets().map((c) => c.args)[1]).toEqual([
-			ws.instance,
-			{ cpu: null, memoryMiB: null, processes: null, networkMbit: null },
-		]);
-		expect(await applied(ws.id)).toEqual({});
-		expect((await audits(ws.id)).map((a) => a.metadata)).toEqual([
-			{ from: {}, to: { networkMbit: 20 } },
-			{ from: { networkMbit: 20 }, to: {} },
-		]);
-	},
-);
+	await tdb.db
+		.updateTable("workspaces")
+		.set({ limits_config: null })
+		.where("id", "=", ws.id)
+		.execute();
+	await tick();
+	expect(sets().map((c) => c.args)[1]).toEqual([
+		ws.instance,
+		{ cpu: null, memoryMiB: null, processes: null, networkMbit: null },
+	]);
+	expect(await applied(ws.id)).toEqual({});
+	expect((await audits(ws.id)).map((a) => a.metadata)).toEqual([
+		{ from: {}, to: { networkMbit: 20 } },
+		{ from: { networkMbit: 20 }, to: {} },
+	]);
+});
 
-test.skipIf(skip)("a stopped workspace gets its limits too", async () => {
+dbTest("a stopped workspace gets its limits too", async () => {
 	const ws = await insertWorkspace({
 		config: { processes: 1000 },
 		applied: null,
@@ -203,7 +180,7 @@ test.skipIf(skip)("a stopped workspace gets its limits too", async () => {
 // SPEC.md 24.4, 19.4: a start the isolation check refused leaves the row in
 // error after its retries; its stale capped eth0 must still be rewritten, or
 // it can never start again.
-test.skipIf(skip)("an errored workspace gets its limits too", async () => {
+dbTest("an errored workspace gets its limits too", async () => {
 	const ws = await insertWorkspace({
 		config: { networkMbit: 20 },
 		applied: null,
@@ -217,7 +194,7 @@ test.skipIf(skip)("an errored workspace gets its limits too", async () => {
 	expect(await applied(ws.id)).toEqual({ networkMbit: 20 });
 });
 
-test.skipIf(skip)("matching, unset and provisioning rows are left alone", async () => {
+dbTest("matching, unset and provisioning rows are left alone", async () => {
 	await insertWorkspace({ config: { cpu: 2 }, applied: { cpu: 2 } });
 	await insertWorkspace({ config: null, applied: null });
 	await insertWorkspace({ config: {}, applied: null });
@@ -227,7 +204,7 @@ test.skipIf(skip)("matching, unset and provisioning rows are left alone", async 
 	expect(sets()).toEqual([]);
 });
 
-test.skipIf(skip)("a row with no instance name is left alone", async () => {
+dbTest("a row with no instance name is left alone", async () => {
 	const ws = await insertWorkspace({ config: { cpu: 2 }, applied: null });
 	await tdb.db
 		.updateTable("workspaces")
@@ -239,59 +216,56 @@ test.skipIf(skip)("a row with no instance name is left alone", async () => {
 	expect(sets()).toEqual([]);
 });
 
-test.skipIf(skip)(
-	"a failed write is audited once and retried after a rest",
-	async () => {
-		const ws = await insertWorkspace({ config: { cpu: 99 as number }, applied: null });
-		// Out of the stored bounds, so it is skipped rather than sent.
-		const bad = build();
-		await bad.tick();
-		expect(bad.sets()).toEqual([]);
+dbTest("a failed write is audited once and retried after a rest", async () => {
+	const ws = await insertWorkspace({ config: { cpu: 99 as number }, applied: null });
+	// Out of the stored bounds, so it is skipped rather than sent.
+	const bad = build();
+	await bad.tick();
+	expect(bad.sets()).toEqual([]);
 
-		await tdb.db
-			.updateTable("workspaces")
-			.set({ limits_config: JSON.stringify({ cpu: 8 }) })
-			.where("id", "=", ws.id)
-			.execute();
-		let clock = new Date("2026-09-27T10:00:00Z");
-		const { controller, tick, sets, lines } = build(() => clock);
-		controller.setLimitsError = new ControllerClientError(
-			"BAD_REQUEST",
-			"More CPUs than the host has",
-		);
+	await tdb.db
+		.updateTable("workspaces")
+		.set({ limits_config: JSON.stringify({ cpu: 8 }) })
+		.where("id", "=", ws.id)
+		.execute();
+	let clock = new Date("2026-09-27T10:00:00Z");
+	const { controller, tick, sets, lines } = build(() => clock);
+	controller.setLimitsError = new ControllerClientError(
+		"BAD_REQUEST",
+		"More CPUs than the host has",
+	);
 
-		await tick();
-		await tick();
-		expect(sets()).toHaveLength(1);
-		expect(await applied(ws.id)).toBeNull();
-		expect(await audits(ws.id)).toEqual([
-			{
-				actor: "worker",
-				action: "workspace.limits_apply_failed",
-				result: "failed",
-				metadata: { errorCode: "BAD_REQUEST", to: { cpu: 8 } },
-			},
-		]);
-		expect(lines.some((line) => line.msg === "limits apply failed")).toBe(true);
+	await tick();
+	await tick();
+	expect(sets()).toHaveLength(1);
+	expect(await applied(ws.id)).toBeNull();
+	expect(await audits(ws.id)).toEqual([
+		{
+			actor: "worker",
+			action: "workspace.limits_apply_failed",
+			result: "failed",
+			metadata: { errorCode: "BAD_REQUEST", to: { cpu: 8 } },
+		},
+	]);
+	expect(lines.some((line) => line.msg === "limits apply failed")).toBe(true);
 
-		clock = new Date(clock.getTime() + LIMITS_RETRY_SECONDS * 1000);
-		await tick();
-		expect(sets()).toHaveLength(2);
-		// Still failing: no second audit row for the same wanted limits.
-		expect(await audits(ws.id)).toHaveLength(1);
+	clock = new Date(clock.getTime() + LIMITS_RETRY_SECONDS * 1000);
+	await tick();
+	expect(sets()).toHaveLength(2);
+	// Still failing: no second audit row for the same wanted limits.
+	expect(await audits(ws.id)).toHaveLength(1);
 
-		controller.setLimitsError = null;
-		clock = new Date(clock.getTime() + LIMITS_RETRY_SECONDS * 1000);
-		await tick();
-		expect(await applied(ws.id)).toEqual({ cpu: 8 });
-		expect((await audits(ws.id)).map((a) => a.action)).toEqual([
-			"workspace.limits_apply_failed",
-			"workspace.limits_applied",
-		]);
-	},
-);
+	controller.setLimitsError = null;
+	clock = new Date(clock.getTime() + LIMITS_RETRY_SECONDS * 1000);
+	await tick();
+	expect(await applied(ws.id)).toEqual({ cpu: 8 });
+	expect((await audits(ws.id)).map((a) => a.action)).toEqual([
+		"workspace.limits_apply_failed",
+		"workspace.limits_applied",
+	]);
+});
 
-test.skipIf(skip)("a new wanted value is tried at once after a failure", async () => {
+dbTest("a new wanted value is tried at once after a failure", async () => {
 	const ws = await insertWorkspace({ config: { cpu: 8 }, applied: null });
 	const { controller, tick, sets } = build();
 	controller.setLimitsError = new Error("boom");
@@ -311,7 +285,7 @@ test.skipIf(skip)("a new wanted value is tried at once after a failure", async (
 	expect(await applied(ws.id)).toEqual({ cpu: 4 });
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a change made during the write is recorded as not yet applied and set on the next tick",
 	async () => {
 		const ws = await insertWorkspace({ config: { cpu: 2 }, applied: null });
@@ -339,7 +313,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("a database failure is logged and the next tick runs", async () => {
+dbTest("a database failure is logged and the next tick runs", async () => {
 	const { logger, lines } = collectingLogger();
 	const broken = {
 		selectFrom: () => {
@@ -356,7 +330,7 @@ test.skipIf(skip)("a database failure is logged and the next tick runs", async (
 	expect(lines.filter((line) => line.msg === "limits sync failed")).toHaveLength(2);
 });
 
-test.skipIf(skip)("the timer runs a tick at once and stops", async () => {
+dbTest("the timer runs a tick at once and stops", async () => {
 	vi.useFakeTimers();
 	try {
 		const { logger } = collectingLogger();
@@ -368,7 +342,7 @@ test.skipIf(skip)("the timer runs a tick at once and stops", async () => {
 	}
 });
 
-test.skipIf(skip)(
+dbTest(
 	"a second failure of the same limits inside the rest makes no call and no audit row",
 	async () => {
 		const ws = await insertWorkspace({ config: { cpu: 8 }, applied: null });
@@ -390,7 +364,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)(
+dbTest(
 	"a revert that lands while the new limits are being set still converges on the reverted limits",
 	async () => {
 		const ws = await insertWorkspace({ config: { cpu: 4 }, applied: { cpu: 2 } });

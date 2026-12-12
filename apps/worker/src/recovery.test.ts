@@ -2,19 +2,15 @@ import type {
 	AgentCreateRecoveryPointRequest,
 	AgentCreateRecoveryPointResponse,
 } from "@portikus/contracts";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { hasTestDb, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import { AgentCallError, type RecoveryAgent } from "./agent-client.js";
 import { type RecoveryConfig, rebuildPointsDone, recoverySweep } from "./recovery.js";
+import { useTestDb } from "./test-db.js";
 
 const skip = !hasTestDb();
-let tdb: TestDb;
+const tdb = useTestDb();
 
 const cfg: RecoveryConfig = {
 	WORKSPACE_RECOVERY_SIZE_GIB: 1,
@@ -69,19 +65,8 @@ class FakeAgent implements RecoveryAgent {
 let agent: FakeAgent;
 const agentFor = () => agent;
 
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await tdb.close();
-});
-
 beforeEach(async () => {
 	if (skip) return;
-	await tdb.truncate();
 	agent = new FakeAgent();
 });
 

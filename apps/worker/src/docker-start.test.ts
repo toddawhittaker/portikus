@@ -1,7 +1,8 @@
 import { DOCKER_GHCR_ENABLED_DEFAULT, type EgressPolicy } from "@portikus/contracts";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { dbDescribe } from "@portikus/db/testing";
+import { describe, expect, test } from "vitest";
 import { dockerConfigFor, dockerStartConfig } from "./docker-start.js";
+import { useTestDb } from "./test-db.js";
 
 const OPEN: EgressPolicy = {
 	mode: "open",
@@ -58,19 +59,8 @@ describe("dockerConfigFor", () => {
 	});
 });
 
-const skip = !hasTestDb();
-let tdb: TestDb;
-
-describe.skipIf(skip)("dockerStartConfig", () => {
-	beforeAll(async () => {
-		tdb = await createTestDb();
-	});
-	afterAll(async () => {
-		await tdb.close();
-	});
-	beforeEach(async () => {
-		await tdb.truncate();
-	});
+dbDescribe("dockerStartConfig", () => {
+	const tdb = useTestDb();
 
 	test("reads the saved mode, entries and ghcr switch", async () => {
 		// ghcr.io is on by default.

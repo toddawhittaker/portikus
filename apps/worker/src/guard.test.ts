@@ -3,39 +3,24 @@ import {
 	SAMPLE_RETENTION_MINUTES,
 	THROTTLE_LIFTED_TITLE,
 } from "@portikus/contracts";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { hasTestDb, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 import { FakeControllerClient } from "./fake-controller.js";
 import { createGuard } from "./guard.js";
+import { useTestDb } from "./test-db.js";
 
 const skip = !hasTestDb();
-let tdb: TestDb;
+const tdb = useTestDb();
 let counter = 0;
 
 const GiB = 2 ** 30;
 const MINUTE_NS = 60e9;
 const T0 = new Date("2026-09-25T12:00:00.000Z").getTime();
 
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await tdb.close();
-});
-
 beforeEach(async () => {
 	if (skip) return;
-	await tdb.truncate();
 	await tdb.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 600 })

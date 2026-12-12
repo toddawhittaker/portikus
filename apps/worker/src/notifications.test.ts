@@ -1,33 +1,13 @@
 import { MAX_NOTIFICATIONS_PER_USER } from "@portikus/contracts";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { dbTest, insertTestUser } from "@portikus/db/testing";
+import { expect } from "vitest";
 import { NOTIFICATION_MAX_AGE_DAYS, pruneNotifications } from "./notifications.js";
+import { useTestDb } from "./test-db.js";
 
 // SPEC.md section 8.5: keep each user's newest 200, none older than 90 days.
-const skip = !hasTestDb();
-let tdb: TestDb;
+const tdb = useTestDb();
 const now = new Date("2026-09-25T12:00:00Z");
 const DAY = 86_400_000;
-
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await tdb.close();
-});
-
-beforeEach(async () => {
-	if (skip) return;
-	await tdb.truncate();
-});
 
 async function insert(userId: string, title: string, at: Date): Promise<void> {
 	await tdb.db
@@ -52,7 +32,7 @@ async function titles(userId: string): Promise<string[]> {
 	return rows.map((r) => r.title);
 }
 
-test.skipIf(skip)("deletes rows older than 90 days and keeps newer ones", async () => {
+dbTest("deletes rows older than 90 days and keeps newer ones", async () => {
 	const user = await insertTestUser(tdb.db);
 	await insert(
 		user,
@@ -69,7 +49,7 @@ test.skipIf(skip)("deletes rows older than 90 days and keeps newer ones", async 
 });
 
 // SPEC.md section 24.13: a kept notice stays until its holder sees it, however old.
-test.skipIf(skip)("the age prune never removes a kept notice", async () => {
+dbTest("the age prune never removes a kept notice", async () => {
 	const user = await insertTestUser(tdb.db);
 	await tdb.db
 		.insertInto("notifications")
@@ -89,7 +69,7 @@ test.skipIf(skip)("the age prune never removes a kept notice", async () => {
 });
 
 // SPEC.md section 24.13: newer rows never push out a kept reset notice.
-test.skipIf(skip)("the per-user cap never removes a kept notice", async () => {
+dbTest("the per-user cap never removes a kept notice", async () => {
 	const alice = await insertTestUser(tdb.db);
 	const count = MAX_NOTIFICATIONS_PER_USER + 1;
 	await tdb.db
@@ -110,7 +90,7 @@ test.skipIf(skip)("the per-user cap never removes a kept notice", async () => {
 });
 
 // SPEC.md section 8.5: the hourly prune keeps what the API's trim keeps.
-test.skipIf(skip)(
+dbTest(
 	"a kept notice among the newest 200 counts toward the cap, as the API's trim does",
 	async () => {
 		const alice = await insertTestUser(tdb.db);
@@ -136,7 +116,7 @@ test.skipIf(skip)(
 	},
 );
 
-test.skipIf(skip)("keeps only each user's newest 200", async () => {
+dbTest("keeps only each user's newest 200", async () => {
 	const alice = await insertTestUser(tdb.db);
 	const bob = await insertTestUser(tdb.db);
 	const count = MAX_NOTIFICATIONS_PER_USER + 5;

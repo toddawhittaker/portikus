@@ -11,15 +11,10 @@ import {
 	PROCESS_STOP_WAIT_MS,
 	type WorkspaceState,
 } from "@portikus/contracts";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { hasTestDb, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 import { ControllerClientError } from "./controller-client.js";
 import { FakeControllerClient } from "./fake-controller.js";
 import {
@@ -28,24 +23,14 @@ import {
 	serveProcessStops,
 	startProcessStops,
 } from "./process-stops.js";
+import { useTestDb } from "./test-db.js";
 
 const skip = !hasTestDb();
-let tdb: TestDb;
+const tdb = useTestDb();
 let controller: FakeControllerClient;
-
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await tdb.close();
-});
 
 beforeEach(async () => {
 	if (skip) return;
-	await tdb.truncate();
 	controller = new FakeControllerClient();
 });
 

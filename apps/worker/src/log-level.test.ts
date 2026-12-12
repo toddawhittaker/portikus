@@ -1,27 +1,17 @@
 import type { Database } from "@portikus/db";
-import { createTestDb, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { hasTestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { Kysely } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 import { FakeControllerClient } from "./fake-controller.js";
 import { createLogLevelSync } from "./log-level.js";
+import { useTestDb } from "./test-db.js";
 
 const skip = !hasTestDb();
-let tdb: TestDb;
-
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await tdb.close();
-});
+const tdb = useTestDb();
 
 beforeEach(async () => {
 	if (skip) return;
-	await tdb.truncate();
 	await tdb.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 600 })

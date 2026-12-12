@@ -1,25 +1,21 @@
 import type { WorkspaceState } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { hasTestDb, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { Insertable, KyselyPlugin } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 import { ControllerClientError } from "./controller-client.js";
 import { FakeControllerClient } from "./fake-controller.js";
 import { createWorkspace, doStop, runOperation, startInstance } from "./lifecycle.js";
 import type { ReconcileConfig } from "./reconcile.js";
+import { useTestDb } from "./test-db.js";
 
 // Each lifecycle transition writes its state change and its outcome audit row
 // in one transaction, and an audit write that fails after a good controller
 // call is not handled as a controller failure (SPEC.md §24.11).
 
 const skip = !hasTestDb();
-let tdb: TestDb;
+const tdb = useTestDb();
 const fake = new FakeControllerClient();
 const { logger: log } = collectingLogger("info");
 
@@ -35,19 +31,8 @@ const cfg: ReconcileConfig = {
 	PREVIEW_SUFFIX: "preview.portikus.example.edu",
 };
 
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await tdb.close();
-});
-
 beforeEach(async () => {
 	if (skip) return;
-	await tdb.truncate();
 	fake.calls = [];
 	fake.createResult = {
 		created: true,

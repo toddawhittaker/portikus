@@ -3,12 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NOTIFY_FILE_OFF, type NotifyFile } from "@portikus/contracts";
 import { notifyAdministrators, recordNotification } from "@portikus/db";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { hasTestDb, insertTestUser } from "@portikus/db/testing";
 import {
 	type Alert,
 	type AlertChannels,
@@ -16,15 +11,7 @@ import {
 } from "@portikus/observability";
 import { collectingLogger } from "@portikus/observability/testing";
 import { sql } from "kysely";
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	test,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
 	ALERT_QUIET_MS,
 	ALERTS_PER_HOUR,
@@ -33,6 +20,7 @@ import {
 	KEPT_ALERT_TRIES,
 	TRIAGE_WAIT_MS,
 } from "./alerts.js";
+import { useTestDb } from "./test-db.js";
 
 const T0 = new Date("2026-10-04T12:00:00Z");
 const at = (ms: number) => new Date(T0.getTime() + ms);
@@ -63,26 +51,15 @@ describe("flood control", () => {
 });
 
 const skip = !hasTestDb();
-let tdb: TestDb;
+const tdb = useTestDb();
 const channels: AlertChannels = {
 	pushoverUserKey: "",
 	pushoverAppToken: "",
 	webhookUrl: "http://127.0.0.1:1/hook",
 };
 
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await tdb.close();
-});
-
 beforeEach(async () => {
 	if (skip) return;
-	await tdb.truncate();
 	// The worker seeds this row at start; the kept-alert mark lives in it.
 	await tdb.db
 		.insertInto("settings")

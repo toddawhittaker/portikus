@@ -1,14 +1,9 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type AgentDockerInventory, USAGE_WINDOW_DAYS } from "@portikus/contracts";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbDescribe, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import { fetchDockerInventory } from "./agent-client.js";
 import {
 	createInventoryPoll,
@@ -18,6 +13,7 @@ import {
 	pruneDockerUsage,
 	USAGE_RETENTION_DAYS,
 } from "./docker-usage.js";
+import { useTestDb } from "./test-db.js";
 
 const id = (c: string) => `sha256:${c.repeat(64)}`;
 const layer = (c: string) => `sha256:${c.repeat(64)}`;
@@ -208,19 +204,12 @@ describe("fetchDockerInventory", () => {
 	});
 });
 
-const skip = !hasTestDb();
-let tdb: TestDb;
 let counter = 0;
 
-describe.skipIf(skip)("inventory poll and retention", () => {
-	beforeAll(async () => {
-		tdb = await createTestDb();
-	});
-	afterAll(async () => {
-		await tdb.close();
-	});
+dbDescribe("inventory poll and retention", () => {
+	const tdb = useTestDb();
+
 	beforeEach(async () => {
-		await tdb.truncate();
 		await tdb.db
 			.insertInto("docker_seed")
 			.values({
