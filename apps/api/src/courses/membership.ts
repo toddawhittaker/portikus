@@ -2,7 +2,7 @@ import { requireUser } from "@portikus/auth";
 import type { LiveHelpAudienceCourse, ShareAudienceCourse } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { FastifyRequest } from "fastify";
-import type { Kysely } from "kysely";
+import { type Expression, expressionBuilder, type Kysely, sql } from "kysely";
 import { CourseParam } from "../http.js";
 
 /** True when the user holds an instructor membership in the course (ADR 0025). */
@@ -45,9 +45,30 @@ export async function teachesCourseAsInstructor(
  * True when the instructor teaches the course, is not an administrator, and
  * the member holds any membership in it: the only way an instructor may see
  * a student's shared project or usage, or help live (SPEC.md §5.2, ADR 0057).
- * `loadPreviewLookupsByIds` (preview/store.ts) repeats this query inline for a
- * batch; change both together.
+ * Each id is a value or a column of the enclosing query, so a batch check
+ * uses the same rule as `sharesCourseWith`.
  */
+export function sharesCourse(ids: {
+	instructorId: Expression<string | null>;
+	memberId: Expression<string | null>;
+	courseId: Expression<string | null>;
+}) {
+	const eb = expressionBuilder<Database, never>();
+	return eb.exists(
+		eb
+			.selectFrom("lti_memberships as teacher")
+			.innerJoin("lti_memberships as member", "member.context_id", "teacher.context_id")
+			.innerJoin("users as staff", "staff.id", "teacher.user_id")
+			.select("member.user_id")
+			.where("teacher.context_id", "=", ids.courseId)
+			.where("teacher.user_id", "=", ids.instructorId)
+			.where("teacher.role", "=", "instructor")
+			.where("staff.role", "<>", "administrator")
+			.where("member.user_id", "=", ids.memberId),
+	);
+}
+
+/** `sharesCourse` for one instructor, member and course. */
 export async function sharesCourseWith(
 	db: Kysely<Database>,
 	{
@@ -57,17 +78,17 @@ export async function sharesCourseWith(
 	}: { instructorId: string; memberId: string; courseId: string },
 ): Promise<boolean> {
 	const row = await db
-		.selectFrom("lti_memberships as teacher")
-		.innerJoin("lti_memberships as member", "member.context_id", "teacher.context_id")
-		.innerJoin("users as staff", "staff.id", "teacher.user_id")
-		.select("member.user_id")
-		.where("teacher.context_id", "=", courseId)
-		.where("teacher.user_id", "=", instructorId)
-		.where("teacher.role", "=", "instructor")
-		.where("staff.role", "<>", "administrator")
-		.where("member.user_id", "=", memberId)
-		.executeTakeFirst();
-	return row !== undefined;
+		.selectNoFrom(
+			sharesCourse({
+				instructorId: sql.val(instructorId),
+				memberId: sql.val(memberId),
+				courseId: sql.val(courseId),
+			})
+				.$castTo<boolean>()
+				.as("linked"),
+		)
+		.executeTakeFirstOrThrow();
+	return row.linked;
 }
 
 /**
