@@ -792,7 +792,11 @@ export class CodexAgent implements ChatAgent {
 		const refused = shellRefusal("Codex", command, attachments.length, busy);
 		if (refused) throw new Error(refused);
 		this.stopPending = false;
-		await this.shell.run(await this.ready(), this.threadId, command);
+		await this.shell.run(
+			() => this.ready(),
+			() => this.threadId,
+			command,
+		);
 	}
 
 	/** A slash command the chat runs itself (the fixed list in commands.ts). */

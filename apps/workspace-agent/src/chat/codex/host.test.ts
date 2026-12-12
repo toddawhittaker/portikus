@@ -1448,6 +1448,18 @@ describe("! commands", () => {
 		expect(types(got.events)).not.toContain("turn.finished");
 	});
 
+	test("a second `!` command sent while the first starts is refused, not run over it", async () => {
+		const { agent, server, got } = await setup();
+		const first = agent.send("!echo one", []);
+		const second = agent.send("!echo two", []);
+		await expect(second).rejects.toThrow("Wait for the shell command to finish.");
+		await first;
+		expect(server().requests("thread/shellCommand")).toHaveLength(1);
+		expect(
+			got.events.filter((event) => event.type === "shell").map((e) => e.command),
+		).toEqual(["echo one"]);
+	});
+
 	test("Stop before the shell command's turn starts interrupts it once the turn id arrives", async () => {
 		const { agent, server } = await setup();
 		await agent.send("!sleep 30", []);
