@@ -62,14 +62,12 @@ import { CodexShell } from "./shell.js";
 import { CodexSide } from "./side.js";
 import { codexSignInUpdate, readCodexSignIn } from "./sign-in.js";
 import { CodexSubagents } from "./subagents.js";
-import { BUSY_MESSAGE, CodexTurns, SIGN_IN_MESSAGE } from "./turns.js";
+import { BUSY_MESSAGE, CodexTurns } from "./turns.js";
 
 export type { PostedState };
 
 /** The shared, unmodified Codex CLI (SPEC.md §10.1). */
 const CODEX_COMMAND = "codex";
-
-export { SIGN_IN_MESSAGE };
 
 const STOPPED_MESSAGE = "Codex stopped. Send a message to resume.";
 const START_FAILED_MESSAGE = "Codex could not start. Send a message to try again.";

@@ -98,8 +98,11 @@ class FakeQuery {
 		return undefined;
 	}
 	modelFailure: Error | null = null;
+	/** When set, each model change waits on it, so a test can overlap two changes. */
+	modelGate: Promise<void> | null = null;
 	async setModel(model?: string) {
 		this.calls.push(`model:${model}`);
+		await this.modelGate;
 		if (this.modelFailure) throw this.modelFailure;
 	}
 	modeFailure: Error | null = null;
@@ -2382,18 +2385,34 @@ describe("models", () => {
 		test("an effort alone failing stores nothing and broadcasts nothing", async () => {
 			const { fake, a } = await ready();
 			fake.flagFailure = new Error("settings_not_applied");
-			const result = await failing(
-				fake,
-				a,
-				{ effort: "low", mode: "plan" },
-				"settings_not_applied",
-			);
+			const result = await failing(fake, a, { effort: "low" }, "settings_not_applied");
 			expect(result).toEqual({ calls: ["effort:low"], broadcast: [] });
 			expect(await stored(fake, a)).toMatchObject({
 				model: "opus",
 				effort: "medium",
 				mode: "auto",
 			});
+		});
+
+		test("an effort failing in a change with a mode and no model still sets the mode", async () => {
+			const { fake, a } = await ready();
+			fake.flagFailure = new Error("settings_not_applied");
+			const result = await failing(
+				fake,
+				a,
+				{ effort: "low", mode: "plan" },
+				"settings_not_applied",
+			);
+			expect(result.calls).toEqual(["effort:low", "mode:plan"]);
+			expect(result.broadcast).toMatchObject([
+				{
+					type: "settings",
+					agent: "claude",
+					model: "opus",
+					effort: "medium",
+					mode: "plan",
+				},
+			]);
 		});
 
 		test("applyFlagSettings failing after setModel still sets the mode and broadcasts both", async () => {
@@ -2432,6 +2451,52 @@ describe("models", () => {
 					mode: "default",
 				},
 			]);
+		});
+
+		test("a change made while another is in flight is worked out after it, so it is not undone", async () => {
+			const { fake, a } = await ready();
+			let release = () => {};
+			fake.modelGate = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			// Moving off Auto sends Ask after the model; the mode change that
+			// follows must not be overridden by that Ask.
+			a.send({ type: "set", model: "haiku" });
+			await vi.waitFor(() => expect(fake.calls).toEqual(["model:haiku"]));
+			a.send({ type: "set", mode: "plan" });
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(fake.calls).toEqual(["model:haiku"]);
+			release();
+			await vi.waitFor(() =>
+				expect(ofType(a, "settings").at(-1)).toMatchObject({
+					model: "haiku",
+					mode: "plan",
+				}),
+			);
+			expect(fake.calls).toEqual(["model:haiku", "mode:default", "mode:plan"]);
+		});
+
+		test("a change that fails does not stop the one queued behind it", async () => {
+			const { fake, a } = await ready();
+			let release = () => {};
+			fake.modelGate = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			fake.modelFailure = new Error("model_refused");
+			a.send({ type: "set", model: "sonnet" });
+			await vi.waitFor(() => expect(fake.calls).toEqual(["model:sonnet"]));
+			a.send({ type: "set", mode: "plan" });
+			release();
+			await vi.waitFor(() =>
+				expect(ofType(a, "error").map((e) => e.message)).toEqual(["model_refused"]),
+			);
+			await vi.waitFor(() =>
+				expect(ofType(a, "settings").at(-1)).toMatchObject({
+					model: "opus",
+					mode: "plan",
+				}),
+			);
+			expect(fake.calls).toEqual(["model:sonnet", "mode:plan"]);
 		});
 
 		test("setPermissionMode failing broadcasts the model and effort it took", async () => {

@@ -145,6 +145,8 @@ class ClaudeAgent implements ChatAgent {
 	/** The session's init said a skipped question may be marked so. */
 	private reportSkipped = false;
 	private readonly modelList = new ModelList((models) => this.sink.models(models));
+	/** The last settings change still running, which the next one waits for. */
+	private settingsQueue: Promise<void> = Promise.resolve();
 	private settings: ClaudeSettings = {
 		...CHAT_START_SETTINGS,
 	};
@@ -786,7 +788,18 @@ class ClaudeAgent implements ChatAgent {
 		}
 	}
 
-	async set(change: ChatSettingsChange): Promise<void> {
+	/**
+	 * Each change is worked out from the settings the one before it left, so
+	 * two browsers changing at once never undo each other's step (SPEC.md
+	 * §10.8). A failed change rejects its own caller and not the next one.
+	 */
+	set(change: ChatSettingsChange): Promise<void> {
+		const run = this.settingsQueue.then(() => this.applySettings(change));
+		this.settingsQueue = run.catch(() => undefined);
+		return run;
+	}
+
+	private async applySettings(change: ChatSettingsChange): Promise<void> {
 		const steps = nextClaudeSettings(this.settings, change, this.modelList.current);
 		// Each step is stored as soon as the SDK takes it. Whatever was taken is
 		// broadcast, also when a later step fails, so every browser shows what
@@ -806,9 +819,8 @@ class ClaudeAgent implements ChatAgent {
 					await session?.applyFlagSettings({ effortLevel: toSdkEffort(steps.effort) });
 					this.settings.effort = steps.effort;
 				} catch (error) {
-					// The mode a new model needs, such as Ask on one without Auto,
-					// must still follow it.
-					if (steps.model === undefined) throw error;
+					// The mode that goes with it, such as Ask on a model without
+					// Auto or the one a new chat restores, must still follow.
 					failures.push(error);
 				}
 			}
