@@ -56,7 +56,9 @@ while a workspace it did not create exists; that is expected.
    (`systemctl list-units 'portikus-*'`). Then
    `curl -s https://portikus.kitestringlabs.org/health`. API logs are
    `sudo journalctl -u portikus-api -o cat`.
-7. **Workspace image, only when the image VERSION changed.** Run
+7. **Workspace image, when anything under `infra/workspace-image/` changed**
+   since the commit the VM's image was built from (`git diff --stat <old>
+   <new> -- infra/workspace-image/`), whether or not its VERSION moved. Run
    `make build-workspace-image VM_IP=10.20.30.30 SSH_USER=todd`. It builds
    the image on the VM and makes it the default. Keep the previous image as
    the rollback.
