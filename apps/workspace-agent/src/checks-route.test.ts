@@ -594,11 +594,11 @@ test("a check starts under the terminals' process cap and a raised OOM score so 
 	});
 	expect(calls).toEqual([
 		{
-			file: "prlimit",
+			file: "/usr/bin/prlimit",
 			args: [
 				"--nproc=1700:1700",
 				"--",
-				"choom",
+				"/usr/bin/choom",
 				"-n",
 				"500",
 				"--",
