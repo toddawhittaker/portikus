@@ -1,5 +1,17 @@
 ---
-# Restart portikus-api and Restart portikus-worker are the portikus role's.
+# The API and worker restarts for the whole play. They sit here, after the
+# workspace_egress role's handlers, because handlers run in the order they
+# are defined: the egress limits, proxy and policy are in place before the
+# API and worker come back. The portikus role notifies them by name.
+- name: Restart portikus-api
+  ansible.builtin.systemd_service:
+    name: portikus-api
+    state: restarted
+
+- name: Restart portikus-worker
+  ansible.builtin.systemd_service:
+    name: portikus-worker
+    state: restarted
 
 # Only those running: the ghcr.io cache stays off once an administrator
 # turned it off.  The systemd module has no try-restart.

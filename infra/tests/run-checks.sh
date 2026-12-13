@@ -40,11 +40,19 @@ shell_scripts() {
     xargs -0 awk 'FNR == 1 { if (FILENAME ~ /\.sh$/ || /^#!.*[\/ ](ba)?sh$/) print FILENAME; nextfile }'
 }
 
+# image_scripts DIR TEST -- the extracted files whose first line passes the awk TEST, NUL-separated.
+image_scripts() {
+  find "$1" -type f -print0 | xargs -0 awk "FNR == 1 { if ($2) print FILENAME; nextfile }" | tr '\n' '\0'
+}
+
 shellcheck_all() {
   local image_dir status
   image_dir="$(mktemp -d)"
   python3 -B infra/tests/image-scripts.py "$image_dir" || { rm -rf "$image_dir"; return 1; }
-  shell_scripts | tr '\n' '\0' | xargs -0 shellcheck && shellcheck --shell=sh "$image_dir"/*
+  # Only the sourced profile.d fragments have no shebang to name their shell.
+  shell_scripts | tr '\n' '\0' | xargs -0 shellcheck &&
+    image_scripts "$image_dir" '/^#!/' | xargs -0 shellcheck &&
+    image_scripts "$image_dir" '!/^#!/' | xargs -0 shellcheck --shell=sh
   status=$?
   rm -rf "$image_dir"
   return "$status"
