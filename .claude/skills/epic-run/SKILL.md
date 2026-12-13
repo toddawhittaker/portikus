@@ -26,6 +26,12 @@ Do not put epic status in memory.
    plan PR. Give each task a "starts after" column naming the task PRs
    whose files or code it needs (often none). Ask Todd plan questions one at a time, each with a
    recommendation.
+   **Keep test cleanups out of fix and feature epics.** Work that changes
+   no product code (test refactors, shared test helpers, tidying specs)
+   goes in its own epic or its own PR into main, planned to start after
+   this epic merges. Folding it in makes the fixes wait on extra tasks,
+   review rounds and the flakes those tasks cause: in Epic 98 that cost
+   about two hours. Tell Todd the split at plan time.
    **Then stop for Todd's approval.** Show Todd the plan itself, not just
    a link: each task with its owner agent, model, files and the issues it
    closes, the waves, and the rulings made. Ask for approval and wait.
@@ -94,10 +100,12 @@ Do not put epic status in memory.
    merge since the last green one: bisect that range (read each task's
    own run, then rerun the browser specs it touches) rather than expecting
    one push run per merge commit.
-9. **Reviews** start as soon as the first large share of the epic has
-   landed (for example waves one and two), on a read-only worktree at that
-   epic head, while the last tasks still run. When those land, the same
-   reviewers do a short pass over the remaining diff. Run in parallel:
+9. **Review each task as it merges,** not in a batch at the end. When a
+   task PR lands, start its reviewers on a read-only worktree at that
+   epic commit, scoped to that PR's diff, while the other tasks run; PRs
+   that land within a few minutes of each other share one review. Fix-round
+   PRs are reviewed the same way. Never wait for the last task to land
+   before reviewing the ones already in. Run in parallel, per the diff:
    - code-reviewer always, over the epic head and the whole repo's dead
      code;
    - security-reviewer when the epic touches auth, the preview gateway,
@@ -122,7 +130,10 @@ Do not put epic status in memory.
     rehearsal-oidc-mock` for the sign-in trial, the full smoke with the
     sign-in file (three lines: email, password and the second-factor
     secret; the kept one is `~/.config/portikus/rehearsal-signin`), then
-    `make security-test`. `make rehearsal-up` only when no VM exists.
+    `make security-test`. Add `PORTIKUS_SECURITY_HEAVY=1` (the reboot and
+    cross-workspace checks, about 25 minutes) only when the diff since the
+    last heavy pass touches the areas security-reviewer covers in step 9,
+    or infra or packaging. `make rehearsal-up` only when no VM exists.
     Delete a workspace row left in `error` by a stopped run before
     rerunning, and keep the VM until the results are read.
     In a fix batch, plan VM-only verification (a version pin, an install
@@ -145,6 +156,11 @@ Do not put epic status in memory.
     **Reruns roll back; they do not rebuild.** After a later fix, the
     same snapshot-first sequence again: rollback, `make deploy-app`, the
     smoke and `make security-test`.
+    **Skip a rerun the diff cannot affect.** Before a VM rerun, read
+    `git diff --stat <last VM-tested commit> <epic head>`. When it holds
+    only browser and unit tests (`e2e/`, `*.test.*`) and docs, do not
+    rerun: the last pass stands, and the epic PR says which commit the
+    VM tested and that later commits change only tests or docs.
 12. **Fold task** (last task PR): draft it while the fix round runs,
     since the task PR bodies already hold the STATUS lines, and finish it
     when the last fix lands. In STATUS.md add the epic's entry of one
@@ -169,7 +185,11 @@ Do not put epic status in memory.
     deploy-app` from main, the full smoke with the kept sign-in file and
     `make security-test`. Only when both pass with 0 failures, `make
     rehearsal-snapshot`; otherwise keep the old snapshot and report the
-    failures. Never offer to destroy the rehearsal VM.
+    failures. When main differs from the commit the VM last passed only in
+    tests and docs (step 11, "Skip a rerun"), skip the smoke and security
+    test: rollback, `make deploy-app` from main, check `/health` and an
+    empty workspace list, then `make rehearsal-snapshot`. Never offer to
+    destroy the rehearsal VM.
 
 ## Gotchas
 
