@@ -106,8 +106,11 @@ class FakeQuery {
 		if (this.modelFailure) throw this.modelFailure;
 	}
 	modeFailure: Error | null = null;
+	/** When set, each mode change waits on it, so a test can hold one open. */
+	modeGate: Promise<void> | null = null;
 	async setPermissionMode(mode: string) {
 		this.calls.push(`mode:${mode}`);
+		await this.modeGate;
 		if (this.modeFailure) throw this.modeFailure;
 	}
 	/** The flag layer as the SDK documents it: top-level keys shallow-merge. */
@@ -2575,20 +2578,39 @@ describe("models", () => {
 				});
 			});
 
-			test("does not hold up a new session", async () => {
+			test("a new session's changes still wait behind the old session's, so none run at once", async () => {
 				const { fake, a } = await ready();
+				vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+				// X is stuck on the first session, and A is queued behind it.
 				stall(fake);
 				a.send({ type: "set", model: "sonnet" });
-				await vi.waitFor(() => expect(fake.calls).toEqual(["model:sonnet"]));
-				fake.close();
-				await vi.waitFor(() => expect(ofType(a, "error")).toHaveLength(1));
-				a.send({ type: "send", text: "again", attachments: [] });
-				await vi.waitFor(() => expect(queries).toHaveLength(2));
-				const next = queries[1] as FakeQuery;
+				await settle(() => expect(fake.calls).toEqual(["model:sonnet"]));
 				a.send({ type: "set", mode: "plan" });
-				await vi.waitFor(() => expect(next.calls).toContain("mode:plan"));
-				await vi.waitFor(() =>
-					expect(ofType(a, "settings").at(-1)).toMatchObject({ mode: "plan" }),
+				// The first session ends and a second starts; B queues on it.
+				fake.close();
+				await settle(() => expect(ofType(a, "error")).toHaveLength(1));
+				a.send({ type: "send", text: "again", attachments: [] });
+				await settle(() => expect(queries).toHaveLength(2));
+				const next = queries[1] as FakeQuery;
+				let releaseA = () => {};
+				next.modeGate = new Promise<void>((resolve) => {
+					releaseA = resolve;
+				});
+				a.send({ type: "set", mode: "default" });
+				await new Promise((resolve) => setImmediate(resolve));
+				expect(next.calls).toEqual([]);
+				// X times out: A starts on the second session and B still waits.
+				await vi.advanceTimersByTimeAsync(SETTINGS_CHANGE_TIMEOUT_MS);
+				await settle(() => expect(next.calls).toEqual(["mode:plan"]));
+				await new Promise((resolve) => setImmediate(resolve));
+				expect(next.calls).toEqual(["mode:plan"]);
+				releaseA();
+				await settle(() => expect(next.calls).toEqual(["mode:plan", "mode:default"]));
+				await settle(() =>
+					expect(ofType(a, "settings").at(-1)).toMatchObject({
+						model: "opus",
+						mode: "default",
+					}),
 				);
 			});
 		});
