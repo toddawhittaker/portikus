@@ -41,13 +41,6 @@ import {
 	seedUseText,
 } from "./text.js";
 
-const STATE_LABEL: Record<SeedJob["state"], string> = {
-	queued: "Waiting to start",
-	running: "Running",
-	succeeded: "Finished",
-	failed: "Failed",
-};
-
 const SUB_HEADING = "pk-group-label";
 
 /** The seed meter turns to the warning colour from this share of its limit (DESIGN.md, status colour). */
@@ -322,7 +315,6 @@ function LatestRebuild({ job }: { job: SeedJob }) {
 				prefix="docker-seed"
 				listTestId="docker-seed-job"
 				state={job.state}
-				stateLabel={STATE_LABEL[job.state]}
 				// A finished job's last step only repeats the state.
 				step={job.state === "running" || job.state === "failed" ? ` ${job.step}` : null}
 				message={job.message}

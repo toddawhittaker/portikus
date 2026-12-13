@@ -669,7 +669,7 @@ function ViewButtons({
 	if (markdown) {
 		return (
 			<fieldset className="pk-segmented">
-				<legend className="pk-visually-hidden">File view</legend>
+				<legend className="sr-only">File view</legend>
 				<button
 					type="button"
 					ref={buttonRef("diff")}
@@ -685,7 +685,7 @@ function ViewButtons({
 	const viewing = viewModes && view === "view";
 	return (
 		<fieldset className="pk-segmented">
-			<legend className="pk-visually-hidden">File view</legend>
+			<legend className="sr-only">File view</legend>
 			{viewModes ? (
 				<button
 					type="button"

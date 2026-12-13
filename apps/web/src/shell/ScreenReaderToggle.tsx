@@ -44,7 +44,7 @@ export function ScreenReaderToggle() {
 				{on ? "Turn off screen-reader mode" : "Turn on screen-reader mode"}
 			</button>
 			<p
-				className="pk-visually-hidden"
+				className="sr-only"
 				role="status"
 				aria-live="polite"
 				data-testid="screen-reader-status"

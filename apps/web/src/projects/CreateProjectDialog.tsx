@@ -147,7 +147,7 @@ export function CreateProjectDialog({
 							What to create
 						</span>
 						<fieldset className="pk-segmented self-start">
-							<legend className="pk-visually-hidden">What to create</legend>
+							<legend className="sr-only">What to create</legend>
 							{modeOptions.map((option) => (
 								<button
 									key={option.value}

@@ -14,9 +14,9 @@ import {
 } from "@portikus/ui";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, errorText } from "../../api/request.js";
+import { Choice } from "../../common/Choice.js";
 import { CheckResult } from "../CheckResult.js";
 import { AcmeFields } from "./AcmeFields.js";
-import { Choice } from "./Choice.js";
 import {
 	type CertificateForm,
 	DIRECTORY_LABEL,

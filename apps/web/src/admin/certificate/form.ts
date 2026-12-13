@@ -151,14 +151,6 @@ export const KIND_LABEL: Record<NonNullable<CertificateJobView["kind"]>, string>
 	reset: "Reset to the internal authority",
 };
 
-export const STATE_LABEL: Record<CertificateJobView["state"], string> = {
-	queued: "Waiting to start",
-	running: "Running",
-	succeeded: "Finished",
-	failed: "Failed",
-	refused: "Refused",
-};
-
 const key = (provider: DnsProvider, field: string) => `${provider}.${field}`;
 
 export function directoryChoice(url: string): DirectoryChoice {

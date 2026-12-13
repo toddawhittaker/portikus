@@ -3,6 +3,7 @@ import { SHARE_DURATION_HOURS } from "@portikus/contracts";
 import { Button, Dialog, DialogRoot, Skeleton } from "@portikus/ui";
 import { useEffect, useState } from "react";
 import { ApiError } from "../api/request.js";
+import { Choice } from "../common/Choice.js";
 import { DialogError } from "../common/DialogError.js";
 import { shortTime, timeAgo, timeLeft } from "../text.js";
 import { useChangeProjectShare, useProjectShare } from "./queries.js";
@@ -62,44 +63,25 @@ function CoursePicker({
 	onPick: (courseId: string) => void;
 }) {
 	return (
-		<fieldset
-			className="m-0 mb-4 grid gap-2 border-0 p-0"
-			data-testid="share-course-picker"
-			aria-describedby={invalid ? "share-course-error" : undefined}
-		>
-			<legend className="mb-2 p-0 font-medium text-sm text-ink">
-				Which course should see it
-			</legend>
-			{audience.map((course) => (
-				<label key={course.courseId} className="flex items-start gap-2 text-sm">
-					<input
-						type="radio"
-						name="share-course"
-						className="pk-focus-ring mt-0.5"
-						value={course.courseId}
-						checked={picked === course.courseId}
-						aria-invalid={invalid || undefined}
-						onChange={() => onPick(course.courseId)}
-					/>
-					<span>
-						{course.courseTitle}
-						<span className="block text-ink-muted">
-							Instructors: {instructorNames(course)}
-						</span>
-					</span>
-				</label>
-			))}
-			{invalid ? (
-				<p
-					id="share-course-error"
-					role="alert"
-					className="m-0 text-sm text-status-error"
-					data-testid="share-course-error"
-				>
-					Choose a course first.
-				</p>
-			) : null}
-		</fieldset>
+		<div className="mb-4">
+			<Choice
+				legend="Which course should see it"
+				name="share-course"
+				testId="share-course-picker"
+				value={picked}
+				choices={audience.map((course) => ({
+					value: course.courseId,
+					label: course.courseTitle,
+					text: `Instructors: ${instructorNames(course)}`,
+				}))}
+				onChange={onPick}
+				error={
+					invalid
+						? { id: "share-course-error", text: "Choose a course first." }
+						: undefined
+				}
+			/>
+		</div>
 	);
 }
 
@@ -245,7 +227,7 @@ export function ShareDialog({
 				}
 			>
 				{/* Always mounted, so the change is announced. */}
-				<p className="pk-visually-hidden" role="status" data-testid="share-status">
+				<p className="sr-only" role="status" data-testid="share-status">
 					{changed}
 				</p>
 				{status.isPending ? (

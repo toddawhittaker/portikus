@@ -430,10 +430,6 @@
 		flex: 1 1 auto;
 		min-height: var(--size-control-lg);
 	}
-	/* The primary action leads the row the others share. */
-	.pk-admin-actions > .pk-btn.bg-accent {
-		order: -1;
-	}
 	.pk-filter-search {
 		flex: 1 1 12rem;
 		width: auto;

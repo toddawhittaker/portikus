@@ -136,7 +136,7 @@ function SubagentRow({
 					{description}
 				</span>{" "}
 				<span className="pk-agent-type">{subagent.type}</span>{" "}
-				<span className="pk-visually-hidden">({subagent.state})</span>
+				<span className="sr-only">({subagent.state})</span>
 			</Link>
 		</li>
 	);
@@ -297,7 +297,7 @@ function AgentRow({
 								{shortElapsed(length)}
 							</time>
 							{isUnread && terminal.state !== "working" ? (
-								<span className="pk-visually-hidden">, unread</span>
+								<span className="sr-only">, unread</span>
 							) : null}
 						</span>
 					</Link>

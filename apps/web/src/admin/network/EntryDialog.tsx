@@ -8,7 +8,21 @@ import {
 import { Button, Dialog, DialogRoot, TextField, useToast } from "@portikus/ui";
 import { type KeyboardEvent, useState } from "react";
 import { announced } from "../../common/announced.js";
+import { Choice } from "../../common/Choice.js";
 import { egressErrorText, isStale, useEgressWrite } from "./queries.js";
+
+const KIND_CHOICES: { value: EgressEntryKind; label: string; text: string }[] = [
+	{
+		value: "host",
+		label: "Host name",
+		text: "Such as api.example.edu. Use this for almost everything.",
+	},
+	{
+		value: "range",
+		label: "Address range",
+		text: "Such as 203.0.113.0/24, for a service reached by address, not by name.",
+	},
+];
 
 /** What the dialog starts with: an existing entry to edit, or a new one. */
 export interface EntryDraft {
@@ -122,41 +136,13 @@ export function EntryDialog({
 				}
 			>
 				<div className="grid gap-4">
-					<fieldset className="m-0 grid gap-2 border-0 p-0">
-						<legend className="mb-2 p-0 font-medium text-sm text-ink">Kind</legend>
-						<label className="flex items-start gap-2 text-sm">
-							<input
-								type="radio"
-								name="egress-kind"
-								className="pk-focus-ring mt-0.5"
-								checked={kind === "host"}
-								data-testid="egress-kind-host"
-								onChange={() => setKind("host")}
-							/>
-							<span>
-								Host name
-								<span className="block text-ink-muted">
-									Such as api.example.edu. Use this for almost everything.
-								</span>
-							</span>
-						</label>
-						<label className="flex items-start gap-2 text-sm">
-							<input
-								type="radio"
-								name="egress-kind"
-								className="pk-focus-ring mt-0.5"
-								checked={kind === "range"}
-								data-testid="egress-kind-range"
-								onChange={() => setKind("range")}
-							/>
-							<span>
-								Address range
-								<span className="block text-ink-muted">
-									Such as 203.0.113.0/24, for a service reached by address, not by name.
-								</span>
-							</span>
-						</label>
-					</fieldset>
+					<Choice
+						legend="Kind"
+						name="egress-kind"
+						value={kind}
+						choices={KIND_CHOICES}
+						onChange={setKind}
+					/>
 					<TextField
 						id="egress-entry-value"
 						label={kind === "host" ? "Host name" : "Address range"}

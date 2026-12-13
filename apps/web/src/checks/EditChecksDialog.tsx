@@ -135,7 +135,7 @@ export function EditChecksDialog({
 								data-testid={`check-name-${index}`}
 								label={
 									<>
-										<span className="pk-visually-hidden">Check {index + 1} </span>
+										<span className="sr-only">Check {index + 1} </span>
 										Name
 									</>
 								}
@@ -149,7 +149,7 @@ export function EditChecksDialog({
 								data-testid={`check-command-${index}`}
 								label={
 									<>
-										<span className="pk-visually-hidden">Check {index + 1} </span>
+										<span className="sr-only">Check {index + 1} </span>
 										Command
 									</>
 								}
