@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { FakeWorkspaceProvider } from "../fake-provider.js";
@@ -276,55 +277,62 @@ describe("GET /egress-policy", () => {
 		(await app.inject({ method: "GET", url: "/egress-policy", headers: auth })).json();
 	const NONE = { appliedVersion: null, appliedAt: null, error: null };
 
-	test("files that are not JSON, or not objects, answer as if nothing applied", async () => {
-		writeFileSync(join(stateDir, "applied.json"), "{broken");
+	/** A server whose log lines the test can read. */
+	async function logged() {
+		const { logger, lines } = collectingLogger();
+		const provider = new FakeWorkspaceProvider();
+		await app.close();
+		app = buildServer({
+			provider,
+			seedHost: provider,
+			token: TOKEN,
+			logger,
+			egress: { requestPath, stateDir, timeoutMs: 400, pollMs: 20 },
+		});
+		return lines;
+	}
+
+	test("a status file that is not JSON, or not an object, reports no error", async () => {
 		writeFileSync(join(stateDir, "status.json"), "not json");
 		expect(await get()).toEqual(NONE);
-		writeFileSync(join(stateDir, "applied.json"), "null");
 		writeFileSync(join(stateDir, "status.json"), "[1]");
 		expect(await get()).toEqual(NONE);
-		writeFileSync(join(stateDir, "applied.json"), "7");
 		writeFileSync(join(stateDir, "status.json"), '"x"');
 		expect(await get()).toEqual(NONE);
 	});
 
-	test("an applied file with a numeric version and a time is believed even when the rest of the policy is not valid", async () => {
+	test("a damaged applied file answers as if nothing applied and logs a warning without its contents", async () => {
+		const lines = await logged();
 		writeFileSync(
-			join(stateDir, "applied.json"),
-			JSON.stringify({ policy: { version: 4 }, appliedAt: "2026-09-27T11:00:00.000Z" }),
+			join(stateDir, "status.json"),
+			JSON.stringify({ requestId: "r", version: 5, ok: false, error: "bad", at: "x" }),
 		);
-		expect(await get()).toEqual({
-			appliedVersion: 4,
-			appliedAt: "2026-09-27T11:00:00.000Z",
-			error: null,
-		});
+		const damaged = [
+			"{broken-SECRET",
+			"null",
+			"7",
+			// A numeric version and a time, but not a valid policy.
+			JSON.stringify({ policy: { version: 4 }, appliedAt: "SECRET-time" }),
+			// A valid policy with no time.
+			JSON.stringify({ policy: { ...body, version: 4, names: ["SECRET.example"] } }),
+			JSON.stringify({ policy: { ...body, version: 4 }, appliedAt: 5 }),
+			JSON.stringify({ policy: { ...body, version: "4" }, appliedAt: "SECRET-time" }),
+			JSON.stringify({ appliedAt: "SECRET-time" }),
+		];
+		for (const text of damaged) {
+			lines.length = 0;
+			writeFileSync(join(stateDir, "applied.json"), text);
+			expect(await get(), text).toEqual({ ...NONE, error: "bad" });
+			const warned = lines.filter((l) => l.level === "warn");
+			expect(warned, text).toHaveLength(1);
+			expect(JSON.stringify(warned)).not.toContain("SECRET");
+		}
 	});
 
-	test("each field of the applied file counts on its own", async () => {
-		writeFileSync(
-			join(stateDir, "applied.json"),
-			JSON.stringify({ policy: { ...body, version: 4 } }),
-		);
-		expect(await get()).toEqual({ appliedVersion: 4, appliedAt: null, error: null });
-		writeFileSync(
-			join(stateDir, "applied.json"),
-			JSON.stringify({
-				policy: { ...body, version: "4" },
-				appliedAt: "2026-09-27T11:00:00.000Z",
-			}),
-		);
-		expect(await get()).toEqual({
-			appliedVersion: null,
-			appliedAt: "2026-09-27T11:00:00.000Z",
-			error: null,
-		});
-		writeFileSync(
-			join(stateDir, "applied.json"),
-			JSON.stringify({ policy: { ...body, version: 4 }, appliedAt: 5 }),
-		);
-		expect(await get()).toEqual({ appliedVersion: 4, appliedAt: null, error: null });
-		writeFileSync(join(stateDir, "applied.json"), JSON.stringify({ appliedAt: "x" }));
-		expect(await get()).toEqual({ appliedVersion: null, appliedAt: "x", error: null });
+	test("a missing applied file logs nothing", async () => {
+		const lines = await logged();
+		expect(await get()).toEqual(NONE);
+		expect(lines.filter((l) => l.level === "warn")).toEqual([]);
 	});
 
 	test("only a failed status with a text error is reported", async () => {

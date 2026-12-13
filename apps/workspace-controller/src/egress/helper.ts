@@ -178,10 +178,15 @@ async function writeState(
 	await rename(tmp, final);
 }
 
-async function readApplied(deps: HelperDeps): Promise<AppliedFile | null> {
+function readApplied(deps: HelperDeps): Promise<AppliedFile | null> {
+	return readAppliedFile(deps.stateDir);
+}
+
+/** `applied.json` in `stateDir`: null when absent, and throws when it is not a whole valid record. */
+export async function readAppliedFile(stateDir: string): Promise<AppliedFile | null> {
 	let text: string;
 	try {
-		text = await readFile(join(deps.stateDir, STATE_FILES.applied), "utf8");
+		text = await readFile(join(stateDir, STATE_FILES.applied), "utf8");
 	} catch (e) {
 		if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
 		throw e;
