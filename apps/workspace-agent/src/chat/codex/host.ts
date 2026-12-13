@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import {
 	type ChatAttachment,
@@ -34,8 +33,7 @@ import { codexCache } from "./cache.js";
 import { codexCommands, slashCommand, startsTurn } from "./commands.js";
 import { CodexContextWindows } from "./context-window.js";
 import { CodexHandoff, codexTranscript } from "./handoff.js";
-import { recentTurns, replayTurns, turnStatus, userShell } from "./history.js";
-import { type CodexInput, codexInput } from "./input.js";
+import { recentTurns, replayTurns, userShell } from "./history.js";
 import { CodexItemMapper } from "./mapper.js";
 import { CodexMcp } from "./mcp.js";
 import { CODEX_MODES, DEFAULT_WORKSPACE_SANDBOX, type SandboxPolicy } from "./modes.js";
@@ -52,34 +50,29 @@ import {
 	TextItem,
 	ThreadResult,
 	TokenUsageNotification,
-	type TurnError,
-	TurnNotification,
-	TurnStartResult,
 } from "./protocol.js";
 import { CodexRequests, type PostedState } from "./requests.js";
 import {
-	type Collaboration,
 	changedSettings,
 	modelInfos,
 	type Settings,
 	threadParams,
-	turnStartParams,
 } from "./settings.js";
 import { CodexShell } from "./shell.js";
 import { CodexSide } from "./side.js";
 import { codexSignInUpdate, readCodexSignIn } from "./sign-in.js";
 import { CodexSubagents } from "./subagents.js";
+import { BUSY_MESSAGE, CodexTurns, SIGN_IN_MESSAGE } from "./turns.js";
 
 export type { PostedState };
 
 /** The shared, unmodified Codex CLI (SPEC.md §10.1). */
 const CODEX_COMMAND = "codex";
 
-export const SIGN_IN_MESSAGE =
-	"Sign in to Codex in a Codex (TUI) tab, or run codex login --device-auth";
+export { SIGN_IN_MESSAGE };
+
 const STOPPED_MESSAGE = "Codex stopped. Send a message to resume.";
 const START_FAILED_MESSAGE = "Codex could not start. Send a message to try again.";
-const BUSY_MESSAGE = "Wait for Codex to finish, or stop it first.";
 
 export interface CodexHostOptions {
 	terminalId: string;
@@ -108,13 +101,6 @@ export class CodexChatHost extends ChatCore {
 	}
 }
 
-/** What an error a turn ended with tells the student. */
-function errorText(error: TurnError | null | undefined): string {
-	if (error?.codexErrorInfo === "unauthorized") return SIGN_IN_MESSAGE;
-	const message = error?.message?.trim();
-	return message ? message.slice(0, 500) : "Codex hit an error.";
-}
-
 /** The Codex driver behind the chat core: app-server in, chat events out. */
 export class CodexAgent implements ChatAgent {
 	private sink!: ChatSink;
@@ -123,23 +109,8 @@ export class CodexAgent implements ChatAgent {
 	private stopping = false;
 	private threadId: string | null = null;
 	private threadName: string | null = null;
-	private turnId: string | null = null;
-	private turnRunning = false;
-	/** A send is reading its attachments before its turn starts; a second send steers. */
-	private sending: Promise<void> | null = null;
-	/** Stop was pressed before Codex gave the turn's id; it is sent when the id arrives. */
-	private stopPending = false;
-	/** Resolves once the running turn's id is known, for a steer. */
-	private turnStart: Promise<void> | null = null;
-	/** The turn has shown its error already. */
-	private turnErrorShown = false;
-	/** The plan a Plan turn ended with, which its card asks about. */
-	private plan: { id: string; text: string } | null = null;
-	/** Messages that wait for the running turn to end, such as a deny reason after Cancel. */
-	private afterTurn: string[] = [];
-	/** The collaboration mode last sent; Codex keeps it for later turns. */
-	private collaboration: Collaboration = "default";
 	private mapper = new CodexItemMapper();
+	private readonly turns: CodexTurns;
 	private readonly subagents: CodexSubagents;
 	private readonly requests: CodexRequests;
 	private readonly mcp: CodexMcp;
@@ -165,8 +136,8 @@ export class CodexAgent implements ChatAgent {
 			sink: () => this.sink,
 			mapperOf: (threadId) => this.mapperOf(threadId),
 			isSide: (threadId) => this.side.owns(threadId),
-			deliver: (message, steerable) => this.deliver(message, steerable),
-			send: (message) => this.startOrQueue(message),
+			deliver: (message, steerable) => this.turns.deliver(message, steerable),
+			send: (message) => this.turns.startOrQueue(message),
 			setMode: (mode) => {
 				this.settings.mode = mode;
 				this.broadcastSettings();
@@ -178,6 +149,18 @@ export class CodexAgent implements ChatAgent {
 			() => this.threadId,
 		);
 		this.shell = new CodexShell(() => this.sink);
+		this.turns = new CodexTurns({
+			homeDir: options.homeDir,
+			projectDir: options.projectDir,
+			sink: () => this.sink,
+			ready: () => this.ready(),
+			client: () => this.client,
+			threadId: () => this.threadId,
+			settings: () => this.settings,
+			workspace: () => this.workspace,
+			shell: this.shell,
+			requests: this.requests,
+		});
 		this.side = new CodexSide({
 			projectDir: options.projectDir,
 			client: () => this.ready(),
@@ -396,7 +379,7 @@ export class CodexAgent implements ChatAgent {
 		this.requests.end();
 		this.subagents.ended(subagents);
 		this.shell.end();
-		if (this.turnRunning) this.finishTurn("error", null);
+		if (this.turns.running) this.turns.finish("error", null);
 	}
 
 	private onNotification(method: string, params: unknown): void {
@@ -431,10 +414,10 @@ export class CodexAgent implements ChatAgent {
 	private onThreadEvent(method: string, params: unknown): void {
 		switch (method) {
 			case "turn/started":
-				this.turnStarted(params);
+				this.turns.started(params);
 				return;
 			case "turn/completed":
-				this.turnCompleted(params);
+				this.turns.completed(params);
 				return;
 			case "item/started":
 			case "item/completed":
@@ -481,34 +464,9 @@ export class CodexAgent implements ChatAgent {
 			case "error": {
 				const error = parsed(ErrorNotification, params);
 				if (!error || error.willRetry) return;
-				this.turnErrorShown = true;
-				this.turnFailed(error.error);
+				this.turns.errored(error.error);
 			}
 		}
-	}
-
-	private turnStarted(params: unknown): void {
-		const turn = parsed(TurnNotification, params)?.turn;
-		if (!turn) return;
-		if (!this.shell.claimsTurn(turn.id, this.turnRunning)) {
-			this.turnId = turn.id;
-			if (!this.turnRunning) this.beginTurn();
-		}
-		this.interruptIfPending();
-	}
-
-	private interruptIfPending(): void {
-		if (!this.stopPending) return;
-		this.stopPending = false;
-		void this.interrupt();
-	}
-
-	private turnCompleted(params: unknown): void {
-		const turn = parsed(TurnNotification, params)?.turn;
-		if (!turn) return;
-		if (this.shell.endsWith(turn.id)) return;
-		if (!this.turnRunning) return;
-		this.finishTurn(turnStatus(turn.status), turn.error ?? null);
 	}
 
 	private itemEvent(method: string, params: unknown): void {
@@ -531,63 +489,14 @@ export class CodexAgent implements ChatAgent {
 		}
 		if (base.type === "plan") {
 			const text = parsed(TextItem, item)?.text;
-			if (text) this.plan = { id: base.id, text };
+			if (text) this.turns.planReady({ id: base.id, text });
 		}
 		for (const event of this.mapper.completed(item)) this.sink.emit(event);
-	}
-
-	private beginTurn(): void {
-		this.turnRunning = true;
-		this.stopPending = false;
-		this.turnErrorShown = false;
-		this.plan = null;
-		this.sink.emit({ type: "turn.started", at: Date.now() });
-	}
-
-	private finishTurn(
-		status: "done" | "interrupted" | "error",
-		error: TurnError | null,
-	): void {
-		this.turnRunning = false;
-		this.turnId = null;
-		this.turnStart = null;
-		this.stopPending = false;
-		if (error && !this.turnErrorShown) this.turnFailed(error);
-		this.sink.emit({ type: "turn.finished", status, at: Date.now() });
-		const plan = this.plan;
-		this.plan = null;
-		if (plan && status === "done") this.requests.askAboutPlan(plan);
-		for (const message of this.afterTurn.splice(0)) {
-			void this.startOrQueue(message).catch(() => undefined);
-		}
-	}
-
-	/** Show a turn's error; one that says the student is signed out also shows the warning. */
-	private turnFailed(error: TurnError | null | undefined): void {
-		if (error?.codexErrorInfo === "unauthorized") this.sink.signIn("signedOut");
-		this.sink.emit({ type: "error", message: errorText(error) });
 	}
 
 	/** The item mapper of the thread a request is about. */
 	private mapperOf(threadId: string): CodexItemMapper {
 		return threadId === this.threadId ? this.mapper : this.subagents.mapper(threadId);
-	}
-
-	/**
-	 * A deny reason, sent as the student's next message: into the running
-	 * turn when Codex goes on with it, else once the turn ends.
-	 */
-	private async deliver(message: string, steerable: boolean): Promise<void> {
-		if (this.turnRunning && steerable) {
-			try {
-				await this.steer(message);
-				return;
-			} catch {
-				// The turn ended first; the message starts the next one.
-			}
-		}
-		if (this.turnRunning) this.afterTurn.push(message);
-		else await this.startOrQueue(message).catch(() => undefined);
 	}
 
 	async history(_turnRunning: boolean): ReturnType<ChatAgent["history"]> {
@@ -648,18 +557,8 @@ export class CodexAgent implements ChatAgent {
 	/** Codex keeps its "for this chat" grants itself; there are no rules to revoke. */
 	async revokeRule(_rule: string): Promise<void> {}
 
-	async interrupt(): Promise<void> {
-		if (!this.shell.running && !this.turnRunning) return;
-		const turnId = this.shell.running ? this.shell.turnId : this.turnId;
-		const client = this.client;
-		// Codex may still be starting; the Stop is sent once the turn's id arrives.
-		if (!turnId || !client || !this.threadId) {
-			this.stopPending = true;
-			return;
-		}
-		await client
-			.request("turn/interrupt", { threadId: this.threadId, turnId })
-			.catch(() => undefined);
+	interrupt(): Promise<void> {
+		return this.turns.interrupt();
 	}
 
 	runsLocally(text: string, attachments: ChatAttachment[]): boolean {
@@ -672,117 +571,7 @@ export class CodexAgent implements ChatAgent {
 		if (isShellCommand(text)) return this.runShell(shellCommandText(text), attachments);
 		const command = attachments.length === 0 ? slashCommand(text) : null;
 		if (command) return this.runCommand(command, text);
-		return this.startOrQueue(text, attachments);
-	}
-
-	/**
-	 * Send text as the student's message, never as a `!` or `/` command: the
-	 * text is a deny reason or a plan answer, not something typed in the box.
-	 */
-	private async startOrQueue(
-		text: string,
-		attachments: ChatAttachment[] = [],
-	): Promise<void> {
-		if (this.shell.running) throw new Error(SHELL_RUNNING_MESSAGE);
-		if (this.turnRunning) return this.steer(text, attachments);
-		while (this.sending) {
-			// An earlier send is still starting its turn; this one joins it.
-			await this.sending;
-			if (this.turnRunning) return this.steer(text, attachments);
-		}
-		const started = this.startTurn(text, attachments);
-		const sending = started.then(
-			() => undefined,
-			() => undefined,
-		);
-		this.sending = sending;
-		try {
-			await started;
-		} finally {
-			if (this.sending === sending) this.sending = null;
-		}
-	}
-
-	private input(text: string, attachments: ChatAttachment[]): Promise<CodexInput[]> {
-		return codexInput(this.options.homeDir, this.options.projectDir, text, attachments);
-	}
-
-	private async startTurn(text: string, attachments: ChatAttachment[]): Promise<void> {
-		const input = await this.input(text, attachments);
-		if (input.length === 0) return;
-		const client = await this.ready();
-		const messageId = this.userMessage(text, attachments);
-		this.beginTurn();
-		const collaboration = this.settings.mode === "plan" ? "plan" : "default";
-		const start = client.request("turn/start", {
-			...turnStartParams(
-				this.threadId,
-				input,
-				this.settings,
-				this.workspace,
-				collaboration,
-				this.collaboration,
-			),
-			clientUserMessageId: messageId,
-		});
-		this.turnStart = start.then(
-			(result) => {
-				const turn = parsed(TurnStartResult, result)?.turn;
-				if (turn && this.turnRunning) {
-					this.turnId ??= turn.id;
-					this.interruptIfPending();
-				}
-			},
-			() => undefined,
-		);
-		try {
-			await start;
-			this.collaboration = collaboration;
-		} catch (error) {
-			if (this.turnRunning) this.finishTurn("error", null);
-			throw new Error(error instanceof Error ? error.message : "Codex did not start.");
-		}
-	}
-
-	/** Add a message to the running turn. */
-	private async steer(text: string, attachments: ChatAttachment[] = []): Promise<void> {
-		const input = await this.input(text, attachments);
-		if (input.length === 0) return;
-		await this.turnStart;
-		const client = this.client;
-		if (!client || !this.turnId) throw new Error(BUSY_MESSAGE);
-		const messageId = randomUUID();
-		try {
-			await client.request("turn/steer", {
-				threadId: this.threadId,
-				input,
-				expectedTurnId: this.turnId,
-				clientUserMessageId: messageId,
-			});
-		} catch {
-			throw new Error("Codex cannot take a message right now. Wait, or stop it first.");
-		}
-		this.userMessage(text, attachments, messageId);
-	}
-
-	/**
-	 * Show the student's message. Its id goes to Codex as the message's
-	 * client id, which the rebuilt history keeps, so whatever is placed after
-	 * it, such as an automatic handoff notice, survives a reload (SPEC.md §10.8).
-	 */
-	private userMessage(
-		text: string,
-		attachments: ChatAttachment[],
-		id: string = randomUUID(),
-	): string {
-		this.sink.emit({
-			type: "message",
-			id,
-			role: "user",
-			markdown: text,
-			...(attachments.length > 0 ? { attachments } : {}),
-		});
-		return id;
+		return this.turns.startOrQueue(text, attachments);
 	}
 
 	/** Run a `!` command with Codex's own shell command, outside the model (ADR 0073). */
@@ -790,10 +579,10 @@ export class CodexAgent implements ChatAgent {
 		command: string,
 		attachments: ChatAttachment[],
 	): Promise<void> {
-		const busy = this.turnRunning || this.sending !== null;
+		const busy = this.turns.busy;
 		const refused = shellRefusal("Codex", command, attachments.length, busy);
 		if (refused) throw new Error(refused);
-		this.stopPending = false;
+		this.turns.clearPendingStop();
 		await this.shell.run(
 			() => this.ready(),
 			() => this.threadId,
@@ -837,7 +626,7 @@ export class CodexAgent implements ChatAgent {
 				return this.mcp.read(await this.ready());
 			case "new":
 			case "clear": {
-				if (this.turnRunning) throw new Error(BUSY_MESSAGE);
+				if (this.turns.running) throw new Error(BUSY_MESSAGE);
 				return this.newConversation(await this.ready());
 			}
 		}
@@ -852,9 +641,9 @@ export class CodexAgent implements ChatAgent {
 			await this.set({ mode: "plan" });
 			return this.send(rest, []);
 		}
-		if (this.turnRunning) throw new Error(BUSY_MESSAGE);
+		if (this.turns.running) throw new Error(BUSY_MESSAGE);
 		const client = await this.ready();
-		this.userMessage(typed, []);
+		this.turns.userMessage(typed, []);
 		if (name === "compact") {
 			await client.request("thread/compact/start", { threadId: this.threadId });
 			return;
@@ -885,7 +674,7 @@ export class CodexAgent implements ChatAgent {
 		this.endConversationState("interrupted");
 		this.mapper = new CodexItemMapper();
 		this.usageReported = false;
-		this.collaboration = "default";
+		this.turns.resetCollaboration();
 		this.title.reset();
 		this.adoptThread(result);
 		this.context = await this.startingContext();
