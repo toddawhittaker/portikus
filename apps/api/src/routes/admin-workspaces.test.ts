@@ -180,6 +180,22 @@ describe("toImageVersion", () => {
 		});
 	});
 
+	test("an older sample that agrees with the stored fingerprint still supplies the serial", () => {
+		expect(toImageVersion("ws-new", "aaaa1111bbbb2222", after, facts)).toEqual({
+			label: "2026.09.9",
+			fingerprint: "aaaa1111bbbb2222",
+			current: true,
+		});
+	});
+
+	test("an older sample that disagrees is dropped, and the stored fingerprint is labelled by its hash", () => {
+		expect(toImageVersion("ws-new", "cccc3333dddd4444", after, facts)).toEqual({
+			label: "cccc3333dddd",
+			fingerprint: "cccc3333dddd4444",
+			current: false,
+		});
+	});
+
 	test("a sample taken at the very moment of the change does not outrank it", () => {
 		expect(toImageVersion("ws-old", "aaaa1111bbbb2222", sampledAt, facts)).toEqual({
 			label: "aaaa1111bbbb",

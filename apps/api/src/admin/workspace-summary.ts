@@ -54,9 +54,10 @@ export async function loadImageFacts(db: Kysely<Database>): Promise<ImageFacts |
 
 /**
  * The readable image of one instance: its `image.serial`, else the first 12
- * characters of its fingerprint, compared with the current image. The sample
- * speaks for an instance only if it was taken after the workspace row last
- * changed; an older sample still names the image from before a rebuild
+ * characters of its fingerprint, compared with the current image. A sample
+ * taken before the workspace row last changed may still name the image from
+ * before a rebuild, so it speaks for an instance only when it agrees with the
+ * stored fingerprint; then its serial is a better label than a hash
  * (SPEC.md section 25.6).
  */
 export function toImageVersion(
@@ -65,11 +66,13 @@ export function toImageVersion(
 	rowUpdatedAt: Date,
 	facts: ImageFacts | null,
 ): AdminImageVersion {
+	const sampled =
+		instanceName === null ? undefined : facts?.instances.get(instanceName);
 	const sampleIsNewer = facts !== null && facts.observedAt > rowUpdatedAt;
 	const seen =
-		instanceName === null || !sampleIsNewer
-			? undefined
-			: facts.instances.get(instanceName);
+		sampled && (sampleIsNewer || sampled.fingerprint === storedFingerprint)
+			? sampled
+			: undefined;
 	const fingerprint = seen?.fingerprint ?? storedFingerprint;
 	const label = seen?.serial ?? (fingerprint ? fingerprint.slice(0, 12) : null);
 	const current =
