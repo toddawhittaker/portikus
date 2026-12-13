@@ -21,7 +21,7 @@
          | zip(caddy_dns_plugins | map(attribute='version')) | map('join', ' ') | list }}
 
 # The Go release the installed build was compiled with, so moving only
-# caddy_go_toolchain rebuilds it too (docs/SPEC.md section 24.12).
+# go_toolchain rebuilds it too (docs/SPEC.md section 24.12).
 - name: Read the installed Caddy toolchain marker
   ansible.builtin.slurp:
     src: "{{ caddy_toolchain_marker_path }}"
@@ -31,7 +31,7 @@
 - name: Build and install Caddy with the DNS plugins
   when: >-
     not caddy_modules.stdout.startswith(caddy_version ~ ' ')
-    or (caddy_toolchain_marker.content | default('') | b64decode | trim) != caddy_go_toolchain
+    or (caddy_toolchain_marker.content | default('') | b64decode | trim) != go_toolchain
     or caddy_wanted_modules | reject('in', caddy_modules.stdout_lines) | list | length > 0
   block:
     # Built outside the scratch directory, which go_build removes.
@@ -39,7 +39,7 @@
       ansible.builtin.import_tasks: ../../go_build/tasks/main.yml
       vars:
         go_build_name: caddy
-        go_build_toolchain: "{{ caddy_go_toolchain }}"
+        go_build_toolchain: "{{ go_toolchain }}"
         go_build_commands:
           - [go, install, "github.com/caddyserver/xcaddy/cmd/xcaddy@{{ caddy_xcaddy_version }}"]
           - >-
@@ -89,7 +89,7 @@
     - name: Record the Go release Caddy was built with
       ansible.builtin.copy:
         dest: "{{ caddy_toolchain_marker_path }}"
-        content: "{{ caddy_go_toolchain }}\n"
+        content: "{{ go_toolchain }}\n"
         owner: root
         group: root
         mode: "0644"

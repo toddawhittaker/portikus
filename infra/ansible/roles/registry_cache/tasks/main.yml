@@ -52,7 +52,7 @@
 # The API writes requests here and reads status.json (ADR 0030 pattern).
 - name: Create the cache helper's request directory
   ansible.builtin.file:
-    path: "{{ registry_cache_jobs_dir }}"
+    path: "{{ portikus_registry_jobs_dir }}"
     state: directory
     owner: root
     group: portikus

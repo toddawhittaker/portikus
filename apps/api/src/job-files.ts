@@ -72,6 +72,37 @@ export async function listDir(path: string): Promise<string[]> {
 	}
 }
 
+/** A root helper's request file; the id is checked by each caller's own schema. */
+const REQUEST_FILE = /^request-([0-9a-f-]{36})\.json$/;
+
+/** The request files waiting in `dir`, by id and path. */
+export async function requestFiles(
+	dir: string,
+): Promise<{ id: string; path: string }[]> {
+	const files: { id: string; path: string }[] = [];
+	for (const name of await listDir(dir)) {
+		const id = REQUEST_FILE.exec(name)?.[1];
+		if (id) files.push({ id, path: join(dir, name) });
+	}
+	return files;
+}
+
+/**
+ * The requests waiting in `dir` whose id `idSchema` accepts, queued at their
+ * file's age. A request may hold secrets, so its body is never read.
+ */
+export async function queuedRequests(
+	dir: string,
+	idSchema: ZodType,
+): Promise<{ id: string; requestedAt: string | null }[]> {
+	const queued: { id: string; requestedAt: string | null }[] = [];
+	for (const { id, path } of await requestFiles(dir)) {
+		if (!idSchema.safeParse(id).success) continue;
+		queued.push({ id, requestedAt: await fileTime(path) });
+	}
+	return queued;
+}
+
 /** The last `count` lines of a file, reading at most its last LOG_TAIL_BYTES. */
 export async function tailLines(path: string, count: number): Promise<string[]> {
 	let data: Buffer;

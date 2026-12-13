@@ -31,6 +31,7 @@ import { AutoHandoffNotes, type ChatGrowth, NO_GROWTH } from "./auto-handoff-not
 import { type FreshDivider, FreshStart, HANDOFF_COMMAND_INFO } from "./fresh-start.js";
 import { capLog, lastTurns, newHandoffId, turnsFromEvents } from "./handoff.js";
 import { OpenCards } from "./open-cards.js";
+import { otherAgent } from "./other-agent.js";
 import {
 	type ChatSwapState,
 	dropPendingSwitch,
@@ -364,9 +365,7 @@ export class ChatCore {
 	}
 
 	private previousAgent(): CodingAgent {
-		return (
-			this.swap?.log.at(-1)?.agent ?? (this.agentName === "claude" ? "codex" : "claude")
-		);
+		return this.swap?.log.at(-1)?.agent ?? otherAgent(this.agentName);
 	}
 
 	private async saveSwap(): Promise<void> {

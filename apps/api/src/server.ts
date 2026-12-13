@@ -331,6 +331,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 	app.addHook("onClose", async () => bridge.close());
 	// One lookup cache, so a reset on the main origin drops what the edge cached.
 	const lookups = createPreviewLookupCache(deps.db, deps.config);
+	app.addHook("onClose", async () => lookups.close());
 	const routeDeps = {
 		...deps,
 		registry,

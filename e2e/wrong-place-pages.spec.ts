@@ -22,6 +22,10 @@ async function expectAdministratorsOnly(page: Page): Promise<void> {
 	// The page replaced what was open, so focus starts at its heading (WCAG 2.4.3).
 	await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 	await expect(page.getByTestId("open-my-workspace")).toHaveText("Open my workspace");
+	await expect(page.getByRole("link", { name: "Open my workspace" })).toHaveAttribute(
+		"href",
+		"/",
+	);
 	// Nothing to sign out of, and nothing about groups: the account has access.
 	await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
 	await expect(page.getByTestId("page-administrators-only")).not.toContainText(
@@ -83,7 +87,7 @@ test("another student's workspace and an unknown one give the same not-found pag
 	expect(seen[0]).toBe(seen[1]);
 	expect(seen[0]).not.toContain("not your workspace");
 
-	await page.getByTestId("open-my-workspace").click();
+	await page.getByRole("link", { name: "Open my workspace" }).click();
 	await expect(page).toHaveURL(new RegExp(`/workspaces/${mine.workspaceId}`), {
 		timeout: 15_000,
 	});

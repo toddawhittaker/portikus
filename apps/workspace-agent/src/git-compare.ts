@@ -1,4 +1,5 @@
 import {
+	GIT_OBJECT_ID_PATTERN,
 	type GitDiff,
 	type GitRef,
 	NOT_A_REPOSITORY_MESSAGE,
@@ -6,7 +7,7 @@ import {
 } from "@portikus/contracts";
 import { finishDiff, MISSING, readWorkingTree } from "./diff-side.js";
 import { AgentFailure } from "./errors.js";
-import { diffablePath, type GitDebugLog, OBJECT_ID, showFromRev } from "./git.js";
+import { diffablePath, type GitDebugLog, showFromRev } from "./git.js";
 import { runGit } from "./git-runner.js";
 
 /**
@@ -22,7 +23,7 @@ async function resolveCommit(dir: string, ref: GitRef): Promise<string> {
 		256,
 	);
 	const oid = result.ok ? result.stdout.toString().trim() : "";
-	if (!OBJECT_ID.test(oid)) {
+	if (!GIT_OBJECT_ID_PATTERN.test(oid)) {
 		throw new AgentFailure("BAD_REQUEST", UNKNOWN_REF_MESSAGE);
 	}
 	return oid;

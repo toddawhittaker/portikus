@@ -1,6 +1,7 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import {
+	GIT_OBJECT_ID_PATTERN,
 	type GitDiff,
 	type GitEntry,
 	type GitStatus,
@@ -18,6 +19,7 @@ import {
 	runGit,
 } from "./git-runner.js";
 import { withProject } from "./project-dir.js";
+import { projectPath } from "./projects.js";
 
 /**
  * Where a failed Git read is noted: the operation and its exit status, never
@@ -51,21 +53,14 @@ export function emptyStatus(): GitStatus {
 export function parsePorcelainV2(text: string): GitStatus {
 	const status = emptyStatus();
 	status.repo = true;
-	const records = text.split("\0");
 	// Entries and ignored paths share one budget: both travel in the response.
 	let budget = MAX_GIT_ENTRIES;
-	for (let i = 0; i < records.length; i += 1) {
-		const record = records[i];
-		if (!record) continue;
-
-		if (record[0] === "#") {
-			readBranchHeader(status, record);
+	for (const record of statusRecords(text)) {
+		if (record.header !== undefined) {
+			readBranchHeader(status, record.header);
 			continue;
 		}
-
-		const { item, consumed } = readRecord(records, i);
-		i += consumed;
-		if (item === null) continue;
+		const item = record.item;
 		// Every `u` record is a conflict, including both-added (AA) and
 		// both-deleted (DD) (SPEC.md §12.8).
 		if (typeof item !== "string" && item.unmerged) status.conflicts += 1;
@@ -79,6 +74,30 @@ export function parsePorcelainV2(text: string): GitStatus {
 		else status.entries.push(item);
 	}
 	return status;
+}
+
+/**
+ * Each record of `git status --porcelain=v2 -z` output, decoded: a `#`
+ * header line, or an ignored path or an entry. Records of a kind Portikus
+ * does not read are skipped.
+ */
+function* statusRecords(
+	text: string,
+): Generator<
+	{ header: string; item?: never } | { header?: never; item: string | GitEntry }
+> {
+	const records = text.split("\0");
+	for (let i = 0; i < records.length; i += 1) {
+		const record = records[i];
+		if (!record) continue;
+		if (record[0] === "#") {
+			yield { header: record };
+			continue;
+		}
+		const { item, consumed } = readRecord(records, i);
+		i += consumed;
+		if (item !== null) yield { item };
+	}
 }
 
 /**
@@ -105,7 +124,7 @@ function readBranchHeader(status: GitStatus, record: string): void {
 	const value = rest.join(" ");
 	if (key === "branch.oid") {
 		// "(initial)" means there is no commit yet.
-		status.oid = OBJECT_ID.test(value) ? value : null;
+		status.oid = GIT_OBJECT_ID_PATTERN.test(value) ? value : null;
 	} else if (key === "branch.head") {
 		if (value === "(detached)") {
 			status.detached = true;
@@ -158,12 +177,6 @@ function parseEntry(record: string, origPath: string | undefined): GitEntry | nu
 		};
 	}
 	return null;
-}
-
-/** The project directory, or a failure if the project is missing. */
-export async function projectDir(homeDir: string, slug: string): Promise<string> {
-	const target = await resolveInProject(homeDir, slug, "", { mustExist: true });
-	return target.path;
 }
 
 /**
@@ -219,7 +232,7 @@ export async function gitStatus(
 ): Promise<GitStatus> {
 	const status = await readStatus(homeDir, slug, options);
 	if (!options.noLinks || !status.repo) return status;
-	return withoutLinks(await projectDir(homeDir, slug), status);
+	return withoutLinks(await projectPath(slug, homeDir), status);
 }
 
 async function readStatus(
@@ -227,7 +240,7 @@ async function readStatus(
 	slug: string,
 	options: { hidden: boolean; log?: GitDebugLog },
 ): Promise<GitStatus> {
-	const dir = await projectDir(homeDir, slug);
+	const dir = await projectPath(slug, homeDir);
 	if (!(await isRepoRoot(dir))) {
 		return emptyStatus();
 	}
@@ -309,20 +322,10 @@ async function pathState(dir: ReadOnlyPolicy, relPath: string): Promise<PathStat
 	// still leaves the diff itself worth showing.
 	if (gitKilled(result)) throw new AgentFailure("GIT_FAILED", "git status failed");
 	if (!result.ok) return state;
-	const records = completeRecords(result.stdout.toString()).split("\0");
-	for (let i = 0; i < records.length; i += 1) {
-		const record = records[i];
-		if (!record) continue;
-		if (record.startsWith("2 ")) {
-			const fields = record.split(" ");
-			const path = fields.slice(9).join(" ");
-			// The original path is the next NUL-separated field.
-			i += 1;
-			if (path === relPath && records[i]) state.origPath = records[i];
-		} else if (record.startsWith("u ")) {
-			const fields = record.split(" ");
-			if (fields.slice(10).join(" ") === relPath) state.unmerged = true;
-		}
+	for (const { item } of statusRecords(completeRecords(result.stdout.toString()))) {
+		if (typeof item !== "object" || item.path !== relPath) continue;
+		if (item.origPath) state.origPath = item.origPath;
+		if (item.unmerged) state.unmerged = true;
 	}
 	return state;
 }
@@ -339,7 +342,7 @@ export async function diffablePath(
 	relPath: string,
 	options: { noLinks?: boolean } = {},
 ): Promise<{ dir: string; repo: boolean; target: { path: string } }> {
-	const dir = await projectDir(homeDir, slug);
+	const dir = await projectPath(slug, homeDir);
 	const target = await resolveInProject(homeDir, slug, relPath, {
 		mustExist: false,
 		noLinks: options.noLinks,
@@ -392,9 +395,6 @@ export async function gitDiff(
 	);
 	return finishDiff(before, after, state.unmerged, origPath);
 }
-
-/** A full object id: SHA-1 is 40 hex characters, SHA-256 is 64. */
-export const OBJECT_ID = /^[0-9a-f]{40}$|^[0-9a-f]{64}$/;
 
 /** Read a blob out of an arbitrary object, with the same cap as HEAD. */
 export async function showFromRev(

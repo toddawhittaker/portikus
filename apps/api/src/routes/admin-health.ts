@@ -1,4 +1,5 @@
 import { requireRole } from "@portikus/auth";
+import { WORKER_STALE_AFTER_MS } from "@portikus/config";
 import {
 	type HealthReport,
 	HealthSample,
@@ -17,9 +18,6 @@ import { seriesWindow } from "../health-series/range.js";
 import { usageSeries } from "../health-series/usage.js";
 import { parseOr400 } from "../http.js";
 import { imagesDirOf, readPublished } from "../image/release-notices.js";
-
-/** The worker samples every minute; older than this means it stopped. */
-const WORKER_STALE_AFTER_MS = 2 * 60_000;
 
 /** How long an agent has to answer `/health` before it counts as down. */
 const AGENT_ANSWER_TIMEOUT_MS = 2000;

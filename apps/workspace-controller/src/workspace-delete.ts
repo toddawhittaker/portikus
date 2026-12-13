@@ -1,5 +1,9 @@
 // Deleting one student's whole workspace when their data's retention ends (SPEC.md 24.9, 25.10).
-import { KeptHomeVolumeName, WorkspaceInstanceName } from "@portikus/contracts";
+import {
+	KeptHomeVolumeName,
+	keptHomePrefix,
+	WorkspaceInstanceName,
+} from "@portikus/contracts";
 import { deleteVolumeIfPresent } from "./host.js";
 import { IncusError } from "./incus.js";
 import { Instance, VolumeList } from "./incus-shapes.js";
@@ -46,7 +50,7 @@ export async function deleteWorkspace(
 		signal,
 	);
 	for (const { name: volume } of volumes) {
-		if (!volume.startsWith(`${name}-home-replaced-`)) continue;
+		if (!volume.startsWith(keptHomePrefix(name))) continue;
 		if (!KeptHomeVolumeName.safeParse(volume).success) continue;
 		await deleteKeptHome(host, volume, signal).catch(ignoreNotFound);
 	}

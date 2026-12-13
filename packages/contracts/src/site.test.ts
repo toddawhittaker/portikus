@@ -9,6 +9,8 @@ import {
 	isSiteText,
 	LtiPlatformsUpdate,
 	MAX_ADMIN_LTI_PLATFORMS,
+	MAX_DEPLOYMENT_IDS,
+	MAX_GOOGLE_DOMAINS,
 	MAX_PROXY_HOSTS,
 	ProxyHostsUpdate,
 	SITE_RESERVED_PORTS,
@@ -263,6 +265,22 @@ describe("AdminLtiPlatform (ADR 0059)", () => {
 		);
 	});
 
+	test("a platform takes up to MAX_DEPLOYMENT_IDS deployment ids", () => {
+		const ids = (n: number) => Array.from({ length: n }, (_, i) => `1:id${i}`);
+		expect(
+			AdminLtiPlatform.safeParse({
+				...PLATFORM,
+				deploymentIds: ids(MAX_DEPLOYMENT_IDS),
+			}).success,
+		).toBe(true);
+		expect(
+			AdminLtiPlatform.safeParse({
+				...PLATFORM,
+				deploymentIds: ids(MAX_DEPLOYMENT_IDS + 1),
+			}).success,
+		).toBe(false);
+	});
+
 	test("the list refuses repeats and more than the cap", () => {
 		const second = { ...PLATFORM, name: "Canvas 2" };
 		expect(
@@ -425,6 +443,20 @@ describe("AddressSettings (ADR 0059)", () => {
 });
 
 describe("SigninSettings (ADR 0059)", () => {
+	test("Google sign-in takes up to MAX_GOOGLE_DOMAINS domains", () => {
+		const domains = (n: number) =>
+			Array.from({ length: n }, (_, i) => `school${i}.edu`);
+		const google = (n: number) =>
+			SigninSettings.safeParse({
+				provider: "google",
+				googleDomains: domains(n),
+				clientId: "123-abc.apps.googleusercontent.com",
+				clientSecret: null,
+			}).success;
+		expect(google(MAX_GOOGLE_DOMAINS)).toBe(true);
+		expect(google(MAX_GOOGLE_DOMAINS + 1)).toBe(false);
+	});
+
 	test("each provider needs its own fields", () => {
 		expect(
 			SigninSettings.safeParse({ provider: "oidc", clientSecret: null }).success,

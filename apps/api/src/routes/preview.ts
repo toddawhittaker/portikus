@@ -25,7 +25,10 @@ import {
 } from "../preview/grants.js";
 import { portAllowed } from "../preview/policy.js";
 import type { ListeningRegistry } from "../preview/registry.js";
-import { revokeWorkspacePreviewSessions } from "../preview/store.js";
+import {
+	clearPreviewLookups,
+	revokeWorkspacePreviewSessions,
+} from "../preview/store.js";
 
 const IdParams = z.object({ id: z.string().uuid() });
 /** A port, wherever it arrives: in the path for one route, in the query for
@@ -53,7 +56,8 @@ function stopMessageFor(code: string): string {
  * workspace's listening services, stops one, asks for a grant, probes
  * whether a port may be framed, and resets previews (SPEC.md §14.3, §18.2,
  * §24; BROWSER-HANDLING.md §9, §12). The preview-host edge routes live in
- * preview-edge.ts; `lookups` and `bridge` are the only state shared with it.
+ * preview-edge.ts; `bridge` is the only state shared with it, and both
+ * clear the process-wide lookup cache.
  */
 export function registerPreviewRoutes(
 	app: FastifyInstance,
@@ -61,10 +65,9 @@ export function registerPreviewRoutes(
 		registry: ListeningRegistry;
 		overPreviewLimit: PreviewRequestLimit;
 		bridge: BridgeForwards;
-		lookups: { clear(): void };
 	},
 ): void {
-	const { db, config, registry, overPreviewLimit, bridge, lookups } = deps;
+	const { db, config, registry, overPreviewLimit, bridge } = deps;
 
 	/**
 	 * The framing probe running for a workspace, if any. One at a time per
@@ -310,7 +313,7 @@ export function registerPreviewRoutes(
 		}
 		await revokeWorkspacePreviewSessions(db, params.id);
 		// A reset in this process takes effect at once, not two seconds late.
-		lookups.clear();
+		clearPreviewLookups();
 		await bridge.closeForWorkspace(params.id);
 		for (const service of servicesOf(params.id)) {
 			if (service.previewReachability !== "forwarded") continue;

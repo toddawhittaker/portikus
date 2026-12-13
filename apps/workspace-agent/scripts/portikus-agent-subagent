@@ -22,6 +22,7 @@ fi
 # Claude Code's job and agent ids; anything else is left out. A Monitor is
 # ambient, a watcher rather than work, so it never holds a subagent working.
 id_pattern='^[A-Za-z0-9_-]{1,128}$'
+# shellcheck disable=SC2016  # a jq filter: $id_re is jq's variable, not the shell's
 running='{running_tasks: (.background_tasks | arrays
 	| [.[] | objects | select(.status == "running" or .status == "pending")
 		| select(.type != "monitor")
@@ -33,6 +34,7 @@ case $event in
 # Claude Code runs Agent calls in the background unasked, so the launch's
 # isAsync, when present, wins over the input's flag.
 pre_tool_use | post_tool_use | post_tool_use_failure)
+	# shellcheck disable=SC2016  # a jq filter: $id_re is jq's variable, not the shell's
 	keep='{tool_use_id: (.tool_use_id | strings)},
 		{description: (.tool_input.description | strings)},
 		{subagent_type: (.tool_input.subagent_type | strings)},
@@ -44,6 +46,7 @@ pre_tool_use | post_tool_use | post_tool_use_failure)
 # a child subagent's agent id when that call went to the background. A
 # Monitor's taskId is left out, since a Monitor is ambient.
 background_started)
+	# shellcheck disable=SC2016  # a jq filter: $id_re is jq's variable, not the shell's
 	keep='{agent_id: (.agent_id | strings)},
 		{task_id: (.tool_response | objects
 			| .backgroundTaskId // (select(.isAsync == true) | .agentId)

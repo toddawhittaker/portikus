@@ -25,7 +25,32 @@ vi.mock("@xterm/xterm", async () => {
 	return { ...actual, Terminal: RecordingTerminal };
 });
 
+// jsdom has no cells to measure, so fitting changes nothing unless a test
+// names the grid the pane fits to.
+const fitted = vi.hoisted(() => ({
+	to: null as { cols: number; rows: number } | null,
+}));
+
+vi.mock("@xterm/addon-fit", async () => {
+	const actual =
+		await vi.importActual<typeof import("@xterm/addon-fit")>("@xterm/addon-fit");
+	class SizingFitAddon extends actual.FitAddon {
+		private term: import("@xterm/xterm").Terminal | undefined;
+		override activate(term: import("@xterm/xterm").Terminal) {
+			this.term = term;
+			super.activate(term);
+		}
+		override fit() {
+			if (fitted.to) this.term?.resize(fitted.to.cols, fitted.to.rows);
+			else super.fit();
+		}
+	}
+	return { ...actual, FitAddon: SizingFitAddon };
+});
+
 afterEach(() => {
+	fitted.to = null;
+	Object.defineProperty(document, "fonts", { value: undefined, configurable: true });
 	opened.options.length = 0;
 	cleanup();
 	vi.clearAllMocks();
@@ -254,6 +279,53 @@ test("a new text size reaches the terminal and its new grid is sent on", () => {
 	expect(opened.term?.options.fontSize).toBe(28);
 	expect(resized).toHaveBeenCalledTimes(1);
 	expect(options.attach).toHaveBeenCalledTimes(1);
+});
+
+/** Hold the code face back until the returned function is called. */
+function codeFaceLoadsLater(): () => void {
+	let loaded: () => void = () => {};
+	Object.defineProperty(document, "fonts", {
+		configurable: true,
+		value: {
+			check: () => false,
+			load: () =>
+				new Promise<FontFace[]>((resolve) => {
+					loaded = () => resolve([]);
+				}),
+		},
+	});
+	return () => loaded();
+}
+
+/** Give the pane a box, so it can be fitted. */
+function measurable(view: ReturnType<typeof render>) {
+	const host = view.getByTestId("host");
+	Object.defineProperty(host, "clientWidth", { value: 600, configurable: true });
+	Object.defineProperty(host, "clientHeight", { value: 400, configurable: true });
+}
+
+// The code face's cells differ from the fallback's, so the grid it fits to
+// has to reach tmux, or tmux keeps drawing the old one (SPEC.md §9.7).
+test("when the code face arrives and the grid changes, the new size is sent on", async () => {
+	const load = codeFaceLoadsLater();
+	const resized = vi.fn();
+	const { view } = renderHost({ attach: vi.fn(() => ({ resized, dispose: vi.fn() })) });
+	measurable(view);
+	fitted.to = { cols: 90, rows: 33 };
+	load();
+	await vi.waitFor(() => expect(resized).toHaveBeenCalledOnce());
+});
+
+// Every size sent makes tmux repaint, which a screen reader reads out.
+test("when the code face arrives and the grid stays the same, nothing is sent", async () => {
+	const load = codeFaceLoadsLater();
+	const resized = vi.fn();
+	const { view } = renderHost({ attach: vi.fn(() => ({ resized, dispose: vi.fn() })) });
+	measurable(view);
+	load();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(view.getByTestId("host").querySelector(".xterm")).not.toBeNull();
+	expect(resized).not.toHaveBeenCalled();
 });
 
 test("an OSC 8 hyperlink goes to openUrl, the same path detected links take", () => {

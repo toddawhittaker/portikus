@@ -2,6 +2,7 @@ import {
 	allowanceFor,
 	type EffectiveGuard,
 	effectiveGuard,
+	GUARD_PLATFORM_COLUMNS,
 	GUARD_SAMPLE_SECONDS,
 	type InstanceUsage,
 	idleLift,
@@ -142,11 +143,7 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 		return db
 			.selectFrom("settings")
 			.select([
-				"cpu_guard_threshold_percent",
-				"memory_guard_threshold_percent",
-				"guard_window_minutes",
-				"cpu_throttle_share_percent",
-				"idle_stop_minutes",
+				...GUARD_PLATFORM_COLUMNS,
 				"cpu_idle_lift_minutes",
 				"cpu_idle_lift_percent",
 				"cpu_throttle_hold_after",

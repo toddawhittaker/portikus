@@ -324,7 +324,6 @@ export function registerCourseLiveHelpRoutes(
 						cols: size.cols,
 						rows: size.rows,
 						mode,
-						presence: false,
 						stillAllowed: () => helperSocketRefusal(db, config, scope, mode, bridge),
 						register: (end) => {
 							endPipe = end;

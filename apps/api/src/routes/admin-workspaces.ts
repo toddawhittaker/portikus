@@ -5,6 +5,7 @@ import {
 	type AuditEvent,
 	allowanceFor,
 	effectiveGuard,
+	GUARD_PLATFORM_COLUMNS,
 	type GuardConfig,
 	isQuotaGrowOnly,
 	QUOTA_SHRINK_MESSAGE,
@@ -209,11 +210,7 @@ export function registerAdminWorkspaceRoutes(
 		const settings = await db
 			.selectFrom("settings")
 			.select([
-				"cpu_guard_threshold_percent",
-				"memory_guard_threshold_percent",
-				"guard_window_minutes",
-				"cpu_throttle_share_percent",
-				"idle_stop_minutes",
+				...GUARD_PLATFORM_COLUMNS,
 				"cpu_idle_lift_minutes",
 				"cpu_idle_lift_percent",
 				"keep_running_max_hours",

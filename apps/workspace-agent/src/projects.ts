@@ -53,45 +53,19 @@ const COPY_TIMEOUT_MS = CLONE_TIMEOUT_MS;
 /** The prefix every half-finished clone directory carries. */
 const TEMPORARY_PREFIX = ".tmp-";
 
-export interface ResolvedProject {
-	slug: string;
-	path: string;
-	exists: boolean;
-}
-
-function leavesProjects(): AgentFailure {
-	return new AgentFailure("INVALID_SLUG", "project path leaves the projects directory");
-}
-
 /**
  * A project's path, for callers that hand it on to another program. The
  * project is opened the way every project operation opens it, from a
  * verified `~/projects` and never through a link, and the path reported is
- * where that directory is now (SPEC.md §7.6, §24.6).
+ * where that directory is now. Anything but a directory at the slug is
+ * PROJECT_NOT_FOUND (SPEC.md §7.6, §24.6).
  */
-export async function resolveProject(
-	slug: string,
-	homeDir: string,
-): Promise<ResolvedProject> {
-	checkSlug(slug);
-	const root = await openProjectsRoot(homeDir);
-	let entry: Awaited<ReturnType<typeof slugEntry>>;
-	let rootPath: string;
-	try {
-		entry = await slugEntry(root, slug);
-		rootPath = await readlink(fdPath(root));
-	} finally {
-		await root.close();
-	}
-	if (entry === "link") throw leavesProjects();
-	if (entry !== "directory") {
-		return { slug, path: join(rootPath, slug), exists: entry === "other" };
-	}
-	return withProject(homeDir, slug, async (project) => ({
-		slug,
-		path: await readlink(fdPath(project.dir)),
-		exists: true,
-	}));
+export async function projectPath(slug: string, homeDir: string): Promise<string> {
+	return withProject(homeDir, slug, (project) => readlink(fdPath(project.dir)));
+}
+
+function leavesProjects(): AgentFailure {
+	return new AgentFailure("INVALID_SLUG", "project path leaves the projects directory");
 }
 
 async function isGitRepo(dir: FileHandle): Promise<boolean> {

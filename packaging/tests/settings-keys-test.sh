@@ -77,6 +77,37 @@ elif [ "$config_spare" != "$play_spare" ]; then
 	fail "packaging/debian/config leaves $config_spare GiB beside the registry cache, but registry_cache_spare_bytes leaves $play_spare"
 fi
 
+# The config script runs before the package's files are unpacked, so it
+# carries its own copy of the site job's reader of portikus.yaml. Both read
+# one file holding every kind of value to the same answers.
+read_back=$(mktemp -d)
+{
+	n=0
+	while read -r _ key kind; do
+		[ "$kind" = setting ] || continue
+		n=$((n + 1))
+		case $((n % 6)) in
+		0) echo "$key: value-$n" ;;
+		1) printf '%s:\n  - one-%s\n  - two\n' "$key" "$n" ;;
+		2) echo "$key: true" ;;
+		3) echo "$key: $n" ;;
+		4) printf '%s: "two\\nlines"\n' "$key" ;;
+		5) echo "$key: null" ;;
+		esac
+	done <<<"$list"
+	echo "portikus_dex_upstream: none"
+} >"$read_back/portikus.yaml"
+config_answers=$(sed -n "/^\tanswers=\$(python3 -I - \"\$CONFIG_FILE\" <<'PY'\$/,/^PY\$/p" "$config" | sed '1d;$d' |
+	python3 -I - "$read_back/portikus.yaml" | grep -v '^-' | sort)
+job_answers=$(python3 -I "$writer" --etc "$read_back" --keys "$keys" read |
+	python3 -I -c 'import json, sys; [print(k + "\t" + v) for k, v in json.load(sys.stdin)["answers"].items()]' | sort)
+rm -rf "$read_back"
+if [ -z "$config_answers" ]; then
+	fail "cannot run packaging/debian/config's reader of portikus.yaml"
+elif [ "$config_answers" != "$job_answers" ]; then
+	fail "packaging/debian/config and write-settings read portikus.yaml differently: $(diff <(echo "$config_answers") <(echo "$job_answers") | tr '\n' ' ')"
+fi
+
 # Every key postinst and its settings writer name is in the list.
 # portikus_public_port is set only by the site job's --public-port,
 # portikus_allow_internal_ca_on_public_address

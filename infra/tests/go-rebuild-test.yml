@@ -17,6 +17,7 @@
 
   vars:
     dex_commit: 0123456789abcdef0123456789abcdef01234567
+    go_toolchain: "{{ (lookup('ansible.builtin.file', '../ansible/site.yml') | from_yaml)[0].vars.go_toolchain }}"
     caddy_version: v2.11.9
     caddy_dns_plugins: []
     go_rebuild_dex_tasks: "{{ lookup('ansible.builtin.file', '../ansible/roles/dex/tasks/main.yml') | from_yaml }}"
@@ -62,10 +63,10 @@
       loop: "{{ cases | dict2items }}"
       vars:
         cases:
-          current: "{{ dex_commit }} {{ dex_go_toolchain }}\n"
+          current: "{{ dex_commit }} {{ go_toolchain }}\n"
           older_toolchain: "{{ dex_commit }} go1.0.0\n"
           commit_only: "{{ dex_commit }}\n"
-          older_commit: "fedcba {{ dex_go_toolchain }}\n"
+          older_commit: "fedcba {{ go_toolchain }}\n"
 
     - name: Decide each Caddy case
       ansible.builtin.set_fact:
@@ -78,7 +79,7 @@
       loop: "{{ cases | dict2items }}"
       vars:
         cases:
-          current: {content: "{{ (caddy_go_toolchain ~ '\n') | b64encode }}"}
+          current: {content: "{{ (go_toolchain ~ '\n') | b64encode }}"}
           older_toolchain: {content: "{{ 'go1.0.0\n' | b64encode }}"}
           no_marker: {failed: true}
 

@@ -29,7 +29,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { type Kysely, sql } from "kysely";
 import type { ServerDeps } from "../deps.js";
 import { insertJob, type JobRow, matchedImages, readMatch } from "../docker/seed.js";
-import { parseOr400, sendError } from "../http.js";
+import { parseOr400, requireDirOr404, sendError } from "../http.js";
 import { imagesDirOf } from "../image/release-notices.js";
 import {
 	type RootJobRequest,
@@ -141,12 +141,6 @@ export function registerAdminDockerRoutes(
 	const jobsDir = config.REGISTRY_JOBS_DIR;
 	const imagesDir = config.IMAGE_JOBS_DIR ? imagesDirOf(config.IMAGE_JOBS_DIR) : null;
 
-	function off(reply: FastifyReply): boolean {
-		if (jobsDir) return false;
-		sendError(reply, 404, "NOT_FOUND", "Not found.");
-		return true;
-	}
-
 	async function audit(
 		actor: string,
 		action: string,
@@ -218,7 +212,7 @@ export function registerAdminDockerRoutes(
 	}
 
 	app.get("/admin/docker", adminOnly, async (_request, reply) => {
-		if (off(reply) || !jobsDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const match = await readMatch(imagesDir);
 		const settings = await readSettings(db);
 		const defaults = matchedImages(match);
@@ -241,7 +235,7 @@ export function registerAdminDockerRoutes(
 	});
 
 	app.put("/admin/docker/settings", adminOnly, async (request, reply) => {
-		if (off(reply) || !jobsDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const admin = requireUser(request);
 		const body = parseOr400(
 			DockerSettingsRequest,
@@ -301,7 +295,7 @@ export function registerAdminDockerRoutes(
 	});
 
 	app.put("/admin/docker/hub-credential", adminOnly, async (request, reply) => {
-		if (off(reply) || !jobsDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const admin = requireUser(request);
 		const body = HubCredentialRequest.safeParse(request.body);
 		if (!body.success) {
@@ -330,7 +324,7 @@ export function registerAdminDockerRoutes(
 	});
 
 	app.delete("/admin/docker/hub-credential", adminOnly, async (request, reply) => {
-		if (off(reply) || !jobsDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const admin = requireUser(request);
 		return submit(reply, jobsDir, {
 			prepare: async () =>
@@ -345,7 +339,7 @@ export function registerAdminDockerRoutes(
 	});
 
 	app.post("/admin/docker/cache/clear", adminOnly, async (request, reply) => {
-		if (off(reply) || !jobsDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const admin = requireUser(request);
 		// The helper would do nothing and the page would say it cleared.
 		if ((await readJson(join(jobsDir, "status.json"), RegistryStatusFile))?.cacheOff) {
@@ -369,7 +363,7 @@ export function registerAdminDockerRoutes(
 	});
 
 	app.put("/admin/docker/seed/images", adminOnly, async (request, reply) => {
-		if (off(reply)) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const admin = requireUser(request);
 		const body = SeedImagesRequest.safeParse(request.body);
 		if (!body.success) {
@@ -407,7 +401,7 @@ export function registerAdminDockerRoutes(
 	});
 
 	app.post("/admin/docker/seed/jobs", adminOnly, async (request, reply) => {
-		if (off(reply)) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const admin = requireUser(request);
 		const { seedImages } = await readSettings(db);
 		if (seedImages.length === 0) {
@@ -435,7 +429,7 @@ export function registerAdminDockerRoutes(
 	// The drift notice's button: swap the old matched tags for the
 	// default image's, then rebuild, both or neither.
 	app.post("/admin/docker/seed/match", adminOnly, async (request, reply) => {
-		if (off(reply) || !jobsDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const admin = requireUser(request);
 		const match = await readMatch(imagesDir);
 		if (!match) {
@@ -506,7 +500,7 @@ export function registerAdminDockerRoutes(
 	});
 
 	app.get("/admin/docker/seed/jobs", adminOnly, async (_request, reply) => {
-		if (off(reply)) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const rows = await db
 			.selectFrom("docker_seed_jobs")
 			.select([
@@ -525,7 +519,7 @@ export function registerAdminDockerRoutes(
 	});
 
 	app.get("/admin/docker/usage", adminOnly, async (_request, reply) => {
-		if (off(reply) || !jobsDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const status = await readJson(join(jobsDir, "status.json"), RegistryStatusFile);
 		return reply
 			.header("cache-control", "no-store")

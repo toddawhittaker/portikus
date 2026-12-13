@@ -19,7 +19,7 @@ import {
 } from "@portikus/contracts";
 import { AgentFailure, isMissing, isNoSpace } from "./errors.js";
 import { safeArchiveName } from "./inside.js";
-import { projectsDir, resolveProject } from "./projects.js";
+import { projectPath, projectsDir } from "./projects.js";
 import { readArchive, writeArchive } from "./recovery-archive.js";
 import { loadRecoveryMatcher, type RecoveryMatcher } from "./workspace-ignore.js";
 
@@ -149,11 +149,7 @@ async function pointProjectPath(
 ): Promise<string> {
 	assertId(input.projectId);
 	assertId(input.pointId);
-	const project = await resolveProject(input.slug, paths.homeDir);
-	if (!project.exists) {
-		throw new AgentFailure("PROJECT_NOT_FOUND", "no such project");
-	}
-	return project.path;
+	return projectPath(input.slug, paths.homeDir);
 }
 
 export interface CreatePointInput {

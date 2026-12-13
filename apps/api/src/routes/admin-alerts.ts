@@ -25,7 +25,13 @@ import {
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { allJobs, changeSummary, channelsLeaving, queuedView } from "../alerts/jobs.js";
 import type { ServerDeps } from "../deps.js";
-import { parseFieldsOr400, parseOr400, sendError, sendNoStoreError } from "../http.js";
+import {
+	parseFieldsOr400,
+	parseOr400,
+	requireDirOr404,
+	sendError,
+	sendNoStoreError,
+} from "../http.js";
 import { currentJob, submitRootJob, type WriteLock } from "../job-files.js";
 import { testAlertLimit, testSiteAlertLimit } from "../rate-limit.js";
 
@@ -77,7 +83,7 @@ export function registerAdminAlertRoutes(
 	}
 
 	app.get("/admin/notifications", adminOnly, async (_request, reply) => {
-		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+		if (!requireDirOr404(jobsDir, reply)) return;
 		// A broken file must not hide the form whose save repairs it.
 		let file = NOTIFY_FILE_OFF;
 		let storedFileUnreadable = false;
@@ -97,7 +103,7 @@ export function registerAdminAlertRoutes(
 	});
 
 	app.put("/admin/notifications", adminOnly, async (request, reply) => {
-		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const admin = requireUser(request);
 		const update = parseFieldsOr400(
 			NotificationSettingsUpdate,

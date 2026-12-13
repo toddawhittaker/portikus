@@ -1,5 +1,6 @@
 import { join, sep } from "node:path";
 import {
+	type BrowserOpenRequest,
 	FS_EVENT_BATCH_MS,
 	type FsEvent,
 	MAX_FS_EVENT_PATHS,
@@ -11,13 +12,19 @@ import { type FSWatcher, watch } from "chokidar";
 import type { FastifyBaseLogger } from "fastify";
 import { AgentFailure } from "./errors.js";
 import { isInside, relativeInside } from "./inside.js";
-import { resolveProject } from "./projects.js";
+import { projectPath } from "./projects.js";
+
+/**
+ * A frame for a project's event socket: a batch of filesystem changes, or
+ * a browser-open request the URL broker routes there (BROWSER-HANDLING.md §18).
+ */
+export type WatchFrame = FsEvent | BrowserOpenRequest;
 
 /**
  * A subscriber. `null` means the watcher has failed and will send nothing
  * more, so the caller must tell its own client (SPEC.md §11.4).
  */
-export type FsListener = (event: FsEvent | null) => void;
+export type FsListener = (event: WatchFrame | null) => void;
 
 /** Names skipped outright; `.git` is handled separately (SPEC.md §11.4). */
 const SKIPPED: ReadonlySet<string> = new Set<string>(
@@ -129,16 +136,13 @@ export class ProjectWatchers {
 		listener: FsListener,
 		options: { hidden?: boolean } = {},
 	): Promise<() => void> {
-		const project = await resolveProject(slug, homeDir);
-		if (!project.exists) {
-			throw new AgentFailure("PROJECT_NOT_FOUND", "no such project");
-		}
-		const attached = [await this.attach(project.path, false, listener)];
+		const path = await projectPath(slug, homeDir);
+		const attached = [await this.attach(path, false, listener)];
 		if (options.hidden) {
 			// Best effort: without it the tree still updates, only not inside
 			// generated folders, which is how it behaves with hidden files off.
 			try {
-				attached.push(await this.attach(project.path, true, listener));
+				attached.push(await this.attach(path, true, listener));
 			} catch (error) {
 				this.log.info(
 					{ code: error instanceof AgentFailure ? error.code : "WATCH_LIMITED" },
@@ -330,14 +334,14 @@ export class ProjectWatchers {
 	 * Push one frame that is not a filesystem batch, on the sockets already
 	 * watching this project root (BROWSER-HANDLING.md §18).
 	 */
-	publish(root: string, message: object): boolean {
+	publish(root: string, message: BrowserOpenRequest): boolean {
 		const entry = this.entries.get(root);
 		if (!entry || entry.failed || entry.listeners.size === 0) return false;
-		this.emit(entry, message as FsEvent);
+		this.emit(entry, message);
 		return true;
 	}
 
-	private emit(entry: Entry, event: FsEvent | null): void {
+	private emit(entry: Entry, event: WatchFrame | null): void {
 		for (const listener of [...entry.listeners]) {
 			try {
 				listener(event);

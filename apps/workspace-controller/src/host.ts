@@ -5,6 +5,7 @@ import {
 	type HostSnapshot,
 	QUOTA_SHRINK_MESSAGE,
 	VOLUME_CREATE_TIMEOUT_MS,
+	workspaceVolumeName,
 } from "@portikus/contracts";
 import type { z } from "zod";
 import { createHostRateReader } from "./host-rates.js";
@@ -234,8 +235,8 @@ export async function growVolumes(
 	signal?: AbortSignal,
 ): Promise<GrowVolumesResponse> {
 	const wanted = [
-		{ volume: `${name}-home`, gib: sizes.homeGiB },
-		{ volume: `${name}-docker`, gib: sizes.dockerGiB },
+		{ volume: workspaceVolumeName(name, "home"), gib: sizes.homeGiB },
+		{ volume: workspaceVolumeName(name, "docker"), gib: sizes.dockerGiB },
 	];
 
 	const current: Array<number | null> = [];

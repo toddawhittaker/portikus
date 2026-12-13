@@ -288,12 +288,20 @@ test("a link in the output is found and opened on the canvas", async ({
 	const cellW = box.width / size.cols;
 	const cellH = box.height / size.rows;
 	// A fresh terminal prints the line on its first row. The pointer has to
-	// rest on the link before xterm.js treats a click as following it.
+	// rest on the link before xterm.js treats a click as following it, and
+	// xterm.js looks for a link only when the pointer comes onto a row: a hover
+	// before the line is drawn finds nothing. So come onto the row from below
+	// until xterm.js shows the link's pointer.
 	const x = box.x + cellW * 8.5;
 	const y = box.y + cellH * 0.5;
-	await page.mouse.move(x, y);
-	await page.mouse.move(x + 1, y);
-	await page.mouse.click(x + 1, y);
+	await expect(async () => {
+		await page.mouse.move(x, y + cellH * 2);
+		await page.mouse.move(x, y);
+		await expect(pane(page, id).locator(".xterm-cursor-pointer")).toHaveCount(1, {
+			timeout: 500,
+		});
+	}).toPass();
+	await page.mouse.click(x, y);
 	const [projectId] = await projectIds(student.workspaceId);
 	// The link opens the Preview tab, and the port then leaves the address.
 	await expect(page.getByTestId("tab-preview:3000")).toBeVisible({ timeout: 15_000 });

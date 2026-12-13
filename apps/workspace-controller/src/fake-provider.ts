@@ -13,6 +13,8 @@ import {
 	type InstanceUsage,
 	KeptHomeVolumeName,
 	type KeptVolumesResponse,
+	keptHomePrefix,
+	keptHomeVolumeName,
 	PreChangeSnapshotName,
 	parseAptList,
 	QUOTA_SHRINK_MESSAGE,
@@ -25,6 +27,7 @@ import {
 	type WorkspaceDockerConfig,
 	WorkspaceInstanceName,
 	WorkspaceVolumeName,
+	workspaceVolumeName,
 } from "@portikus/contracts";
 import type { SeedBuildHost } from "./docker-seed.js";
 import { VolumeInUseError } from "./host.js";
@@ -125,7 +128,7 @@ export class FakeWorkspaceProvider implements WorkspaceProvider, SeedBuildHost {
 			cpuAllowance: null,
 			docker: null,
 			limits: { cpu: null, memoryMiB: null, processes: null, networkMbit: null },
-			homeVolume: `${name}-home`,
+			homeVolume: workspaceVolumeName(name, "home"),
 			addedPackagesFile: null,
 		};
 		this.instances.set(name, inst);
@@ -475,7 +478,7 @@ export class FakeWorkspaceProvider implements WorkspaceProvider, SeedBuildHost {
 		}
 		for (const volume of [...this.volumes.keys()]) {
 			if (
-				volume.startsWith(`${name}-home-replaced-`) &&
+				volume.startsWith(keptHomePrefix(name)) &&
 				KeptHomeVolumeName.safeParse(volume).success
 			) {
 				this.volumes.delete(volume);
@@ -536,17 +539,17 @@ export class FakeWorkspaceProvider implements WorkspaceProvider, SeedBuildHost {
 
 	async replaceHome(name: string, _signal?: AbortSignal): Promise<ReplaceHomeResponse> {
 		const inst = this.stoppedInstance(name);
-		const importVolume = `${name}-home-import`;
+		const importVolume = workspaceVolumeName(name, "home-import");
 		const imported = this.volumes.get(importVolume);
 		if (!imported) {
 			throw new IncusError("NOT_FOUND", `volume ${importVolume} not found`);
 		}
-		const kept = `${name}-home-replaced-${Math.floor(Date.now() / 1000)}`;
-		const home = this.volumes.get(`${name}-home`);
+		const kept = keptHomeVolumeName(name, Date.now());
+		const home = this.volumes.get(workspaceVolumeName(name, "home"));
 		if (home) this.volumes.set(kept, home);
-		this.volumes.set(`${name}-home`, imported);
+		this.volumes.set(workspaceVolumeName(name, "home"), imported);
 		this.volumes.delete(importVolume);
-		inst.homeVolume = `${name}-home`;
+		inst.homeVolume = workspaceVolumeName(name, "home");
 		return { kept };
 	}
 }

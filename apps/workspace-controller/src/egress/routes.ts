@@ -7,7 +7,7 @@ import {
 	type EgressApplyStatus,
 } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
-import type { AppliedFile, HelperStatus } from "./helper.js";
+import { type AppliedFile, type HelperStatus, readAppliedFile } from "./helper.js";
 import { EGRESS_PATHS, STATE_FILES } from "./paths.js";
 
 export interface EgressRouteOptions {
@@ -43,13 +43,25 @@ export function registerEgressRoutes(
 	// One request at a time: the helper answers the newest request file only.
 	let queue: Promise<unknown> = Promise.resolve();
 
+	/** The helper's own reader, so a damaged file reports nothing applied. */
+	async function applied(): Promise<AppliedFile | null> {
+		try {
+			return await readAppliedFile(stateDir);
+		} catch {
+			// The error can quote the file, which names the site's listed hosts.
+			app.log.warn(
+				"applied.json is unreadable or damaged; reporting no applied egress policy",
+			);
+			return null;
+		}
+	}
+
 	async function current(): Promise<EgressApplyStatus> {
-		const applied = await readJson<AppliedFile>(join(stateDir, STATE_FILES.applied));
+		const last = await applied();
 		const status = await readJson<HelperStatus>(join(stateDir, STATE_FILES.status));
 		return {
-			appliedVersion:
-				typeof applied?.policy?.version === "number" ? applied.policy.version : null,
-			appliedAt: typeof applied?.appliedAt === "string" ? applied.appliedAt : null,
+			appliedVersion: last?.policy.version ?? null,
+			appliedAt: last?.appliedAt ?? null,
 			error:
 				status && status.ok === false && typeof status.error === "string"
 					? status.error
