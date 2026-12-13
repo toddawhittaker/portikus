@@ -21,7 +21,7 @@ import {
 	systemNet,
 } from "../certificate/preflight.js";
 import type { ServerDeps } from "../deps.js";
-import { sendError } from "../http.js";
+import { requireDirOr404, sendError } from "../http.js";
 import { currentJob } from "../job-files.js";
 import {
 	addressRefusal,
@@ -60,12 +60,6 @@ export function registerAdminAddressRoutes(
 	net: PreflightNet = systemNet,
 ): void {
 	const jobsDir = config.SITE_JOBS_DIR;
-	function off(reply: FastifyReply): boolean {
-		if (jobsDir) return false;
-		sendError(reply, 404, "NOT_FOUND", "Not found.");
-		return true;
-	}
-
 	/** The view, or null after answering that address changes are unavailable here. */
 	async function aptView(reply: FastifyReply): Promise<SiteView | null> {
 		const view = await readSiteView(config.SITE_VIEW_FILE);
@@ -169,7 +163,7 @@ export function registerAdminAddressRoutes(
 		request: FastifyRequest,
 		reply: FastifyReply,
 	) {
-		if (off(reply) || !jobsDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const admin = requireUser(request);
 		const trial = await addressJob(await allSiteJobs(jobsDir));
 		if (trial?.job.state !== "trial") {
@@ -195,7 +189,7 @@ export function registerAdminAddressRoutes(
 	}
 
 	app.get("/admin/address", adminOnly, async (_request, reply) => {
-		if (off(reply) || !jobsDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const view = await readSiteView(config.SITE_VIEW_FILE);
 		const jobs = await allSiteJobs(jobsDir);
 		await noteSiteJobsFinished(db, jobs);
@@ -220,7 +214,7 @@ export function registerAdminAddressRoutes(
 	});
 
 	app.post("/admin/address/plan", adminOnly, async (request, reply) => {
-		if (off(reply)) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const input = await planInput(request.body, reply);
 		if (!input) return;
 		const plan = planAddress({
@@ -232,7 +226,7 @@ export function registerAdminAddressRoutes(
 	});
 
 	app.post("/admin/address/preflight", adminOnly, async (request, reply) => {
-		if (off(reply)) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const input = await planInput(request.body, reply);
 		if (!input) return;
 		const result = await runAddressPreflight({
@@ -246,7 +240,7 @@ export function registerAdminAddressRoutes(
 	});
 
 	app.post("/admin/address/apply", adminOnly, async (request, reply) => {
-		if (off(reply) || !jobsDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const admin = requireUser(request);
 		const input = await planInput(request.body, reply);
 		if (!input) return;
