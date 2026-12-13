@@ -1,14 +1,14 @@
 ---
-- name: Restart portikus-api
-  ansible.builtin.systemd:
-    name: portikus-api
-    state: restarted
-
 # Handlers run in the order listed: the controller before the worker, whose
-# first sweep calls it.
+# first sweep calls it. Other roles notify these by name.
 - name: Restart portikus-controller
   ansible.builtin.systemd:
     name: portikus-controller
+    state: restarted
+
+- name: Restart portikus-api
+  ansible.builtin.systemd:
+    name: portikus-api
     state: restarted
 
 - name: Restart portikus-worker
