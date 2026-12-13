@@ -1,5 +1,6 @@
 import {
 	GitDiff,
+	GitObjectId,
 	GitRef,
 	GitStatus,
 	GitStatusQuery,
@@ -11,7 +12,6 @@ import {
 	SearchResponse,
 } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
-import { z } from "zod";
 import { AGENT_TIMEOUT_MS } from "../agent-client.js";
 import type { ServerDeps } from "../deps.js";
 import { parseOr400 } from "../http.js";
@@ -102,13 +102,12 @@ export function registerGitSearchRoutes(app: FastifyInstance, deps: ServerDeps):
 	// Baseline status and diff: the same Git shapes, compared
 	// with the object recorded when a launcher started (SPEC.md §10.9, §12.7).
 	// The agent paths are /projects/:slug/baseline-status and baseline-diff.
-	const BaselineObject = z.string().regex(/^[0-9a-f]{40}$|^[0-9a-f]{64}$/);
 
 	app.get("/workspaces/:id/projects/:pid/baseline-status", async (request, reply) => {
 		const scope = await scopedProject(db, config, request, reply);
 		if (!scope) return;
 		const object = parseOr400(
-			BaselineObject,
+			GitObjectId,
 			(request.query as { object?: unknown })?.object,
 			reply,
 			"object must be a Git object id",
@@ -129,7 +128,7 @@ export function registerGitSearchRoutes(app: FastifyInstance, deps: ServerDeps):
 		if (!scope) return;
 		const query = request.query as { object?: unknown; path?: unknown };
 		const object = parseOr400(
-			BaselineObject,
+			GitObjectId,
 			query.object,
 			reply,
 			"object must be a Git object id",

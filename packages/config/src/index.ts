@@ -115,6 +115,12 @@ const SharedWorkspaceFields = {
 /** Workspace state counts as verified while the controller answered the worker this recently (SPEC.md §18.3). */
 export const STATE_VERIFIED_WITHIN_MS = 2 * 60 * 1000;
 
+/** How often the worker samples the host for the Health tab. */
+export const HEALTH_SAMPLE_SECONDS = 60;
+
+/** A newest health sample older than two intervals means the worker stopped. */
+export const WORKER_STALE_AFTER_MS = 2 * HEALTH_SAMPLE_SECONDS * 1000;
+
 /**
  * Where administrator alerts are pushed (STACK.md section 15). The API reads
  * it for the test button and the settings page, the worker to send.

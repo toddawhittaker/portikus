@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { isControlCharacter } from "./search.js";
 
+/** A full Git object id: SHA-1 is 40 hex characters, SHA-256 is 64. */
+export const GIT_OBJECT_ID_PATTERN = /^[0-9a-f]{40}$|^[0-9a-f]{64}$/;
+export const GitObjectId = z.string().regex(GIT_OBJECT_ID_PATTERN);
+
 /**
  * One changed path as Git reports it (SPEC.md §12.1). `x` is the staged
  * state and `y` the working-tree state, each a single porcelain character:

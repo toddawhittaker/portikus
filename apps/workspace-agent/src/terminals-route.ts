@@ -4,6 +4,7 @@ import {
 	AgentSwitchChatRequest,
 	MAX_TERMINALS_PER_WORKSPACE,
 	TerminalAttachMode,
+	TerminalDimension,
 	TerminalId,
 } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
@@ -29,8 +30,8 @@ import {
 const IdParam = z.object({ terminalId: TerminalId });
 
 const AttachQuery = z.object({
-	cols: z.coerce.number().int().min(1).max(1000).optional(),
-	rows: z.coerce.number().int().min(1).max(1000).optional(),
+	cols: z.coerce.number().pipe(TerminalDimension).optional(),
+	rows: z.coerce.number().pipe(TerminalDimension).optional(),
 	// Only live help sets this; no mode is the student's own attach.
 	mode: TerminalAttachMode.optional(),
 });

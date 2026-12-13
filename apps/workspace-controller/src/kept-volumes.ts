@@ -2,9 +2,12 @@
 import {
 	KeptHomeVolumeName,
 	type KeptVolumesResponse,
+	keptHomePrefix,
+	keptHomeVolumeName,
 	PreChangeSnapshotName,
 	type ReplaceHomeResponse,
 	WorkspaceVolumeName,
+	workspaceVolumeName,
 } from "@portikus/contracts";
 import { VolumeInUseError, volumeExists, volumePath } from "./host.js";
 import { IncusError } from "./incus.js";
@@ -110,8 +113,8 @@ export async function replaceHome(
 ): Promise<ReplaceHomeResponse> {
 	validateName(name);
 	const path = `/1.0/instances/${enc(name)}`;
-	const homeVolume = `${name}-home`;
-	const importVolume = `${name}-home-import`;
+	const homeVolume = workspaceVolumeName(name, "home");
+	const importVolume = workspaceVolumeName(name, "home-import");
 	const { metadata: inst, etag } = await host.client.getWithEtag(
 		path,
 		Instance,
@@ -145,7 +148,7 @@ export async function replaceHome(
 		importExists &&
 		(await volumeExists(host.client, host.pool, homeVolume, signal))
 	) {
-		const keptName = `${name}-home-replaced-${Math.floor(Date.now() / 1000)}`;
+		const keptName = keptHomeVolumeName(name, Date.now());
 		await host.client.request("POST", volumePath(host.pool, homeVolume), {
 			body: { name: keptName },
 			signal,
@@ -181,7 +184,7 @@ async function newestKeptHome(
 		VolumeList,
 		signal,
 	);
-	const prefix = `${name}-home-replaced-`;
+	const prefix = keptHomePrefix(name);
 	let newest: { name: string; at: number } | null = null;
 	for (const { name: volume } of volumes) {
 		if (!volume.startsWith(prefix)) continue;

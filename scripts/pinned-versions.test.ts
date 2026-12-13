@@ -25,7 +25,7 @@ const variables = `${fixtures}variables.tf`;
 const buildDeb = `${fixtures}build-deb.sh`;
 
 describe("pinned-versions pins", () => {
-	test("reads Caddy, xcaddy, every plugin, the image date, Dex, both Go pins, Node and distrobuilder from the files", () => {
+	test("reads Caddy, xcaddy, every plugin, the image date, Dex, the Go pin, Node and distrobuilder from the files", () => {
 		const { out, status } = run("pins", site, variables, buildDeb);
 		expect(status).toBe(0);
 		expect(out.trim().split("\n")).toEqual([
@@ -37,8 +37,7 @@ describe("pinned-versions pins", () => {
 			"plugin\thetzner\tgithub.com/caddy-dns/hetzner/v2\tv2.0.1",
 			"image\tdebian\t-\t20261130-2678",
 			"dex\tdex\t-\tv2.45.1",
-			"go\tdex\t-\tgo1.27.5",
-			"go\tcaddy\t-\tgo1.27.5",
+			"go\tgo\t-\tgo1.27.5",
 			"node\tnode\t-\t24.22.2",
 			"distrobuilder\tdistrobuilder\t-\t86713967673400934b605a0a24f45ceb5c371082",
 		]);
@@ -60,7 +59,7 @@ describe("pinned-versions pins", () => {
 		expect(kinds.filter((kind) => kind === "xcaddy")).toHaveLength(1);
 		expect(kinds.filter((kind) => kind === "image")).toHaveLength(1);
 		expect(kinds.filter((kind) => kind === "dex")).toHaveLength(1);
-		expect(kinds.filter((kind) => kind === "go")).toHaveLength(2);
+		expect(kinds.filter((kind) => kind === "go")).toHaveLength(1);
 		expect(kinds.filter((kind) => kind === "node")).toHaveLength(1);
 		expect(kinds.filter((kind) => kind === "distrobuilder")).toHaveLength(1);
 		const listed = readFileSync(`${repo}infra/ansible/site.yml`, "utf8").match(
@@ -77,12 +76,15 @@ describe("pinned-versions pins", () => {
 		expect(err).toContain("no caddy_version");
 	});
 
-	test("fails when a Go toolchain pin is missing from the role defaults", () => {
+	test("fails when the Go toolchain pin is missing", () => {
 		const dir = mkdtempSync(join(tmpdir(), "pinned-versions-"));
-		copyFileSync(site, join(dir, "site.yml"));
+		writeFileSync(
+			join(dir, "site.yml"),
+			readFileSync(site, "utf8").replace(/^ *go_toolchain:.*\n/m, ""),
+		);
 		const { status, err } = run("pins", join(dir, "site.yml"), variables, buildDeb);
 		expect(status).not.toBe(0);
-		expect(err).toContain("no dex_go_toolchain");
+		expect(err).toContain("no go_toolchain");
 	});
 
 	test("fails when the bundled Node line is missing from the build script", () => {
@@ -124,13 +126,10 @@ describe("pinned-versions report", () => {
 
 	test("compares Go only within the pinned minor line, newest by number", () => {
 		const { out } = run("report", site, variables, buildDeb, `${fixtures}behind`);
-		expect(out).toContain("**Go for the Dex build**");
-		expect(out).toContain("**Go for the Caddy build**");
+		expect(out).toContain("**Go for the Dex and Caddy builds**");
 		// go1.27.10, not go1.28.1, the go1.28rc1 candidate, or go1.27.9 (which sorts last as text).
 		expect(out).toContain("pinned go1.27.5, latest go1.27.10");
-		expect(out).toContain(
-			"`caddy_go_toolchain` in `infra/ansible/roles/caddy/defaults/main.yml`",
-		);
+		expect(out).toContain("`go_toolchain` in `infra/ansible/site.yml`");
 		expect(out).not.toContain("go1.28");
 	});
 

@@ -9,6 +9,15 @@ export interface GuardPlatform {
 	idle_stop_minutes: number;
 }
 
+/** The settings columns a `GuardPlatform` is read from. */
+export const GUARD_PLATFORM_COLUMNS = [
+	"cpu_guard_threshold_percent",
+	"memory_guard_threshold_percent",
+	"guard_window_minutes",
+	"cpu_throttle_share_percent",
+	"idle_stop_minutes",
+] as const satisfies readonly (keyof GuardPlatform)[];
+
 /** The values one workspace runs with: any override key wins over the platform value. */
 export function effectiveGuard(
 	platform: GuardPlatform,

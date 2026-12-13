@@ -1,3 +1,4 @@
+import { HEALTH_SAMPLE_SECONDS } from "@portikus/config";
 import { HealthSample, type Role } from "@portikus/contracts";
 import { dbTest, insertTestUser, type TestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
@@ -7,7 +8,6 @@ import { FakeControllerClient } from "./fake-controller.js";
 import {
 	CONTROLLER_DOWN_SAMPLES,
 	createHealthSampler,
-	HEALTH_SAMPLE_SECONDS,
 	nextPoolLevel,
 	startHealthSampling,
 } from "./health.js";

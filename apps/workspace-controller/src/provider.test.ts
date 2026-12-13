@@ -732,6 +732,41 @@ test("stop graceful failure retries with force true", async () => {
 	expect(callCount).toBe(2);
 });
 
+test("a failed graceful stop logs its reason before forcing", async () => {
+	let callCount = 0;
+	handler = async (req, res) => {
+		await readBody(req);
+		if (req.method === "PUT" && req.url?.includes("/state")) {
+			callCount++;
+			if (callCount === 1) {
+				respond(res, 400, {
+					type: "error",
+					status: "Failure",
+					status_code: 400,
+					error: "stop failed",
+				});
+				return;
+			}
+		}
+		respond(res, 200, sync({}));
+	};
+	const { logger, lines } = collectingLogger();
+	const own = new IncusWorkspaceProvider({
+		client: new IncusClient({ socketPath, project: "testproj" }),
+		pool: "mypool",
+		profile: "workspace",
+		imageAlias: "portikus",
+		agentPort,
+		logger,
+	});
+
+	const result = await own.stop("ws-test", { timeoutSeconds: 5 });
+	expect(result.forced).toBe(true);
+	const line = lines.find((l) => String(l.msg).includes("graceful stop failed"));
+	expect(line).toMatchObject({ instance: "ws-test" });
+	expect(String(line?.err)).toContain("stop failed");
+});
+
 // Incus answers the wait with a success reply even when the graceful stop
 // failed or is still running; the forced stop must follow all the same.
 for (const [outcome, operation] of [

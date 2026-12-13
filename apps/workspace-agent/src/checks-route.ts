@@ -31,7 +31,7 @@ import { type BoundedRead, readBounded } from "./bounded-read.js";
 import { AgentFailure, isMissing, sendError } from "./errors.js";
 import { killProcessTree, readStartTime } from "./process-tree.js";
 import { projectPath } from "./projects.js";
-import { confinedCommand, MAX_PROCESSES } from "./resource-limits.js";
+import { confinedCommand } from "./resource-limits.js";
 import { studentEnv } from "./student-env.js";
 
 /** Close code for a socket asking about a run that does not exist. */
@@ -91,7 +91,7 @@ export class CheckRunner {
 		/** Overridden by tests so they can drive a fake PTY. */
 		private readonly spawnPty: typeof spawn = spawn,
 		/** Overridden by tests, since the limit counts every task the user owns. */
-		private readonly maxProcesses: number = MAX_PROCESSES,
+		private readonly maxProcesses?: number,
 	) {}
 
 	/** The last run of each check of one project, live or finished. */

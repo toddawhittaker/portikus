@@ -1,5 +1,10 @@
 import type { GitDiff, GitStatus } from "@portikus/contracts";
-import { GitStatusQuery, ProjectPath, UNKNOWN_REF_MESSAGE } from "@portikus/contracts";
+import {
+	GIT_OBJECT_ID_PATTERN,
+	GitStatusQuery,
+	ProjectPath,
+	UNKNOWN_REF_MESSAGE,
+} from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
 import { FakeFileError } from "./fs-model.js";
 import { emptyStatus, type FakeAgentState } from "./state.js";
@@ -64,7 +69,7 @@ export function registerGitRoutes(app: FastifyInstance, s: FakeAgentState): void
 		const slug = (request.params as { slug: string }).slug;
 		if (!dirs(request).has(slug)) return projectNotFound(reply);
 		const object = (request.query as { object?: string }).object ?? "";
-		if (!/^[0-9a-f]{40}$|^[0-9a-f]{64}$/.test(object)) {
+		if (!GIT_OBJECT_ID_PATTERN.test(object)) {
 			return fileError(reply, new FakeFileError("BAD_REQUEST", "invalid object"));
 		}
 		const status = gitAnswers.get(answerKey(keyOf(request), slug))?.status;
@@ -75,7 +80,7 @@ export function registerGitRoutes(app: FastifyInstance, s: FakeAgentState): void
 		const slug = (request.params as { slug: string }).slug;
 		if (!dirs(request).has(slug)) return projectNotFound(reply);
 		const query = request.query as { object?: string; path?: string };
-		if (!/^[0-9a-f]{40}$|^[0-9a-f]{64}$/.test(query.object ?? "")) {
+		if (!GIT_OBJECT_ID_PATTERN.test(query.object ?? "")) {
 			return fileError(reply, new FakeFileError("BAD_REQUEST", "invalid object"));
 		}
 		const path = query.path ?? "";
