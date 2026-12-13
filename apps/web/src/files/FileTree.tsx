@@ -8,13 +8,8 @@
  * socket open, so a change made in a terminal shows here on its own
  * (SPEC.md §11.4, §12.3).
  */
+import { MAX_DOWNLOAD_PATHS, type Project } from "@portikus/contracts";
 import {
-	MAX_DOWNLOAD_PATHS,
-	MAX_UPLOAD_BYTES,
-	type Project,
-} from "@portikus/contracts";
-import {
-	Button,
 	IconButton,
 	Menu,
 	MenuCheckboxItem,
@@ -35,11 +30,9 @@ import {
 	downloadErrorToast,
 	extractErrorToast,
 	fileErrorToast,
-	isFileExists,
 	selectionDownloadErrorToast,
 	selectionNamesTooLongToast,
 	selectionTooLongToast,
-	tooLargeToast,
 } from "./errors.js";
 import "./files.css";
 import { useStore } from "zustand";
@@ -53,7 +46,6 @@ import {
 	displayName,
 	isDescendant,
 	joinPath,
-	nameError,
 	parentOf,
 	visibleEntries,
 	withoutNested,
@@ -87,24 +79,7 @@ import { selectionAfterExtend, useFocusRepair } from "./treeKeys.js";
 import { useAnnouncement } from "./useAnnouncement.js";
 import { useGitStatus } from "./useGitStatus.js";
 import { useTreeDragAndDrop } from "./useTreeDragAndDrop.js";
-
-/** How many uploads are in flight at once, so a big drop stays polite. */
-const UPLOAD_CONCURRENCY = 4;
-
-/** Run `job` over `items`, never more than `limit` of them at once. */
-async function runWithLimit<T>(
-	items: readonly T[],
-	limit: number,
-	job: (item: T) => Promise<void>,
-): Promise<void> {
-	const queue = [...items];
-	const workers = Array.from({ length: Math.min(limit, queue.length) }, async () => {
-		for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-			await job(next);
-		}
-	});
-	await Promise.all(workers);
-}
+import { useUpload } from "./useUpload.js";
 
 /** The Changes list, showing Git or the open agent session's changes (SPEC.md §12.6). */
 function PaneChanges({
@@ -212,8 +187,6 @@ export function FileTreePane({
 		| { kind: "move"; nodes: FileNode[] }
 	>({ kind: "none" });
 	const treeElement = useRef<HTMLElement | null>(null);
-	const uploadInput = useRef<HTMLInputElement | null>(null);
-	const uploadDir = useRef<string>("");
 	// The mutations object is new on every render, so the handlers read it
 	// through a ref and stay stable themselves.
 	const mutationsRef = useRef<FileMutations>(mutations);
@@ -360,69 +333,11 @@ export function FileTreePane({
 		[project.id, project.slug, workspaceId, toast],
 	);
 
-	const uploadOne: (dir: string, file: File, replace: boolean) => Promise<void> =
-		useCallback(
-			async (dir: string, file: File, replace: boolean): Promise<void> => {
-				try {
-					await mutationsRef.current.upload.mutateAsync({
-						path: joinPath(dir, file.name),
-						file,
-						replace,
-					});
-				} catch (error) {
-					// A clash is the one failure with an obvious next step.
-					if (!replace && isFileExists(error)) {
-						// Choosing Replace answers the question, so the toast goes with it.
-						const dismiss = toast.show({
-							...fileErrorToast(error),
-							actions: (
-								<Button
-									size="sm"
-									variant="secondary"
-									data-testid="upload-replace"
-									onClick={() => {
-										dismiss();
-										void uploadOne(dir, file, true);
-									}}
-								>
-									Replace
-								</Button>
-							),
-						});
-						return;
-					}
-					fail(error);
-				}
-			},
-			[fail, toast],
-		);
-
-	const uploadInto = useCallback(
-		(dir: string, files: FileList | File[]) => {
-			const accepted: File[] = [];
-			for (const file of Array.from(files)) {
-				// The browser hands over the name the disk had; check it here too.
-				const bad = nameError(file.name);
-				if (bad) {
-					toast.show({
-						tone: "danger",
-						title: `${displayName(file.name)} cannot be uploaded`,
-						children: bad,
-					});
-					continue;
-				}
-				if (file.size > MAX_UPLOAD_BYTES) {
-					toast.show(tooLargeToast());
-					continue;
-				}
-				accepted.push(file);
-			}
-			void runWithLimit(accepted, UPLOAD_CONCURRENCY, (file) =>
-				uploadOne(dir, file, false),
-			);
-		},
-		[toast, uploadOne],
-	);
+	const {
+		uploadInto,
+		pickUpload,
+		inputProps: uploadInputProps,
+	} = useUpload(mutations, fail);
 
 	const { moveAsking, confirm: replaceConfirm } = useMoveAskingToReplace(
 		mutations.move.mutateAsync,
@@ -483,11 +398,6 @@ export function FileTreePane({
 		},
 		[project.id, setExpandedIn, toast, workspaceId],
 	);
-
-	const pickUpload = useCallback((dir: string) => {
-		uploadDir.current = dir;
-		uploadInput.current?.click();
-	}, []);
 
 	const api = useMemo<TreeApi>(
 		() => ({
@@ -689,16 +599,11 @@ export function FileTreePane({
 
 				{/* One hidden input serves every upload action. */}
 				<input
-					ref={uploadInput}
 					type="file"
 					multiple
 					className="hidden"
 					data-testid="files-upload-input"
-					onChange={(event) => {
-						const files = event.target.files;
-						if (files && files.length > 0) uploadInto(uploadDir.current, files);
-						event.target.value = "";
-					}}
+					{...uploadInputProps}
 				/>
 
 				{dialog.kind === "new" && (
