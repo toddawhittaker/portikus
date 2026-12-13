@@ -118,7 +118,6 @@ export function MoveDialog({
 				testId="dialog-move-file"
 				title={title}
 				description="Open the folder to move into, then choose Move here."
-				onClose={onClose}
 				footer={
 					<>
 						<Button variant="secondary" onClick={onClose}>
@@ -187,7 +186,7 @@ export function MoveDialog({
 						Show more folders
 					</Button>
 				) : null}
-				<p role="status" className="pk-visually-hidden">
+				<p role="status" className="sr-only">
 					{emptyPage ? "No folders in the next page; more entries remain." : ""}
 				</p>
 				{listing.isSuccess && !listing.data.truncated && folders.length === 0 ? (

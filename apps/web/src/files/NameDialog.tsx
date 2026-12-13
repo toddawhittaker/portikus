@@ -59,7 +59,6 @@ export function NameDialog({
 				testId="dialog-file-name"
 				title={title}
 				description={description}
-				onClose={onClose}
 				footer={
 					<>
 						<Button variant="secondary" onClick={onClose}>

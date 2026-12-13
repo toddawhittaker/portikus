@@ -181,3 +181,21 @@ test("a short listing has no Show more folders button, and an empty one says so"
 	await screen.findByText("No folders here.");
 	expect(screen.queryByRole("button", { name: MORE })).toBeNull();
 });
+
+test("the Close button dismisses it once, through the dialog root", () => {
+	stubFetch(() => json(200, { path: "", entries: [], truncated: false }));
+	const onClose = vi.fn();
+	renderWithQuery(
+		<MoveDialog
+			workspaceId="ws-1"
+			projectId="p-1"
+			slug="demo"
+			nodes={[{ path: "a.txt", name: "a.txt", isDir: false }]}
+			showHidden={false}
+			onMove={vi.fn()}
+			onClose={onClose}
+		/>,
+	);
+	fireEvent.click(screen.getByRole("button", { name: "Close" }));
+	expect(onClose).toHaveBeenCalledTimes(1);
+});
