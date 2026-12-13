@@ -142,6 +142,10 @@ export const MAX_SERVICE_ORIGINS = 10;
 
 /** At most this many page-registered LMS platforms (ADR 0059). */
 export const MAX_ADMIN_LTI_PLATFORMS = 20;
+/** At most this many deployment ids on one page-registered platform (ADR 0059). */
+export const MAX_DEPLOYMENT_IDS = 20;
+/** At most this many Google Workspace domains for sign-in (ADR 0059). */
+export const MAX_GOOGLE_DOMAINS = 20;
 
 /**
  * Loopback ports the platform's own services use, which the site may not
@@ -202,7 +206,7 @@ export const AdminLtiPlatform = z
 		authTokenUrl: HttpsUrl(true).optional(),
 		/** Other origins the registration's services use, beyond those of its addresses (SPEC.md 24.1). */
 		serviceOrigins: z.array(ServiceOrigin).max(MAX_SERVICE_ORIGINS).optional(),
-		deploymentIds: z.array(Identifier).min(1).max(20),
+		deploymentIds: z.array(Identifier).min(1).max(MAX_DEPLOYMENT_IDS),
 		mock: z.literal(false),
 	})
 	.strict();
@@ -311,7 +315,7 @@ const SigninFields = {
 	googleDomains: z
 		.array(SiteHostName)
 		.min(1)
-		.max(20)
+		.max(MAX_GOOGLE_DOMAINS)
 		.refine(unique, "must not repeat a domain")
 		.optional(),
 	oidcIssuer: OidcIssuer.optional(),

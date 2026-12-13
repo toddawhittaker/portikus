@@ -16,6 +16,7 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -300,6 +301,15 @@ class ValueRules(unittest.TestCase):
         source = (REPO / "packages/contracts/src/site.ts").read_text()
         block = re.search(r"SITE_RESERVED_PORTS[^=]*=\s*\[([^\]]*)\]", source).group(1)
         self.assertEqual(tuple(int(p) for p in re.findall(r"\d+", block)), values.RESERVED_PORTS)
+
+    def test_limits_match_the_contract(self):
+        source = (REPO / "packages/contracts/src/site.ts").read_text()
+        source += (REPO / "packages/contracts/src/certificate.ts").read_text()
+        for name in ("MAX_PROXY_HOSTS", "MAX_ADMIN_LTI_PLATFORMS", "MAX_SERVICE_ORIGINS", "MAX_DEPLOYMENT_IDS",
+                     "MAX_GOOGLE_DOMAINS", "MAX_SERVICE_ACCOUNT_JSON"):
+            with self.subTest(name=name):
+                factors = re.search(rf"export const {name} = ([0-9 *]+);", source).group(1).split("*")
+                self.assertEqual(math.prod(int(f) for f in factors), getattr(values, name))
 
     def test_codes_match_the_contract(self):
         source = (REPO / "packages/contracts/src/site.ts").read_text()
