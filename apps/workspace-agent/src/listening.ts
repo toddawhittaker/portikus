@@ -352,11 +352,9 @@ export class ListeningMonitor {
 		) {
 			// Unlike a process stop (SPEC.md §18.3), a port stop escalates on its own.
 			if (await this.signal(pid, facts.startTicks, "SIGKILL")) {
-				// SIGKILL cannot be caught, so the process is on its way out.
-				// Whether it has finished going is not worth asking: a zombie
-				// its parent has not reaped still answers signal 0 and would
-				// turn a stop that worked into a 409. The port is the answer
-				// the student cares about, and the one check below reads it.
+				// SIGKILL cannot be caught, so the process is on its way out. The
+				// port is the answer the student cares about, and the check below
+				// reads it.
 				await new Promise((resolve) => setTimeout(resolve, 200));
 			}
 		}
@@ -396,9 +394,7 @@ export class ListeningMonitor {
 		const deadline = Date.now() + this.graceMs;
 		while (Date.now() < deadline) {
 			await new Promise((resolve) => setTimeout(resolve, 50));
-			if (await gone(this.procRoot, pid, startTicks, { zombieIsGone: false })) {
-				return true;
-			}
+			if (await gone(this.procRoot, pid, startTicks)) return true;
 		}
 		return false;
 	}

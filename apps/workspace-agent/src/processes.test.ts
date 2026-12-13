@@ -265,9 +265,8 @@ test("gone: a live process is not gone, a missing one or a reused pid is", async
 	expect(await gone(fakeProc, 302, 79)).toBe(true);
 });
 
-test("gone: a zombie counts as gone unless the caller says otherwise", async () => {
+test("gone: a zombie counts as gone", async () => {
 	expect(await gone(fakeProc, 303, 90)).toBe(true);
-	expect(await gone(fakeProc, 303, 90, { zombieIsGone: false })).toBe(false);
 });
 
 test("a process that stays past the grace is not killed on its own", async () => {

@@ -2,7 +2,7 @@
  * Listening-port discovery (SPEC.md §14.7, §18.2, BROWSER-HANDLING.md §11.1,
  * §17): /proc parsing, inode-to-process mapping, and change detection.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
@@ -21,6 +21,7 @@ import { AgentFailure } from "./errors.js";
 import { capServices, ListeningMonitor } from "./listening.js";
 import { probeTls } from "./listening-probe.js";
 import { decodeHexAddress, parseProcNetTcp } from "./proc-net.js";
+import { collectProcessTree } from "./process-tree.js";
 import { isSystemListener, readSocketOwners } from "./socket-owners.js";
 
 const HEADER =
@@ -728,20 +729,38 @@ test("a zombie left behind by SIGKILL still counts as stopped", async () => {
 	await expect(monitor.stopListener(5173)).resolves.toBeUndefined();
 });
 
-test("a zombie keeps the stop waiting out the grace period, then gets SIGKILL", async () => {
-	await writeProcNet([HEADER, row("00000000:1435", "0A", "3", 1000)].join("\n"));
-	await fakeProcess(88, "node", [3]);
-	const signals: string[] = [];
-	const monitor = monitorFor({
-		kill: (pid, signal) => {
-			signals.push(String(signal));
-			becomeZombie(pid);
-			clearProcNet();
-		},
-		graceMs: 100,
-	});
-	await monitor.stopListener(5173);
-	expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
+test("a stop that ends in a real zombie finishes at once and sends no SIGKILL", async () => {
+	// The parent never reaps its child, so the child stays a zombie.
+	const parent = spawn("bash", ["-c", "sleep 0.05 & exec sleep 30"]);
+	try {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		const tree = await collectProcessTree(parent.pid as number);
+		const zombie = tree.find((entry) => entry.pid !== parent.pid)?.pid as number;
+		expect(zombie).toBeDefined();
+		const realStat = readFileSync(`/proc/${zombie}/stat`, "utf8");
+		expect(realStat).toMatch(/\) Z /);
+		await writeProcNet([HEADER, row("00000000:1435", "0A", "3", 1000)].join("\n"));
+		await fakeProcess(zombie, "node", [3]);
+		// The server is running until the stop signals it.
+		const stat = join(procRoot, String(zombie), "stat");
+		writeFileSync(stat, realStat.replace(/\) Z /, ") S "));
+		const signals: string[] = [];
+		const monitor = monitorFor({
+			kill: (_pid, signal) => {
+				signals.push(String(signal));
+				// It exits and its parent does not reap it: the kernel's own record.
+				writeFileSync(stat, realStat);
+				clearProcNet();
+			},
+			graceMs: 2000,
+		});
+		const started = Date.now();
+		await monitor.stopListener(5173);
+		expect(signals).toEqual(["SIGTERM"]);
+		expect(Date.now() - started).toBeLessThan(1000);
+	} finally {
+		parent.kill("SIGKILL");
+	}
 });
 
 test("a process that survives SIGKILL is reported as a conflict", async () => {

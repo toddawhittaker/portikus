@@ -295,16 +295,14 @@ export async function stopProcess(
 /**
  * Whether a process has exited, or its PID now names a different process.
  * Reads only `stat`, so it is cheap to poll. A zombie has exited and only
- * awaits its parent's wait, so it counts as gone unless the caller says not.
+ * awaits its parent's wait, so it counts as gone.
  */
 export async function gone(
 	procRoot: string,
 	pid: number,
 	startTicks: number,
-	{ zombieIsGone = true }: { zombieIsGone?: boolean } = {},
 ): Promise<boolean> {
 	const text = await readText(join(procRoot, String(pid), "stat"));
 	const stat = text === null ? null : parseStatLine(text);
-	if (!stat || stat.startTicks !== startTicks) return true;
-	return zombieIsGone && stat.state === "Z";
+	return !stat || stat.state === "Z" || stat.startTicks !== startTicks;
 }
