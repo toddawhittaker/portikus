@@ -334,6 +334,16 @@ export async function finishSigninTest(
 		connector = dexConnectorId(identity.subject);
 	} catch (error) {
 		if (!(error instanceof OidcError)) throw error;
+		// Name and code only: the message and the URL can carry a code, state or token.
+		request.log.warn(
+			{
+				reason: "signin_test_failed",
+				errorName: error.causeName,
+				errorCode: error.causeCode,
+				connector: marker.connector,
+			},
+			"the test sign-in with the identity provider failed",
+		);
 	}
 	// A pass needs the provider's own connector, so the local password cannot stand in for it.
 	const result = role !== null && connector === marker.connector ? "passed" : "failed";

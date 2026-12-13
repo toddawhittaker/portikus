@@ -5,9 +5,10 @@ import {
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
 import {
 	countActive,
+	countActiveByWorkspace,
 	loadSiteNetworkMbit,
 	loadWorkspaceSettings,
 	toWorkspace,
@@ -285,4 +286,25 @@ dbTest("another workspace's connection is not this one's presence", async () => 
 	await connectionSeen(other.id, 5);
 	expect(await countActive(tdb.db, row.id, config)).toBe(0);
 	expect(await countActive(tdb.db, other.id, config)).toBe(1);
+});
+
+dbTest("both presence counts share one window edge", async () => {
+	const NOW = new Date("2026-12-13T12:00:00.000Z");
+	vi.useFakeTimers({ toFake: ["Date"] });
+	try {
+		vi.setSystemTime(NOW);
+		const edge = await workspaceRow({});
+		const inside = await workspaceRow({});
+		// Exactly one TTL old is out of the window; a second newer is in.
+		await connectionSeen(edge.id, config.PRESENCE_TTL_SECONDS);
+		await connectionSeen(inside.id, config.PRESENCE_TTL_SECONDS - 1);
+
+		expect(await countActive(tdb.db, edge.id, config)).toBe(0);
+		expect(await countActive(tdb.db, inside.id, config)).toBe(1);
+		const byWorkspace = await countActiveByWorkspace(tdb.db, config);
+		expect(byWorkspace.get(edge.id)).toBeUndefined();
+		expect(byWorkspace.get(inside.id)).toBe(1);
+	} finally {
+		vi.useRealTimers();
+	}
 });
