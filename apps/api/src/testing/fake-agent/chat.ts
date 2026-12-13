@@ -167,16 +167,22 @@ export function registerChatRoutes(
 					(message.model !== undefined && chat.settings.mode === "auto"
 						? chatStartMode(chat.models, message.model)
 						: chat.settings.mode);
+				const failure = chat.settingsFailure;
+				chat.settingsFailure = null;
 				chat.settings = {
 					model: message.model ?? chat.settings.model,
-					effort: message.effort ?? chat.settings.effort,
+					effort:
+						(failure === null ? message.effort : undefined) ?? chat.settings.effort,
 					mode,
 				};
+				// As the host does: what was taken goes to every browser, the error
+				// to the one that asked.
 				emit(id, chat.sockets, {
 					type: "settings",
 					agent: chat.agent,
 					...chat.settings,
 				});
+				if (failure !== null) emit(id, [from], { type: "error", message: failure });
 				return;
 			}
 			case "signIn.check":

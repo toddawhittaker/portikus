@@ -788,24 +788,44 @@ class ClaudeAgent implements ChatAgent {
 
 	async set(change: ChatSettingsChange): Promise<void> {
 		const steps = nextClaudeSettings(this.settings, change, this.modelList.current);
-		// Each step is stored as soon as the SDK takes it; the broadcast waits for all.
+		// Each step is stored as soon as the SDK takes it. Whatever was taken is
+		// broadcast, also when a later step fails, so every browser shows what
+		// the chat now runs with (SPEC.md §10.8).
 		const session = this.session;
-		if (steps.model !== undefined) {
-			await session?.setModel(steps.model);
-			this.settings.model = steps.model;
-			// Another model may have another context window.
-			if (session) void this.refreshWindow(session, undefined);
+		const before = { ...this.settings };
+		const failures: unknown[] = [];
+		try {
+			if (steps.model !== undefined) {
+				await session?.setModel(steps.model);
+				this.settings.model = steps.model;
+				// Another model may have another context window.
+				if (session) void this.refreshWindow(session, undefined);
+			}
+			if (steps.effort !== undefined) {
+				try {
+					await session?.applyFlagSettings({ effortLevel: toSdkEffort(steps.effort) });
+					this.settings.effort = steps.effort;
+				} catch (error) {
+					// The mode a new model needs, such as Ask on one without Auto,
+					// must still follow it.
+					if (steps.model === undefined) throw error;
+					failures.push(error);
+				}
+			}
+			if (steps.mode !== undefined) {
+				const sdkMode = toSdkPermissionMode(steps.mode);
+				if (sdkMode) await session?.setPermissionMode(sdkMode);
+				this.settings.mode = steps.mode;
+			}
+		} catch (error) {
+			failures.push(error);
 		}
-		if (steps.effort !== undefined) {
-			await session?.applyFlagSettings({ effortLevel: toSdkEffort(steps.effort) });
-			this.settings.effort = steps.effort;
-		}
-		if (steps.mode !== undefined) {
-			const sdkMode = toSdkPermissionMode(steps.mode);
-			if (sdkMode) await session?.setPermissionMode(sdkMode);
-			this.settings.mode = steps.mode;
-		}
-		this.broadcastSettings();
+		const changed =
+			before.model !== this.settings.model ||
+			before.effort !== this.settings.effort ||
+			before.mode !== this.settings.mode;
+		if (failures.length === 0 || changed) this.broadcastSettings();
+		if (failures.length > 0) throw failures[0];
 	}
 
 	private broadcastSettings(): void {

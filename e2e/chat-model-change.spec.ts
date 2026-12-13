@@ -1,6 +1,16 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { openChat, openChatOptions, receivedFrames } from "./chat-helpers";
-import { createStudent, expectNoViolations } from "./helpers";
+import {
+	confirmModelChange,
+	openChat,
+	openChatOptions,
+	receivedFrames,
+} from "./chat-helpers";
+import {
+	addSession,
+	createStudent,
+	expectNoViolations,
+	workspacePath,
+} from "./helpers";
 import { FAKE_AGENT_URL } from "./ports";
 
 /**
@@ -213,4 +223,47 @@ test("an empty chat changes model with no question", async ({ page, context }) =
 	await expect
 		.poll(async () => receivedFrames(id, "set"))
 		.toEqual([{ type: "set", model: "sonnet" }]);
+});
+
+test("a change that fails partway shows the model it took in every browser, and the error only to the asker", async ({
+	page,
+	context,
+	browser,
+}) => {
+	const student = await createStudent(context);
+	const { id, project, view } = await openChat(
+		page,
+		student.workspaceId,
+		"Model change",
+	);
+	await expect(view.getByText("Earlier answer")).toBeVisible();
+	await openChatOptions(view);
+	const otherContext = await browser.newContext();
+	try {
+		await addSession(otherContext, student.userId);
+		const other = await otherContext.newPage();
+		await other.goto(workspacePath(student.workspaceId, project.id));
+		const second = other.getByTestId(`chat-view-${id}`);
+		await expect(second).toBeVisible({ timeout: 15_000 });
+		await openChatOptions(second);
+		await expect(second.getByTestId("composer-model")).toHaveText("Model Opus");
+
+		// The fake takes the model and fails at the effort step, as the host can.
+		const failing = await fetch(`${FAKE_AGENT_URL}/__test/chats/${id}/settings-fail`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ message: "The effort could not be set." }),
+		});
+		expect(failing.ok).toBe(true);
+		await pick(page, view, "composer-model", "Sonnet");
+		await confirmModelChange(page);
+
+		await expect(view.getByText("The effort could not be set.")).toBeVisible();
+		await expect(view.getByTestId("composer-model")).toHaveText("Model Sonnet");
+		await expect(second.getByTestId("composer-model")).toHaveText("Model Sonnet");
+		await expect(second.getByText("The effort could not be set.")).toHaveCount(0);
+		expect(await receivedFrames(id, "set")).toEqual([{ type: "set", model: "sonnet" }]);
+	} finally {
+		await otherContext.close();
+	}
 });

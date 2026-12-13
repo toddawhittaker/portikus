@@ -2215,7 +2215,10 @@ describe("models", () => {
 			};
 		};
 
-		/** Sends a change that fails; returns the SDK calls it made. Nothing is broadcast. */
+		/**
+		 * Sends a change that fails; returns the SDK calls it made and the
+		 * settings broadcast before its error, if any.
+		 */
 		const failing = async (
 			fake: FakeQuery,
 			a: Client,
@@ -2228,8 +2231,10 @@ describe("models", () => {
 			a.send({ type: "set", ...set });
 			await vi.waitFor(() => expect(ofType(a, "error")).toHaveLength(errors + 1));
 			expect(ofType(a, "error").at(-1)?.message).toBe(message);
-			expect(ofType(a, "settings")).toHaveLength(count);
-			return fake.calls.slice(before);
+			return {
+				calls: fake.calls.slice(before),
+				broadcast: ofType(a, "settings").slice(count),
+			};
 		};
 
 		/** What the agent holds now, as the next successful change broadcasts it. */
@@ -2240,10 +2245,10 @@ describe("models", () => {
 			return (await change(fake, a, {})).settings;
 		};
 
-		test("the model alone keeps an effort it offers, and an Auto chat re-sends Auto", async () => {
+		test("the model alone keeps an effort it offers, and an Auto chat stays at Auto unsent", async () => {
 			const { fake, a } = await ready();
 			const result = await change(fake, a, { model: "sonnet" });
-			expect(result.calls).toEqual(["model:sonnet", "mode:auto"]);
+			expect(result.calls).toEqual(["model:sonnet"]);
 			expect(result.settings).toMatchObject({
 				agent: "claude",
 				model: "sonnet",
@@ -2256,7 +2261,7 @@ describe("models", () => {
 			const { fake, a } = await ready();
 			await change(fake, a, { effort: "max" });
 			const result = await change(fake, a, { model: "sonnet" });
-			expect(result.calls).toEqual(["model:sonnet", "effort:medium", "mode:auto"]);
+			expect(result.calls).toEqual(["model:sonnet", "effort:medium"]);
 			expect(result.settings).toMatchObject({ model: "sonnet", effort: "medium" });
 		});
 
@@ -2343,13 +2348,13 @@ describe("models", () => {
 
 		test("an invalid value calls nothing, stores nothing and broadcasts nothing", async () => {
 			const { fake, a } = await ready();
-			const calls = await failing(
+			const result = await failing(
 				fake,
 				a,
 				{ model: "haiku", effort: "max" },
 				"This model does not offer that effort.",
 			);
-			expect(calls).toEqual([]);
+			expect(result).toEqual({ calls: [], broadcast: [] });
 			expect(await stored(fake, a)).toMatchObject({
 				model: "opus",
 				effort: "medium",
@@ -2360,13 +2365,13 @@ describe("models", () => {
 		test("setModel failing stores nothing and broadcasts nothing", async () => {
 			const { fake, a } = await ready();
 			fake.modelFailure = new Error("model_refused");
-			const calls = await failing(
+			const result = await failing(
 				fake,
 				a,
 				{ model: "sonnet", effort: "high", mode: "plan" },
 				"model_refused",
 			);
-			expect(calls).toEqual(["model:sonnet"]);
+			expect(result).toEqual({ calls: ["model:sonnet"], broadcast: [] });
 			expect(await stored(fake, a)).toMatchObject({
 				model: "opus",
 				effort: "medium",
@@ -2374,52 +2379,80 @@ describe("models", () => {
 			});
 		});
 
-		test("applyFlagSettings failing after setModel keeps the model, unbroadcast", async () => {
+		test("an effort alone failing stores nothing and broadcasts nothing", async () => {
 			const { fake, a } = await ready();
 			fake.flagFailure = new Error("settings_not_applied");
-			const calls = await failing(
+			const result = await failing(
 				fake,
 				a,
-				{ model: "sonnet", effort: "high", mode: "plan" },
+				{ effort: "low", mode: "plan" },
 				"settings_not_applied",
 			);
-			expect(calls).toEqual(["model:sonnet", "effort:high"]);
+			expect(result).toEqual({ calls: ["effort:low"], broadcast: [] });
 			expect(await stored(fake, a)).toMatchObject({
-				model: "sonnet",
+				model: "opus",
 				effort: "medium",
 				mode: "auto",
 			});
 		});
 
-		test("an implied effort move failing keeps the model and the old effort", async () => {
+		test("applyFlagSettings failing after setModel still sets the mode and broadcasts both", async () => {
+			const { fake, a } = await ready();
+			fake.flagFailure = new Error("settings_not_applied");
+			const result = await failing(
+				fake,
+				a,
+				{ model: "sonnet", effort: "high", mode: "plan" },
+				"settings_not_applied",
+			);
+			expect(result.calls).toEqual(["model:sonnet", "effort:high", "mode:plan"]);
+			expect(result.broadcast).toMatchObject([
+				{
+					type: "settings",
+					agent: "claude",
+					model: "sonnet",
+					effort: "medium",
+					mode: "plan",
+				},
+			]);
+		});
+
+		test("an implied effort move failing on a model without Auto still takes the chat to Ask", async () => {
 			const { fake, a } = await ready();
 			await change(fake, a, { effort: "max" });
 			fake.flagFailure = new Error("settings_not_applied");
-			const calls = await failing(fake, a, { model: "haiku" }, "settings_not_applied");
-			// The mode step is never reached, so the chat stays at Auto on a model without it.
-			expect(calls).toEqual(["model:haiku", "effort:medium"]);
-			expect(await stored(fake, a)).toMatchObject({
-				model: "haiku",
-				effort: "max",
-				mode: "auto",
-			});
+			const result = await failing(fake, a, { model: "haiku" }, "settings_not_applied");
+			expect(result.calls).toEqual(["model:haiku", "effort:medium", "mode:default"]);
+			expect(result.broadcast).toMatchObject([
+				{
+					type: "settings",
+					agent: "claude",
+					model: "haiku",
+					effort: "max",
+					mode: "default",
+				},
+			]);
 		});
 
-		test("setPermissionMode failing keeps the model and effort, unbroadcast", async () => {
+		test("setPermissionMode failing broadcasts the model and effort it took", async () => {
 			const { fake, a } = await ready();
 			fake.modeFailure = new Error("mode_refused");
-			const calls = await failing(
+			const result = await failing(
 				fake,
 				a,
 				{ model: "sonnet", effort: "high", mode: "plan" },
 				"mode_refused",
 			);
-			expect(calls).toEqual(["model:sonnet", "effort:high", "mode:plan"]);
-			expect(await stored(fake, a)).toMatchObject({
-				model: "sonnet",
-				effort: "high",
-				mode: "auto",
-			});
+			expect(result.calls).toEqual(["model:sonnet", "effort:high", "mode:plan"]);
+			expect(result.broadcast).toMatchObject([
+				{
+					type: "settings",
+					agent: "claude",
+					model: "sonnet",
+					effort: "high",
+					mode: "auto",
+				},
+			]);
 		});
 	});
 
