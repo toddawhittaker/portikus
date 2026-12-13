@@ -2,8 +2,8 @@
  * Listening-port discovery (SPEC.md §14.7, §18.2, BROWSER-HANDLING.md §11.1,
  * §17): /proc parsing, inode-to-process mapping, and change detection.
  */
-import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
@@ -21,8 +21,11 @@ import { AgentFailure } from "./errors.js";
 import { capServices, ListeningMonitor } from "./listening.js";
 import { probeTls } from "./listening-probe.js";
 import { decodeHexAddress, parseProcNetTcp } from "./proc-net.js";
-import { collectProcessTree } from "./process-tree.js";
 import { isSystemListener, readSocketOwners } from "./socket-owners.js";
+import {
+	spawnLeaderlessProcess,
+	spawnZombie,
+} from "./test-support/exited-processes.js";
 
 const HEADER =
 	"  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode";
@@ -730,13 +733,8 @@ test("a zombie left behind by SIGKILL still counts as stopped", async () => {
 });
 
 test("a stop that ends in a real zombie finishes at once and sends no SIGKILL", async () => {
-	// The parent never reaps its child, so the child stays a zombie.
-	const parent = spawn("bash", ["-c", "sleep 0.05 & exec sleep 30"]);
+	const { parent, zombie } = await spawnZombie();
 	try {
-		await new Promise((resolve) => setTimeout(resolve, 300));
-		const tree = await collectProcessTree(parent.pid as number);
-		const zombie = tree.find((entry) => entry.pid !== parent.pid)?.pid as number;
-		expect(zombie).toBeDefined();
 		const realStat = readFileSync(`/proc/${zombie}/stat`, "utf8");
 		expect(realStat).toMatch(/\) Z /);
 		await writeProcNet([HEADER, row("00000000:1435", "0A", "3", 1000)].join("\n"));
@@ -760,6 +758,39 @@ test("a stop that ends in a real zombie finishes at once and sends no SIGKILL", 
 		expect(Date.now() - started).toBeLessThan(1000);
 	} finally {
 		parent.kill("SIGKILL");
+	}
+});
+
+test("a process whose main thread exited but whose threads run still gets SIGKILL", async () => {
+	const child = await spawnLeaderlessProcess();
+	try {
+		const pid = child.pid as number;
+		await writeProcNet([HEADER, row("00000000:1435", "0A", "3", 1000)].join("\n"));
+		await fakeProcess(pid, "node", [3]);
+		// The kernel's own record: leader in state Z, a second thread listed.
+		writeFileSync(
+			join(procRoot, String(pid), "stat"),
+			readFileSync(`/proc/${pid}/stat`, "utf8"),
+		);
+		await mkdir(join(procRoot, String(pid), "task"));
+		for (const thread of readdirSync(`/proc/${pid}/task`)) {
+			await mkdir(join(procRoot, String(pid), "task", thread));
+		}
+		const signals: string[] = [];
+		const monitor = monitorFor({
+			kill: (target, signal) => {
+				signals.push(String(signal));
+				if (signal === "SIGKILL") {
+					process.kill(target, "SIGKILL");
+					clearProcNet();
+				}
+			},
+			graceMs: 300,
+		});
+		await monitor.stopListener(5173);
+		expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
+	} finally {
+		child.kill("SIGKILL");
 	}
 });
 

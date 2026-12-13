@@ -13,8 +13,11 @@ import {
 	processesWithEnv,
 	readStartTime,
 	stopProcesses,
-	type TreeProcess,
 } from "./process-tree.js";
+import {
+	spawnLeaderlessProcess,
+	spawnZombie,
+} from "./test-support/exited-processes.js";
 
 test("a root that does not lead a session never pulls in the agent's session", async () => {
 	// A plain child shares this process's session; only it is collected.
@@ -85,18 +88,27 @@ test("a root whose start time does not match is left alone", async () => {
 });
 
 test("a zombie counts as gone, so no SIGKILL waits on it", async () => {
-	// The parent never reaps its child, so the child stays a zombie.
-	const parent = spawn("bash", ["-c", "sleep 0.05 & exec sleep 30"]);
+	const { parent, zombie } = await spawnZombie();
 	try {
-		await new Promise((resolve) => setTimeout(resolve, 300));
-		const tree = await collectProcessTree(parent.pid as number);
-		const zombie = tree.find((entry) => entry.pid !== parent.pid);
-		expect(zombie).toBeDefined();
 		const started = Date.now();
-		await stopProcesses([zombie as TreeProcess], 2000);
+		await stopProcesses(
+			[{ pid: zombie, startTime: (await readStartTime(zombie)) as string }],
+			2000,
+		);
 		expect(Date.now() - started).toBeLessThan(1000);
 	} finally {
 		parent.kill("SIGKILL");
+	}
+});
+
+test("a process whose main thread exited but whose threads run is still stopped", async () => {
+	const child = await spawnLeaderlessProcess();
+	try {
+		const exited = new Promise((resolve) => child.on("exit", resolve));
+		await killProcessTree(child.pid as number, undefined, 500);
+		await expect(exited).resolves.toBeDefined();
+	} finally {
+		child.kill("SIGKILL");
 	}
 });
 

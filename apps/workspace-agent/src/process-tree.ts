@@ -7,8 +7,13 @@
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readText } from "./fs-helpers.js";
-import { gone, parseStatLine, STOP_GRACE_MS, type StatLine } from "./processes.js";
+import {
+	gone,
+	parseStatLine,
+	readStat,
+	STOP_GRACE_MS,
+	type StatLine,
+} from "./processes.js";
 
 /** One process, identified by pid and start time so a reused pid is never hit. */
 export interface TreeProcess {
@@ -25,9 +30,8 @@ function toTreeProcess({ pid, startTicks }: ProcStat): TreeProcess {
 
 /** The start time of a live process, to pin its identity against pid reuse. */
 export async function readStartTime(pid: number): Promise<string | null> {
-	const text = await readText(`/proc/${pid}/stat`);
-	const stat = text === null ? null : parseStatLine(text);
-	return stat ? String(stat.startTicks) : null;
+	const stat = await readStat("/proc", pid);
+	return typeof stat === "object" ? String(stat.startTicks) : null;
 }
 
 function allProcesses(procRoot = "/proc"): ProcStat[] {

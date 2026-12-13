@@ -22,6 +22,7 @@ import {
 	tmuxPidSource,
 } from "./processes.js";
 import { processesRoutes } from "./processes-route.js";
+import { spawnLeaderlessProcess } from "./test-support/exited-processes.js";
 
 const STUDENT = 1000;
 const SELF = 4242;
@@ -267,6 +268,48 @@ test("gone: a live process is not gone, a missing one or a reused pid is", async
 
 test("gone: a zombie counts as gone", async () => {
 	expect(await gone(fakeProc, 303, 90)).toBe(true);
+});
+
+test("gone: a stat file that cannot be read is not a missing process", async () => {
+	// A directory where the file should be fails with EISDIR, not ENOENT.
+	await mkdir(join(fakeProc, "399", "stat"), { recursive: true });
+	expect(await gone(fakeProc, 399, 1)).toBe(false);
+});
+
+test("gone: a zombie whose other threads still run is not gone", async () => {
+	const child = await spawnLeaderlessProcess();
+	try {
+		const pid = child.pid as number;
+		const text = await readFile(`/proc/${pid}/stat`, "utf8");
+		const ticks = Number(text.slice(text.lastIndexOf(")") + 2).split(" ")[19]);
+		expect(await gone("/proc", pid, ticks)).toBe(false);
+		// Once the last thread ends, the process is a zombie and is gone.
+		child.kill("SIGKILL");
+		await expect.poll(() => gone("/proc", pid, ticks), { timeout: 5000 }).toBe(true);
+	} finally {
+		child.kill("SIGKILL");
+	}
+});
+
+test("stopProcess does not say a process whose threads still run has exited", async () => {
+	const child = await spawnLeaderlessProcess();
+	try {
+		const pid = child.pid as number;
+		const text = await readFile(`/proc/${pid}/stat`, "utf8");
+		const startTicks = Number(text.slice(text.lastIndexOf(")") + 2).split(" ")[19]);
+		const options = {
+			...fakeOptions(),
+			procRoot: "/proc",
+			studentUid: process.getuid?.() as number,
+			kill: () => {},
+		};
+		expect(await stopProcess(pid, { startTicks, force: false }, options)).toEqual({
+			pid,
+			exited: false,
+		});
+	} finally {
+		child.kill("SIGKILL");
+	}
 });
 
 test("a process that stays past the grace is not killed on its own", async () => {
