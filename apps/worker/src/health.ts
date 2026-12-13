@@ -1,3 +1,4 @@
+import { HEALTH_SAMPLE_SECONDS } from "@portikus/config";
 import {
 	type HealthSample,
 	POOL_FULL_PERCENT,
@@ -9,9 +10,6 @@ import { errorMessage, type Logger } from "@portikus/observability";
 import { type Kysely, sql } from "kysely";
 import { type ControllerClient, controllerErrorCode } from "./controller-client.js";
 import { startLoop } from "./loop.js";
-
-/** How often the worker samples the host. */
-export const HEALTH_SAMPLE_SECONDS = 60;
 
 /** How long one host snapshot may take before the sample records a failure. */
 const HOST_SNAPSHOT_BUDGET_MS = 20_000;

@@ -72,3 +72,4 @@ export * from "./step-up.js";
 export * from "./terminal.js";
 export * from "./usage.js";
 export * from "./workspace.js";
+export * from "./workspace-names.js";

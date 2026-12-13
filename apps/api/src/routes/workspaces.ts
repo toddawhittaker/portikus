@@ -9,6 +9,7 @@ import {
 	MAX_WORKSPACE_LABEL_LENGTH,
 	SetKeepRunningRequest,
 	STOP_FAILED_ERROR_CODE,
+	workspaceInstanceName,
 } from "@portikus/contracts";
 import { type Database, isUniqueViolation, recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -57,8 +58,7 @@ export function registerWorkspaceRoutes(
 
 		// Generate id and instance name.
 		const id = crypto.randomUUID();
-		const hexPrefix = id.replace(/-/g, "").slice(0, 24);
-		const incusInstanceName = `ws-${hexPrefix}`;
+		const incusInstanceName = workspaceInstanceName(id);
 
 		// The label is derived once, at creation, from the login username
 		// (BROWSER-HANDLING.md section 8).

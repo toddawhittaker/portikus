@@ -5,6 +5,7 @@ import {
 	CloseCode,
 	type CodingAgent,
 	CreateTerminalRequest,
+	GIT_OBJECT_ID_PATTERN,
 	MAX_TERMINALS_PER_WORKSPACE,
 	type Terminal,
 	type TerminalList,
@@ -56,11 +57,9 @@ const MAX_ENDED_LISTED = 20;
 /** Longest a new agent session waits for its recovery point (ADR 0020). */
 const AGENT_SESSION_POINT_TIMEOUT_MS = 30_000;
 
-/** Full object id, SHA-1 or SHA-256. Anything else is not a baseline. */
-const GIT_OBJECT_ID = /^[0-9a-f]{40}$|^[0-9a-f]{64}$/;
-
+/** Anything but a full object id is not a baseline. */
 function gitObjectOrNull(value: string | null): string | null {
-	if (value !== null && GIT_OBJECT_ID.test(value)) return value;
+	if (value !== null && GIT_OBJECT_ID_PATTERN.test(value)) return value;
 	return null;
 }
 

@@ -3,6 +3,7 @@ import {
 	SEED_VOLUME_NAME,
 	SeedInfo,
 	VOLUME_CREATE_TIMEOUT_MS,
+	workspaceVolumeName,
 } from "@portikus/contracts";
 import { errorMessage } from "@portikus/observability";
 import type { z } from "zod";
@@ -33,7 +34,7 @@ export async function ensureDockerVolume(
 	dockerGiB: number,
 	signal?: AbortSignal,
 ): Promise<boolean> {
-	const volume = `${name}-docker`;
+	const volume = workspaceVolumeName(name, "docker");
 	let seed: SeedInfo | null = null;
 	try {
 		seed = await readSeedInfo(host, signal);
@@ -103,7 +104,15 @@ export async function seedBytesFor(
 ): Promise<number> {
 	try {
 		const seed = await readSeedInfo(host, signal);
-		if (!seed || (await volumeExists(host.client, host.pool, `${name}-docker`, signal)))
+		if (
+			!seed ||
+			(await volumeExists(
+				host.client,
+				host.pool,
+				workspaceVolumeName(name, "docker"),
+				signal,
+			))
+		)
 			return 0;
 		return seed.sizeBytes;
 	} catch (err) {

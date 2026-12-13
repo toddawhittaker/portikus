@@ -5,8 +5,10 @@ import {
 	ApiConfigSchema,
 	ConfigError,
 	ControllerConfigSchema,
+	HEALTH_SAMPLE_SECONDS,
 	loadConfig,
 	STATE_VERIFIED_WITHIN_MS,
+	WORKER_STALE_AFTER_MS,
 	WorkerConfigSchema,
 } from "./index.js";
 
@@ -212,6 +214,11 @@ test("WorkerConfig caps STATUS_REFRESH_SECONDS below the verified window", () =>
 		loadConfig(WorkerConfigSchema, { ...env, STATUS_REFRESH_SECONDS: "61" }),
 	).toThrow(ConfigError);
 	expect(STATE_VERIFIED_WITHIN_MS).toBe(120_000);
+});
+
+test("the worker samples health every minute and counts as stopped after two", () => {
+	expect(HEALTH_SAMPLE_SECONDS).toBe(60);
+	expect(WORKER_STALE_AFTER_MS).toBe(120_000);
 });
 
 test("ControllerConfig applies Incus defaults", () => {

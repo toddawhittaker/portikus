@@ -1,5 +1,6 @@
 import {
 	effectiveGuard,
+	GUARD_PLATFORM_COLUMNS,
 	GUARD_SAMPLE_SECONDS,
 	type HealthSeries,
 	restartedBetween,
@@ -126,13 +127,7 @@ export async function usageSeries(
 
 	const settings = await db
 		.selectFrom("settings")
-		.select([
-			"cpu_guard_threshold_percent",
-			"memory_guard_threshold_percent",
-			"guard_window_minutes",
-			"cpu_throttle_share_percent",
-			"idle_stop_minutes",
-		])
+		.select(GUARD_PLATFORM_COLUMNS)
 		.where("id", "=", 1)
 		.executeTakeFirst();
 	// The worker seeds settings before it records any sample.
