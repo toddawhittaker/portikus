@@ -637,6 +637,9 @@ describe("an owner's preview relay", () => {
 	});
 
 	test("one check a tick asks about every session with an open connection", async () => {
+		// Ticks run by hand, so the count cannot depend on how fast a loaded
+		// machine opens the connections. Sockets and the deadline stay real.
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 		const batches: RelayCheck[][] = [];
 		const bridge = createBridgeForwards({
 			registry: {} as ListeningRegistry,
@@ -657,10 +660,13 @@ describe("an owner's preview relay", () => {
 				await bridge.relay({ ...owner("s6", target), viewer: "helper" }),
 			),
 		);
-		await sleep(TICK_MS * 1.5);
-		await until(() => batches.length > 0);
-		const all = batches.find((batch) => batch.length === 6);
-		expect(all).toBeDefined();
+		// The relay may see the last connection a moment after the client does.
+		let all: RelayCheck[] | undefined;
+		await until(() => {
+			vi.advanceTimersByTime(TICK_MS);
+			all = batches.find((batch) => batch.length === 6);
+			return all !== undefined;
+		});
 		expect(new Set(all?.map((check) => `${check.sessionId}:${check.viewer}`))).toEqual(
 			new Set([
 				"s1:owner",
@@ -672,9 +678,8 @@ describe("an owner's preview relay", () => {
 			]),
 		);
 		const started = batches.length;
-		// Past the next tick but well short of the one after it.
-		await sleep(TICK_MS * 1.4);
-		expect(batches.length - started).toBeLessThanOrEqual(1);
+		await vi.advanceTimersByTimeAsync(TICK_MS);
+		expect(batches.length - started).toBe(1);
 	});
 
 	test("a stalled check is reported once, not once a tick", async () => {
