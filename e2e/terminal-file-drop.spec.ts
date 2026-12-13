@@ -14,6 +14,7 @@ import {
 	workspacePath,
 	workTabs,
 } from "./helpers";
+import { typedInto } from "./preview-pick-helpers";
 
 /**
  * Dropping files on a terminal (SPEC.md §9.6). The fake agent echoes every
@@ -277,8 +278,12 @@ test.describe("file drop on a terminal", () => {
 			timeout: 15_000,
 		});
 		await expect(workTabs(page).getByRole("tab")).toHaveCount(1);
+		// The split mounts the terminal again on a new socket: wait for it, or
+		// the marker is typed into nothing. Its replay scrolls earlier output
+		// off the screen, so read what the terminal was sent, not its rows.
+		await expectConnected(page, terminalId);
 		await waitForTerminalEcho(page, terminalId);
-		await expect(rows(page, terminalId)).not.toContainText("notes.md");
+		expect(await typedInto(terminalId)).not.toContain("notes.md");
 	});
 	test("a drop that only claims to be a tree drag types nothing", async ({
 		page,
