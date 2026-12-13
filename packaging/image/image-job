@@ -90,6 +90,11 @@ DEB_VERSION_RE = re.compile(r"[0-9][A-Za-z0-9.+~:-]{0,99}", re.ASCII)
 
 NODE_CHOICES = ("24", "26")
 PYTHON_CHOICES = ("debian", "uv-3.14")
+# The recipe's own defaults, which a local build uses and the published
+# image's manifest records. The recipe and the image workflow repeat them;
+# a test keeps the three equal.
+RECIPE_DEFAULTS = {"node": "24", "python": "debian"}
+RECIPE_RELEASE = "trixie"
 # Not claude or codex: they live in the shared coding-agents folder, which the build never mounts.
 TOOLS = ("node", "npm", "python3", "git", "docker")
 MAX_REQUEST_BYTES = 64 * 1024
@@ -957,7 +962,7 @@ class Runner:
                        PORTIKUS_PYTHON=request["python"])
             out = os.path.join(work, "out")
             code, _ = run(["distrobuilder", "build-incus", os.path.join(self.recipe_dir, "portikus.yaml"), out,
-                           "-o", f"image.serial={version}", "-o", "image.release=trixie"],
+                           "-o", f"image.serial={version}", "-o", f"image.release={RECIPE_RELEASE}"],
                           log=job, timeout=150 * 60, env=env)
             if code != 0:
                 raise JobFailed("The image build failed; the log says where.")
@@ -1477,7 +1482,7 @@ class Runner:
         Uses the recipe's own defaults, Node 24 and Debian's Python. Prints the new version.
         """
         with self.locked_jobs_dir(lock_path) as (jobs_fd, gid):
-            build = {"kind": "build", "node": "24", "python": "debian"}
+            build = {"kind": "build", **RECIPE_DEFAULTS}
             version = self.command_line_job(jobs_fd, gid, build, "local-build")
             if version is None:
                 return 1

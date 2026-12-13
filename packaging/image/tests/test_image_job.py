@@ -1425,5 +1425,26 @@ class CheckTest(Base):
         self.assertIn("OnCalendar=daily\n", timer)
 
 
+class RecipeDefaults(unittest.TestCase):
+    """The recipe, the image workflow and the job agree on the recipe's defaults."""
+
+    REPO = Path(__file__).resolve().parents[3]
+
+    def test_the_recipe_defaults_to_them(self):
+        recipe = (self.REPO / "infra/workspace-image/portikus.yaml").read_text()
+        self.assertIn(f'node_major="${{PORTIKUS_NODE_MAJOR:-{ij.RECIPE_DEFAULTS["node"]}}}"', recipe)
+        self.assertIn(f'python_choice="${{PORTIKUS_PYTHON:-{ij.RECIPE_DEFAULTS["python"]}}}"', recipe)
+        self.assertIn(f"\n  release: {ij.RECIPE_RELEASE}\n", recipe)
+
+    def test_the_published_image_is_built_and_labelled_with_them(self):
+        workflow = (self.REPO / ".github/workflows/workspace-image.yml").read_text()
+        self.assertIn(f'--node {ij.RECIPE_DEFAULTS["node"]} --python {ij.RECIPE_DEFAULTS["python"]} ', workflow)
+        self.assertIn(f"-o image.release={ij.RECIPE_RELEASE}\n", workflow)
+
+    def test_the_defaults_are_choices(self):
+        self.assertIn(ij.RECIPE_DEFAULTS["node"], ij.NODE_CHOICES)
+        self.assertIn(ij.RECIPE_DEFAULTS["python"], ij.PYTHON_CHOICES)
+
+
 if __name__ == "__main__":
     unittest.main()
