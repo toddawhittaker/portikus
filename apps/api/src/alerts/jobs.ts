@@ -7,15 +7,13 @@ import {
 	NotifyJobStatusFile,
 	type NotifyJobView,
 } from "@portikus/contracts";
-import { fileTime, listDir, readJson } from "../job-files.js";
+import { fileTime, listDir, queuedRequests, readJson } from "../job-files.js";
 
 /**
  * The API side of the root alerts job (ADR 0052): the API writes
  * `request-<id>.json` into ALERTS_JOBS_DIR and reads `<id>/status.json`
  * back. A request file may hold secrets, so its body is never read back.
  */
-
-const REQUEST_FILE = /^request-([0-9a-f-]{36})\.json$/;
 
 export function queuedView(id: string, requestedAt: string | null): NotifyJobView {
 	return {
@@ -31,13 +29,8 @@ export function queuedView(id: string, requestedAt: string | null): NotifyJobVie
 }
 
 async function queuedJobs(dir: string): Promise<NotifyJobView[]> {
-	const jobs: NotifyJobView[] = [];
-	for (const name of await listDir(dir)) {
-		const id = REQUEST_FILE.exec(name)?.[1];
-		if (!id || !NotifyJobId.safeParse(id).success) continue;
-		jobs.push(queuedView(id, await fileTime(join(dir, name))));
-	}
-	return jobs;
+	const queued = await queuedRequests(dir, NotifyJobId);
+	return queued.map(({ id, requestedAt }) => queuedView(id, requestedAt));
 }
 
 async function readJob(dir: string, id: string): Promise<NotifyJobView | null> {
