@@ -54,7 +54,7 @@ import { ELICITATION_NOTICE, refreshMcp } from "./mcp-status.js";
 import { ModelList } from "./model-list.js";
 import { splitSuggestions } from "./permission-rules.js";
 import { PlanUsage } from "./plan-usage.js";
-import { type ChatSdk, realSdk, sideQuestionOf } from "./sdk.js";
+import { type ChatSdk, liveRenameOf, realSdk, sideQuestionOf } from "./sdk.js";
 import { toSdkEffort, toSdkPermissionMode } from "./sdk-settings.js";
 import { chatSessionWriter, readSavedFigures } from "./session-record.js";
 import { SessionRules } from "./session-rules.js";
@@ -676,7 +676,13 @@ class ClaudeAgent implements ChatAgent {
 	}
 
 	rename(title: string): Promise<ChatRenameResult> {
-		return this.title.answerRename(this.sessionId, title);
+		const live = this.session ? liveRenameOf(this.session) : null;
+		const sessionId = this.sessionId;
+		return this.title.answerRename(
+			sessionId,
+			title,
+			live ? (text) => live(text, sessionId) : undefined,
+		);
 	}
 
 	revokeRule(rule: string): Promise<void> {
