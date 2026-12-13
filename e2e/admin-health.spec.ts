@@ -665,16 +665,16 @@ test.describe("admin health", () => {
 			 updated_at = now() - interval '1 hour' where id = $1`,
 			[student.workspaceId, instance, oldPrint],
 		);
-		const stale = sample(40);
-		stale.host.observedAt = new Date(Date.now() - 30_000).toISOString();
-		stale.host.image = { fingerprint: newPrint, serial: "2026.09.13" };
-		stale.host.instances = [
+		const lastSample = sample(40);
+		lastSample.host.observedAt = new Date(Date.now() - 30_000).toISOString();
+		lastSample.host.image = { fingerprint: newPrint, serial: "2026.09.13" };
+		lastSample.host.instances = [
 			{ name: instance, imageFingerprint: oldPrint, imageSerial: "2026.09.12" },
 		];
 		await query(
 			`insert into health_samples (observed_at, sample)
 			 values (now() - interval '30 seconds', $1)`,
-			[JSON.stringify(stale)],
+			[JSON.stringify(lastSample)],
 		);
 
 		await openAdmin(page);
