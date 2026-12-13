@@ -1,8 +1,8 @@
 import type { CourseProfile as Profile } from "@portikus/contracts";
 import { Skeleton, useToast } from "@portikus/ui";
 import { useState } from "react";
-import { Choice } from "../admin/certificate/Choice.js";
 import { errorText } from "../api/request.js";
+import { Choice } from "../common/Choice.js";
 import { PROFILE_CHOICES, PROFILE_NOTE, profileLabel } from "./profileText.js";
 import { useCourses, useSetCourseProfile } from "./queries.js";
 

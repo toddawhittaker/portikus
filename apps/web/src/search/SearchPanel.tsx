@@ -222,7 +222,7 @@ export function SearchPanel({ workspaceId, projectId, onClose }: SearchPanelProp
 					onChange={(event) => setQuery(event.target.value)}
 				/>
 				<fieldset className="pk-segmented pk-search-options">
-					<legend className="pk-visually-hidden">Search options</legend>
+					<legend className="sr-only">Search options</legend>
 					<button
 						type="button"
 						aria-pressed={caseSensitive}
@@ -255,7 +255,7 @@ export function SearchPanel({ workspaceId, projectId, onClose }: SearchPanelProp
 				/>
 			</div>
 			{/* Always rendered, so the change is announced rather than missed. */}
-			<p className="pk-visually-hidden" role="status" data-testid="search-status">
+			<p className="sr-only" role="status" data-testid="search-status">
 				{status}
 			</p>
 			{body()}

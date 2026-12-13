@@ -36,9 +36,7 @@ export function SectionCard({
 				>
 					{section.title}
 				</h3>
-				<p className="pk-muted m-0 max-w-[60ch] text-sm leading-[18px]">
-					{description}
-				</p>
+				<p className="pk-muted m-0 max-w-[60ch] text-sm leading-sm">{description}</p>
 				{more ? <MoreAbout label={section.title}>{more}</MoreAbout> : null}
 			</div>
 			{children}
@@ -67,9 +65,7 @@ export function SectionGroup({
 					{title}
 				</h4>
 				{description ? (
-					<p className="pk-muted m-0 max-w-[60ch] text-sm leading-[18px]">
-						{description}
-					</p>
+					<p className="pk-muted m-0 max-w-[60ch] text-sm leading-sm">{description}</p>
 				) : null}
 				{more ? <MoreAbout label={title}>{more}</MoreAbout> : null}
 			</div>

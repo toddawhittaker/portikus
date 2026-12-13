@@ -12,7 +12,7 @@
 .pk-chat-copy-said {
 	color: var(--ink-muted);
 	font-size: var(--text-xs);
-	line-height: 16px;
+	line-height: var(--leading-xs);
 	white-space: nowrap;
 }
 

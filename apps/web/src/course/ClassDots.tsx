@@ -1,9 +1,5 @@
 import type { CourseMember } from "@portikus/contracts";
-
-/** "1 student", "9 students". */
-export function plural(count: number, one: string, many: string): string {
-	return `${count} ${count === 1 ? one : many}`;
-}
+import { plural } from "../text.js";
 
 /** The order a class's dots read in: who needs you, who is working, then the rest. */
 const DOT_ORDER = ["waiting", "error", "running", "moving", "stopped", "none"] as const;

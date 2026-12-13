@@ -148,7 +148,7 @@ function SwitchRow({
 				describedBy={hintId}
 				onChange={setAsking}
 			/>
-			<p id={hintId} className="m-0 max-w-[60ch] text-sm leading-[18px] text-ink-muted">
+			<p id={hintId} className="m-0 max-w-[60ch] text-sm leading-sm text-ink-muted">
 				{copy.hint}
 			</p>
 			{saved ? (

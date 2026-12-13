@@ -99,7 +99,6 @@ export function EditChecksDialog({
 				size="lg"
 				title="Edit checks"
 				description={`Saved in the project, as ${CHECKS_FILE_PATH}.`}
-				onClose={onClose}
 				footer={
 					<>
 						<Button variant="secondary" onClick={onClose}>
@@ -135,7 +134,7 @@ export function EditChecksDialog({
 								data-testid={`check-name-${index}`}
 								label={
 									<>
-										<span className="pk-visually-hidden">Check {index + 1} </span>
+										<span className="sr-only">Check {index + 1} </span>
 										Name
 									</>
 								}
@@ -149,7 +148,7 @@ export function EditChecksDialog({
 								data-testid={`check-command-${index}`}
 								label={
 									<>
-										<span className="pk-visually-hidden">Check {index + 1} </span>
+										<span className="sr-only">Check {index + 1} </span>
 										Command
 									</>
 								}

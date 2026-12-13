@@ -48,9 +48,7 @@ function ProjectAgentMark({ projectId, mark }: { projectId: string; mark: AgentM
 				unread={mark.unread}
 				testId={`project-agent-${projectId}`}
 			/>{" "}
-			<span className="pk-visually-hidden">
-				({agentStateWords(mark.state, mark.unread)})
-			</span>
+			<span className="sr-only">({agentStateWords(mark.state, mark.unread)})</span>
 		</>
 	);
 }

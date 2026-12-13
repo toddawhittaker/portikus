@@ -95,7 +95,6 @@ export function StartLiveHelpDialog({
 				testId="dialog-live-help"
 				title={`Get live help on ${project.name}`}
 				description="One instructor watches this project's terminals and the previews of anything running in your workspace with you, live. Typing stays off unless you turn it on."
-				onClose={onClose}
 				footer={
 					<>
 						<Button variant="secondary" onClick={onClose}>

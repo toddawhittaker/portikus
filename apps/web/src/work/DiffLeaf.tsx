@@ -249,7 +249,7 @@ function PointDialog({
 					{/* The page behind a dialog is hidden from screen readers, so the
 					    list's wait has its own region here, mounted with the dialog. */}
 					<p
-						className={wait ? "m-0 text-ink-muted" : "pk-visually-hidden"}
+						className={wait ? "m-0 text-ink-muted" : "sr-only"}
 						role="status"
 						aria-live="polite"
 						data-testid="diff-point-status"
@@ -501,7 +501,7 @@ export function DiffLeaf({
 			</FileHeader>
 			{/* Always mounted, so each change of text is announced, not missed. */}
 			<p
-				className={reading ? "pk-file-banner" : "pk-visually-hidden"}
+				className={reading ? "pk-file-banner" : "sr-only"}
 				role="status"
 				aria-live="polite"
 				data-testid="diff-compare-status"

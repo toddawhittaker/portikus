@@ -252,9 +252,7 @@ export function StatusBar({
 							<Icon name="alert" size="sm" />
 							<span aria-hidden="true">unconfirmed</span>
 							{/* One hidden run, so the name reads "unconfirmed. Portikus…" with no stray space. */}
-							<span className="pk-visually-hidden">
-								unconfirmed. {UNVERIFIED_EXPLANATION}
-							</span>
+							<span className="sr-only">unconfirmed. {UNVERIFIED_EXPLANATION}</span>
 						</span>
 					) : null}
 					<Icon name="chevron-up" size="sm" />

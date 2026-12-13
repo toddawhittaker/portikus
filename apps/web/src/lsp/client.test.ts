@@ -14,7 +14,7 @@ import {
 	MAX_BROWSER_FRAME_BYTES,
 	statusAfterClose,
 } from "./client.js";
-import { closeAction, MAX_RETRY_MS, nextBackoff } from "./connection.js";
+import { closeAction } from "./connection.js";
 import { useCodeHelpStore } from "./store.js";
 
 interface Sent {
@@ -198,12 +198,6 @@ test("close codes map to what the client does next", () => {
 	});
 	expect(statusAfterClose("idle", "")).toEqual({ state: "quiet" });
 	expect(statusAfterClose("disabled", "")).toEqual({ state: "quiet" });
-});
-
-test("backoff doubles for young sockets up to 15 seconds and resets after a healthy one", () => {
-	expect(nextBackoff(1000, 100)).toBe(2000);
-	expect(nextBackoff(MAX_RETRY_MS, 100)).toBe(MAX_RETRY_MS);
-	expect(nextBackoff(8000, 60_000)).toBe(1000);
 });
 
 test("a tracked model opens the socket, initializes, then is opened on the server", async () => {
@@ -486,6 +480,28 @@ test("a socket refused for too many sockets is retried with backoff", async () =
 	expect(FakeWebSocket.all).toHaveLength(2);
 	vi.advanceTimersByTime(1);
 	expect(FakeWebSocket.all).toHaveLength(3);
+	client.dispose();
+});
+
+test("young drops double the wait; after one that lived 5 s, the next wait starts over", async () => {
+	const client = makeClient();
+	client.track(asModel(fakeModel("x\n")), "main.py");
+	const nextAfter = (ms: number) => {
+		const count = FakeWebSocket.all.length;
+		vi.advanceTimersByTime(ms - 1);
+		expect(FakeWebSocket.all).toHaveLength(count);
+		vi.advanceTimersByTime(1);
+		expect(FakeWebSocket.all).toHaveLength(count + 1);
+	};
+	latest().serverClose(1006);
+	nextAfter(1_000);
+	latest().serverClose(1006);
+	nextAfter(2_000);
+	vi.advanceTimersByTime(5_000);
+	latest().serverClose(1006);
+	nextAfter(4_000);
+	latest().serverClose(1006);
+	nextAfter(1_000);
 	client.dispose();
 });
 

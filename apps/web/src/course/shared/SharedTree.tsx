@@ -131,7 +131,7 @@ function Entry(
 				</span>
 				<Icon name={entryIcon(name, isDir, open)} size="md" />
 				<span className={`pk-changes-path${ignored ? " pk-muted" : ""}`}>{shown}</span>
-				{status ? <span className="pk-visually-hidden">, {status}</span> : null}
+				{status ? <span className="sr-only">, {status}</span> : null}
 				{gitMark(decoration, dirty)}
 			</button>
 			{open ? (

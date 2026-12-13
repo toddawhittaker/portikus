@@ -147,7 +147,7 @@
 	padding-inline-end: var(--space-2);
 	color: var(--ink-muted);
 	font-size: var(--text-xs);
-	line-height: 16px;
+	line-height: var(--leading-xs);
 	white-space: nowrap;
 }
 .pk-running-toggle .pk-check-box {
@@ -202,7 +202,7 @@
 	padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
 	color: var(--ink-muted);
 	font-size: var(--text-xs);
-	line-height: 16px;
+	line-height: var(--leading-xs);
 }
 .pk-running-details {
 	flex: 1;

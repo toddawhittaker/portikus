@@ -74,7 +74,7 @@ export function SharedChangesList({
 								<Icon name="alert" size="sm" />
 							) : null}
 							<span className="pk-changes-path">{row.label}</span>
-							<span className="pk-visually-hidden">, {row.decoration.title}</span>
+							<span className="sr-only">, {row.decoration.title}</span>
 						</button>
 					</li>
 				);

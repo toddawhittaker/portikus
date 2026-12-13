@@ -66,7 +66,7 @@ export function SettingRow({
 					{label}
 				</label>
 				<p
-					className="m-0 max-w-[60ch] text-sm leading-[18px] text-ink-muted"
+					className="m-0 max-w-[60ch] text-sm leading-sm text-ink-muted"
 					id={`${id}-desc`}
 				>
 					{description}
@@ -97,7 +97,7 @@ export function SettingRow({
 /** The full explanation of a setting or section, closed until asked for. */
 export function MoreAbout({ label, children }: { label: string; children: ReactNode }) {
 	return (
-		<details className="group text-sm leading-[18px]">
+		<details className="group text-sm leading-sm">
 			<summary className="pk-focus-ring inline-flex min-h-6 w-fit @max-[30rem]/card:min-h-11 cursor-pointer list-none items-center gap-1 rounded-xs text-ink-muted hover:text-ink [&::-webkit-details-marker]:hidden">
 				<Icon
 					name="chevron-right"

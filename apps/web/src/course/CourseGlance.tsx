@@ -4,14 +4,8 @@ import { Link } from "@tanstack/react-router";
 import * as React from "react";
 import { QuietState } from "../common/QuietState.js";
 import { initials } from "../settings/ProfilePane.js";
-import { timeAgo } from "../text.js";
-import {
-	ClassDots,
-	ClassDotsKey,
-	type DotKind,
-	dotCounts,
-	plural,
-} from "./ClassDots.js";
+import { plural, timeAgo } from "../text.js";
+import { ClassDots, ClassDotsKey, type DotKind, dotCounts } from "./ClassDots.js";
 import { waitingText } from "./memberFilter.js";
 import { dateTimeText } from "./time.js";
 

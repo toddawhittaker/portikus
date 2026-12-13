@@ -1,29 +1,17 @@
-import {
-	type AdminEgressView,
-	EGRESS_LIMITS,
-	type EgressBlockedSite,
-} from "@portikus/contracts";
-import {
-	Button,
-	ConfirmDialog,
-	ConfirmDialogRoot,
-	Toggletip,
-	useToast,
-} from "@portikus/ui";
-import { useRef, useState } from "react";
+import { type AdminEgressView, EGRESS_LIMITS } from "@portikus/contracts";
+import { Button, Toggletip } from "@portikus/ui";
+import { useState } from "react";
 import { AdminGroup } from "../AdminSection.js";
 import { TableBox } from "../TableBox.js";
 import { BlockedSiteDialog, type BlockedSiteDraft } from "./BlockedSiteDialog.js";
-import { egressErrorText, isStale, useEgressWrite } from "./queries.js";
+import { RowActions, useRowRemoval } from "./RowRemoval.js";
 
 /**
  * Sites workspaces cannot reach in open mode (ADR 0043). Allow-list mode
  * ignores the list, since it already refuses everything it does not list.
  */
 export function BlockedSitesCard({ view }: { view: AdminEgressView }) {
-	const write = useEgressWrite();
-	const toast = useToast();
-	// Each dialog keeps the policy version it opened with, so a later poll cannot
+	// The dialog keeps the policy version it opened with, so a later poll cannot
 	// hide another administrator's change from the API's stale-version check.
 	// A stale refusal reloads the policy and sets the version to null, which then
 	// means the reloaded one, so the retry the message asks for carries it (SPEC.md
@@ -32,37 +20,21 @@ export function BlockedSitesCard({ view }: { view: AdminEgressView }) {
 		site: BlockedSiteDraft;
 		version: number | null;
 	} | null>(null);
-	const [removing, setRemoving] = useState<{
-		site: EgressBlockedSite;
-		version: number | null;
-	} | null>(null);
-	const removed = useRef(false);
 	const sites = view.blockedSites;
 	const idle = view.mode === "allow-list" && sites.length === 0;
-
-	function remove() {
-		if (!removing) return;
-		write.mutate(
-			{
-				kind: "block-remove",
-				version: removing.version ?? view.version,
-				id: removing.site.id,
-			},
-			{
-				onSuccess: () => {
-					toast.show({ tone: "success", title: `${removing.site.value} unblocked` });
-					// The row and its Remove button are gone, so focus the card heading.
-					removed.current = true;
-					setRemoving(null);
-				},
-				onError: (failure) => {
-					if (isStale(failure)) {
-						setRemoving((current) => current && { ...current, version: null });
-					}
-				},
-			},
-		);
-	}
+	const removal = useRowRemoval({
+		view,
+		kind: "block-remove",
+		done: "unblocked",
+		headingId: "egress-blocked-sites-title",
+		id: "egress-block-remove-confirm",
+		testId: "egress-block-remove-dialog",
+		title: (value) => `Unblock ${value}?`,
+		description:
+			view.mode === "open"
+				? "Workspaces can reach it again within seconds."
+				: "Allow-list mode is on, so nothing changes for workspaces until you switch to open mode.",
+	});
 
 	return (
 		<AdminGroup
@@ -126,32 +98,16 @@ export function BlockedSitesCard({ view }: { view: AdminEgressView }) {
 									</td>
 									<td className="text-ink-muted">{site.label || "No label"}</td>
 									<td className="text-right whitespace-nowrap">
-										<Button
-											size="sm"
-											variant="quiet"
-											className="pk-row-action"
-											aria-label={`Edit ${site.value}`}
-											onClick={() =>
+										<RowActions
+											value={site.value}
+											onEdit={() =>
 												setDraft({
 													site: { id: site.id, value: site.value, label: site.label },
 													version: view.version,
 												})
 											}
-										>
-											Edit
-										</Button>
-										<Button
-											size="sm"
-											variant="quiet"
-											className="pk-row-action"
-											aria-label={`Remove ${site.value}`}
-											onClick={() => {
-												removed.current = false;
-												setRemoving({ site, version: view.version });
-											}}
-										>
-											Remove
-										</Button>
+											onRemove={() => removal.ask(site)}
+										/>
 									</td>
 								</tr>
 							))}
@@ -169,42 +125,7 @@ export function BlockedSitesCard({ view }: { view: AdminEgressView }) {
 					onClose={() => setDraft(null)}
 				/>
 			) : null}
-			<ConfirmDialogRoot
-				open={removing !== null}
-				onOpenChange={(open) => {
-					if (!open) {
-						setRemoving(null);
-						write.reset();
-					}
-				}}
-			>
-				{removing ? (
-					<ConfirmDialog
-						id="egress-block-remove-confirm"
-						testId="egress-block-remove-dialog"
-						title={`Unblock ${removing.site.value}?`}
-						description={
-							view.mode === "open"
-								? "Workspaces can reach it again within seconds."
-								: "Allow-list mode is on, so nothing changes for workspaces until you switch to open mode."
-						}
-						confirmLabel="Remove"
-						pending={write.isPending}
-						onConfirm={remove}
-						returnFocusTo={() => {
-							if (!removed.current) return null;
-							removed.current = false;
-							return document.getElementById("egress-blocked-sites-title");
-						}}
-					>
-						{write.isError ? (
-							<p className="m-0 text-sm text-status-error" role="alert">
-								{egressErrorText(write.error)}
-							</p>
-						) : null}
-					</ConfirmDialog>
-				) : null}
-			</ConfirmDialogRoot>
+			{removal.confirm}
 		</AdminGroup>
 	);
 }

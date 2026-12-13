@@ -121,7 +121,6 @@
 
 .pk-key-option input {
 	margin: 3px 0 0;
-	accent-color: var(--accent);
 }
 
 .pk-key-option input:focus-visible {
