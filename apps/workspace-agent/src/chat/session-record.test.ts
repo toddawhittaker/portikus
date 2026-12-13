@@ -1,4 +1,13 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+	chmod,
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	stat,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -49,6 +58,17 @@ test("a new chat records its own id, in a private directory", async () => {
 	expect(await recordChatSession(home, A)).toBe(A);
 	expect(await readFile(join(chatSessionsDir(home), A), "utf8")).toBe(A);
 	expect((await stat(chatSessionsDir(home))).mode & 0o777).toBe(0o700);
+});
+
+test("a session record is private, tightens an open directory, and leaves no temporary file", async () => {
+	await mkdir(chatSessionsDir(home), { recursive: true });
+	await chmod(chatSessionsDir(home), 0o755);
+	await writeChatSession(home, A, B);
+	await writeChatSession(home, A, C);
+	expect(await readFile(join(chatSessionsDir(home), A), "utf8")).toBe(C);
+	expect((await stat(join(chatSessionsDir(home), A))).mode & 0o777).toBe(0o600);
+	expect((await stat(chatSessionsDir(home))).mode & 0o777).toBe(0o700);
+	expect(await readdir(chatSessionsDir(home))).toEqual([A]);
 });
 
 test("a chain of three resumes keeps the first chat's session", async () => {

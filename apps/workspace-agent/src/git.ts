@@ -51,21 +51,14 @@ export function emptyStatus(): GitStatus {
 export function parsePorcelainV2(text: string): GitStatus {
 	const status = emptyStatus();
 	status.repo = true;
-	const records = text.split("\0");
 	// Entries and ignored paths share one budget: both travel in the response.
 	let budget = MAX_GIT_ENTRIES;
-	for (let i = 0; i < records.length; i += 1) {
-		const record = records[i];
-		if (!record) continue;
-
-		if (record[0] === "#") {
-			readBranchHeader(status, record);
+	for (const record of statusRecords(text)) {
+		if (record.header !== undefined) {
+			readBranchHeader(status, record.header);
 			continue;
 		}
-
-		const { item, consumed } = readRecord(records, i);
-		i += consumed;
-		if (item === null) continue;
+		const item = record.item;
 		// Every `u` record is a conflict, including both-added (AA) and
 		// both-deleted (DD) (SPEC.md §12.8).
 		if (typeof item !== "string" && item.unmerged) status.conflicts += 1;
@@ -79,6 +72,30 @@ export function parsePorcelainV2(text: string): GitStatus {
 		else status.entries.push(item);
 	}
 	return status;
+}
+
+/**
+ * Each record of `git status --porcelain=v2 -z` output, decoded: a `#`
+ * header line, or an ignored path or an entry. Records of a kind Portikus
+ * does not read are skipped.
+ */
+function* statusRecords(
+	text: string,
+): Generator<
+	{ header: string; item?: never } | { header?: never; item: string | GitEntry }
+> {
+	const records = text.split("\0");
+	for (let i = 0; i < records.length; i += 1) {
+		const record = records[i];
+		if (!record) continue;
+		if (record[0] === "#") {
+			yield { header: record };
+			continue;
+		}
+		const { item, consumed } = readRecord(records, i);
+		i += consumed;
+		if (item !== null) yield { item };
+	}
 }
 
 /**
@@ -309,20 +326,10 @@ async function pathState(dir: ReadOnlyPolicy, relPath: string): Promise<PathStat
 	// still leaves the diff itself worth showing.
 	if (gitKilled(result)) throw new AgentFailure("GIT_FAILED", "git status failed");
 	if (!result.ok) return state;
-	const records = completeRecords(result.stdout.toString()).split("\0");
-	for (let i = 0; i < records.length; i += 1) {
-		const record = records[i];
-		if (!record) continue;
-		if (record.startsWith("2 ")) {
-			const fields = record.split(" ");
-			const path = fields.slice(9).join(" ");
-			// The original path is the next NUL-separated field.
-			i += 1;
-			if (path === relPath && records[i]) state.origPath = records[i];
-		} else if (record.startsWith("u ")) {
-			const fields = record.split(" ");
-			if (fields.slice(10).join(" ") === relPath) state.unmerged = true;
-		}
+	for (const { item } of statusRecords(completeRecords(result.stdout.toString()))) {
+		if (typeof item !== "object" || item.path !== relPath) continue;
+		if (item.origPath) state.origPath = item.origPath;
+		if (item.unmerged) state.unmerged = true;
 	}
 	return state;
 }

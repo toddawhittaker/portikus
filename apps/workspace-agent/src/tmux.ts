@@ -329,6 +329,9 @@ export interface SessionBaseline {
 	baselineHead: string | null;
 }
 
+/** The institution's keys a coding agent session may carry (SPEC.md §10.6). */
+const INSTITUTIONAL_KEYS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"] as const;
+
 /** What a launcher adds to one new session (SPEC.md §10.2, §10.6, §10.9). */
 export interface SessionLaunch {
 	/** Argv tmux runs instead of a login shell. Absent for an ordinary terminal. */
@@ -337,10 +340,7 @@ export interface SessionLaunch {
 	 * Institution keys for this session only. Passed to tmux with `-e` on
 	 * standard input, never on a command line, and never written down.
 	 */
-	institutionalEnv?: {
-		ANTHROPIC_API_KEY?: string;
-		OPENAI_API_KEY?: string;
-	};
+	institutionalEnv?: Partial<Record<(typeof INSTITUTIONAL_KEYS)[number], string>>;
 	/**
 	 * Records the review baseline in the resolved project directory before
 	 * tmux starts. Supplied by the server so this file does not import git.
@@ -389,7 +389,7 @@ async function tmuxKeyed(
 function credentialArgs(env: SessionLaunch["institutionalEnv"]): string[] {
 	if (!env) return [];
 	const args: string[] = [];
-	for (const name of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"] as const) {
+	for (const name of INSTITUTIONAL_KEYS) {
 		const value = env[name];
 		if (value === undefined) continue;
 		if (value.includes("\0") || value.includes("\n")) {
@@ -562,7 +562,7 @@ export async function respawnChatHost(
 		await tmux(["display-message", "-p", "-t", name, "#{session_path}"], server)
 	).trim();
 	// Fail closed: a key that cannot be taken out must not reach the other agent.
-	for (const key of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) {
+	for (const key of INSTITUTIONAL_KEYS) {
 		await tmux(["set-environment", "-t", name, "-u", key], server);
 	}
 	const keys = credentialArgs(institutionalEnv);

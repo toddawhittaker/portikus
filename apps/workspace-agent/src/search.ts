@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import {
 	MAX_SEARCH_MATCHES,
 	PATTERN_INVALID_MESSAGE,
@@ -8,7 +8,8 @@ import {
 } from "@portikus/contracts";
 import { AgentFailure } from "./errors.js";
 import { relativeInside } from "./inside.js";
-import { resolveProject } from "./projects.js";
+import { projectPath } from "./projects.js";
+import { RipgrepSlots, runRipgrep } from "./ripgrep.js";
 
 export interface SearchOptions {
 	hidden: boolean;
@@ -26,7 +27,7 @@ export interface SearchOptions {
  * search, so only several windows typing together reach this.
  */
 export const MAX_RUNNING_SEARCHES = 4;
-let runningSearches = 0;
+const slots = new RipgrepSlots(MAX_RUNNING_SEARCHES);
 
 /** The longest slice of any line we return. */
 const MAX_LINE_CHARS = 300;
@@ -40,9 +41,6 @@ const REGEX_REFUSED = [
 	"compiled regex exceeds size limit",
 	"regex could not be compiled",
 ];
-
-/** How much of ripgrep's stderr is kept, enough for its error heading. */
-const STDERR_TAIL_CHARS = 4096;
 
 /** One line of a ripgrep `--json` stream, as much of it as we read. */
 interface RgLine {
@@ -66,10 +64,7 @@ export async function searchProject(
 	query: string,
 	options: SearchOptions,
 ): Promise<SearchResponse> {
-	const project = await resolveProject(slug, homeDir);
-	if (!project.exists) {
-		throw new AgentFailure("PROJECT_NOT_FOUND", "no such project");
-	}
+	const path = await projectPath(slug, homeDir);
 	if (options.signal?.aborted) {
 		return { matches: [], truncated: false };
 	}
@@ -78,81 +73,37 @@ export async function searchProject(
 	if (options.hidden) {
 		args.push("-uu");
 	}
-	args.push("--", query, project.path);
-
-	// One agent serves one workspace, so this counter is the per-workspace cap.
-	if (runningSearches >= MAX_RUNNING_SEARCHES) {
-		throw new AgentFailure("BUSY", "too many searches are running");
-	}
-	const child = spawn("rg", args, {
-		stdio: ["ignore", "pipe", "pipe"],
-		// An rg config file could otherwise inject flags such as --pre.
-		env: { ...process.env, RIPGREP_CONFIG_PATH: "" },
-	});
-	runningSearches += 1;
-	options.onChild?.(child);
+	args.push("--", query, path);
 
 	let truncated = false;
-	// Once we stop the child ourselves, its exit code means nothing.
-	let stopped = false;
-	const stop = () => {
-		if (!stopped) {
-			stopped = true;
-			child.kill("SIGKILL");
-		}
-	};
-
-	const timer = setTimeout(() => {
-		truncated = true;
-		stop();
-	}, SEARCH_TIMEOUT_MS);
-	const onAbort = () => stop();
-	options.signal?.addEventListener("abort", onAbort, { once: true });
-
-	const collector = new MatchCollector(project.path);
-	const handle = (raw: string) => {
-		if (collector.accept(raw)) {
-			truncated = true;
-			stop();
-		}
-	};
-
-	let buffer = "";
-	child.stdout?.setEncoding("utf8");
-	child.stdout?.on("data", (chunk: string) => {
-		buffer += chunk;
-		let index = buffer.indexOf("\n");
-		while (index >= 0) {
-			const line = buffer.slice(0, index);
-			buffer = buffer.slice(index + 1);
-			if (line.length > 0) {
-				handle(line);
-			}
-			index = buffer.indexOf("\n");
-		}
-	});
-	// Read stderr so a noisy run cannot stall ripgrep; only its tail is kept,
-	// to tell a bad pattern from an unreadable file. It is never logged.
-	let stderr = "";
-	child.stderr?.setEncoding("utf8");
-	child.stderr?.on("data", (chunk: string) => {
-		stderr = (stderr + chunk).slice(-STDERR_TAIL_CHARS);
-	});
-
+	const collector = new MatchCollector(path);
 	try {
-		const code = await new Promise<number | null>((resolve, reject) => {
-			child.on("error", reject);
-			child.on("close", (exitCode) => resolve(exitCode));
-		});
+		const result = await runRipgrep(
+			{
+				args,
+				separator: "\n",
+				slots,
+				timeoutMs: SEARCH_TIMEOUT_MS,
+				signal: options.signal,
+				onChild: options.onChild,
+			},
+			(line, control) => {
+				if (collector.accept(line)) {
+					truncated = true;
+					control.stop();
+				}
+			},
+		);
+		if (result.timedOut) truncated = true;
 		// 0 means matches, 1 means none, 2 an error. An error is either a bad
 		// pattern, refused before any file is read, or a path ripgrep could
 		// not open (a root-owned Docker volume, say) while it searched the
 		// rest; that search ran, so what it found is the answer.
-		if (!stopped && code === 2) {
-			if (options.regex && REGEX_REFUSED.some((text) => stderr.includes(text))) {
+		if (!result.stopped && result.code === 2) {
+			if (options.regex && REGEX_REFUSED.some((text) => result.stderr.includes(text))) {
 				throw new AgentFailure("PATTERN_INVALID", PATTERN_INVALID_MESSAGE);
 			}
-		} else if (!stopped && code !== 0 && code !== 1) {
+		} else if (!result.stopped && result.code !== 0 && result.code !== 1) {
 			throw new AgentFailure("SEARCH_FAILED", "search failed");
 		}
 	} catch (error) {
@@ -160,10 +111,6 @@ export async function searchProject(
 			throw error;
 		}
 		throw new AgentFailure("SEARCH_FAILED", "search could not be started");
-	} finally {
-		runningSearches -= 1;
-		clearTimeout(timer);
-		options.signal?.removeEventListener("abort", onAbort);
 	}
 
 	return { matches: collector.matches.slice(0, MAX_SEARCH_MATCHES), truncated };

@@ -8,6 +8,7 @@ import {
 } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { otherAgent } from "./chat/other-agent.js";
 import { askHostToSwitch } from "./chat/switch-request.js";
 import { CHAT_SOCKET_DIR } from "./chat/wire.js";
 import { AgentFailure, sendError } from "./errors.js";
@@ -163,10 +164,9 @@ export async function terminalsRoutes(
 			} catch (error) {
 				// The running host stopped serving to be replaced; start the same
 				// agent again with its own key, and it drops the unused handoff.
-				const previous = body.data.agent === "claude" ? "codex" : "claude";
 				await respawnChatHost(
 					terminalId,
-					previous,
+					otherAgent(body.data.agent),
 					body.data.previousInstitutionalEnv,
 					tmuxServer,
 				).catch(() =>

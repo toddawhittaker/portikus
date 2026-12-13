@@ -21,17 +21,9 @@ import type { FastifyBaseLogger } from "fastify";
 import { type FileChangeType, watchDependencies } from "./dependency-watch.js";
 import { LANGUAGE_SERVERS, type LanguageServerEntry } from "./language-server-table.js";
 import { killProcessTree, readStartTime } from "./process-tree.js";
+import { confinedCommand } from "./resource-limits.js";
 import { encodeMessage, FramingError, MessageReader } from "./stdio-messages.js";
 import { studentEnv } from "./student-env.js";
-
-// Same reasons and values as a Check (checks-route.ts, ADR 0035): the
-// kernel picks a server before the agent when memory runs out, and a fork
-// bomb runs out of processes before the agent cannot fork.
-const OOM_SCORE_ADJ = "500";
-// Absolute, because a Python server's PATH starts with the project's .venv/bin.
-const PRLIMIT = "/usr/bin/prlimit";
-const CHOOM = "/usr/bin/choom";
-const MAX_PROCESSES = 1700;
 
 const IDLE_MS = 15 * 60_000;
 const STOP_GRACE_MS = 3000;
@@ -322,27 +314,18 @@ export class LanguageServerHost {
 		}
 		if (entry.counted) this.makeRoom(key);
 
-		const maxProcesses = this.options.maxProcesses ?? MAX_PROCESSES;
-		const child = spawn(
-			PRLIMIT,
-			[
-				`--nproc=${maxProcesses}:${maxProcesses}`,
-				"--",
-				CHOOM,
-				"-n",
-				OOM_SCORE_ADJ,
-				"--",
-				command.command,
-				...command.args,
-			],
-			{
-				cwd: target.projectPath,
-				env: { ...studentEnv(), ...command.env },
-				stdio: ["pipe", "pipe", "pipe"],
-				// Its own session, so killing the tree also reaches what it started.
-				detached: true,
-			},
+		const confined = confinedCommand(
+			command.command,
+			command.args,
+			this.options.maxProcesses,
 		);
+		const child = spawn(confined.file, confined.args, {
+			cwd: target.projectPath,
+			env: { ...studentEnv(), ...command.env },
+			stdio: ["pipe", "pipe", "pipe"],
+			// Its own session, so killing the tree also reaches what it started.
+			detached: true,
+		});
 		const started: Session = {
 			key,
 			entry,

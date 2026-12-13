@@ -1,5 +1,5 @@
 /** Content-Length framing for language servers (SPEC.md §13.6). */
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
 	encodeMessage,
 	FramingError,
@@ -39,6 +39,25 @@ describe("MessageReader", () => {
 		const bytewise = reader();
 		for (const byte of stream) bytewise.push(Buffer.from([byte]));
 		expect(bytewise.got).toEqual(whole.got);
+	});
+
+	test("a large body in many chunks is joined once, not once per chunk", () => {
+		const body = JSON.stringify({ text: "x".repeat(1024 * 1024) });
+		const stream = Buffer.concat([encodeMessage(body), encodeMessage("{}")]);
+		const { got, push } = reader(2 * 1024 * 1024);
+		const concat = vi.spyOn(Buffer, "concat");
+		try {
+			for (let at = 0; at < stream.length; at += 1024) {
+				push(stream.subarray(at, at + 1024));
+			}
+			expect(concat.mock.calls.length).toBeLessThan(10);
+		} finally {
+			concat.mockRestore();
+		}
+		expect(got).toEqual([
+			{ kind: "message", body },
+			{ kind: "message", body: "{}" },
+		]);
 	});
 
 	test("accepts other headers and any case", () => {
