@@ -383,7 +383,12 @@ export function useXterm({
 				activate: (_event, uri) => handlers.current.openUrl(uri),
 			},
 		});
-		const dropFace = applyCodeFace(term, fontSizeRef.current, () => fitIfMeasurable());
+		// The code face's cells change the grid, and tmux has to hear of it.
+		const dropFace = applyCodeFace(term, fontSizeRef.current, () => {
+			const { cols, rows } = term;
+			if (!fitIfMeasurable()) return;
+			if (term.cols !== cols || term.rows !== rows) session?.resized();
+		});
 		const openUrl = (uri: string) => handlers.current.openUrl(uri);
 
 		const fitAddon = new FitAddon();

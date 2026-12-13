@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { ChatTitle } from "./titles.js";
 
 const ID = "5d0f4a7e-0a51-4b8e-9d0e-6c3f1b2a9e10";
@@ -89,6 +89,25 @@ describe("ChatTitle", () => {
 			/^Send a message first, then rename it\.$/,
 		);
 		expect(posted).toEqual([]);
+	});
+
+	// The transcript holds the title already; the running Claude Code is told
+	// only so that it keeps the title, and it may hang or refuse.
+	test("a live rename that never answers does not hold up the title", async () => {
+		const setUp = setup(async () => setUp.renamed.at(-1) ?? null);
+		await setUp.title.rename(ID, "Pelican plans", () => new Promise<void>(() => {}));
+		expect(setUp.posted).toEqual(["Pelican plans"]);
+	});
+
+	test("a live rename that fails is swallowed and the title is still published", async () => {
+		const setUp = setup(async () => setUp.renamed.at(-1) ?? null);
+		const live = vi.fn(async () => {
+			throw new Error("session gone");
+		});
+		await setUp.title.rename(ID, "Pelican plans", live);
+		expect(live).toHaveBeenCalledWith("Pelican plans");
+		expect(setUp.renamed).toEqual(["Pelican plans"]);
+		expect(setUp.posted).toEqual(["Pelican plans"]);
 	});
 
 	test("a rename to nothing but blanks is refused before the SDK is called", async () => {

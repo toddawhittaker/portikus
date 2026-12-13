@@ -299,6 +299,31 @@ test("the first output frame makes the pane say its size again", async () => {
 	expect(socket.sent.filter((raw) => raw.includes("resize"))).toHaveLength(1);
 });
 
+// A size sent while the socket is still connecting is dropped, and a fresh
+// terminal may print nothing to prompt the resend on first output, so tmux
+// would keep the stale size from the connect URL (SPEC.md §9.7).
+test("a grid that changed while the socket connected is sent when it opens", async () => {
+	const { view } = renderPane();
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
+	measure(view);
+	const socket = FakeWebSocket.all[0];
+	const term = opened.terminals[0];
+	if (!socket || !term) throw new Error("no socket or terminal");
+	const announced = new URL(socket.url, "http://localhost").searchParams;
+	act(() =>
+		term.resize(Number(announced.get("cols")) + 10, Number(announced.get("rows")) - 4),
+	);
+
+	act(() => socket.onopen?.());
+	expect(resizesSent(socket).map((raw) => JSON.parse(raw))).toEqual([
+		{
+			type: "resize",
+			cols: Number(announced.get("cols")) + 10,
+			rows: Number(announced.get("rows")) - 4,
+		},
+	]);
+});
+
 // Run now on the reinstall list opens a terminal and queues one line for it
 // (SPEC.md §22.3). The shell is attached once output arrives, so it goes then.
 test("a queued line is typed once, when the first output arrives", async () => {

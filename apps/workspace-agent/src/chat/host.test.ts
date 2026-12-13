@@ -64,6 +64,13 @@ class FakeQuery {
 		}
 	}
 	readonly sideCalls: { question: string; options: unknown }[] = [];
+	/** The SDK's undeclared in-session rename, as Claude Code answers it. */
+	readonly liveRenames: { title: string; sessionId: string }[] = [];
+	liveRenameFailure: Error | null = null;
+	async renameSession(title: string, sessionId: string) {
+		this.liveRenames.push({ title, sessionId });
+		if (this.liveRenameFailure) throw this.liveRenameFailure;
+	}
 
 	emit(message: Partial<SDKMessage> & { type: string }): void {
 		this.queue.push(message as SDKMessage);
@@ -2458,6 +2465,47 @@ describe("titles", () => {
 		client.send({ type: "rename", title: "  Grade\u0007 the\tquiz " });
 		await vi.waitFor(() => expect(postedTitles.at(-1)).toBe("Grade the quiz"));
 		expect(titles.get(ID)).toBe("Grade the quiz");
+	});
+
+	// A title only appended to the transcript is unknown to the running Claude
+	// Code, whose later summaries push it out of the part the SDK reads.
+	test("a rename tells the running Claude Code too, so its later turns keep the title", async () => {
+		const client = await attach();
+		await vi.waitFor(() => expect(ofType(client, "settings")).toHaveLength(1));
+		const fake = queries[0] as FakeQuery;
+		client.send({ type: "rename", title: "Pelican plans" });
+		await vi.waitFor(() => expect(postedTitles.at(-1)).toBe("Pelican plans"));
+		expect(fake.liveRenames).toEqual([{ title: "Pelican plans", sessionId: ID }]);
+	});
+
+	test("an SDK without the in-session rename still renames through the transcript", async () => {
+		const client = await attach();
+		await vi.waitFor(() => expect(ofType(client, "settings")).toHaveLength(1));
+		Object.assign(queries[0] as FakeQuery, { renameSession: undefined });
+		client.send({ type: "rename", title: "Pelican plans" });
+		await vi.waitFor(() => expect(ofType(client, "rename.result")).toHaveLength(1));
+		expect(ofType(client, "rename.result")[0]).toEqual({
+			type: "rename.result",
+			ok: true,
+		});
+		expect(titles.get(ID)).toBe("Pelican plans");
+		expect(postedTitles.at(-1)).toBe("Pelican plans");
+	});
+
+	test("an in-session rename that fails is swallowed and the rename still succeeds", async () => {
+		const client = await attach();
+		await vi.waitFor(() => expect(ofType(client, "settings")).toHaveLength(1));
+		const fake = queries[0] as FakeQuery;
+		fake.liveRenameFailure = new Error("session gone");
+		client.send({ type: "rename", title: "Pelican plans" });
+		await vi.waitFor(() => expect(ofType(client, "rename.result")).toHaveLength(1));
+		expect(ofType(client, "rename.result")[0]).toEqual({
+			type: "rename.result",
+			ok: true,
+		});
+		expect(fake.liveRenames).toEqual([{ title: "Pelican plans", sessionId: ID }]);
+		expect(titles.get(ID)).toBe("Pelican plans");
+		expect(postedTitles.at(-1)).toBe("Pelican plans");
 	});
 
 	test("a title of only control characters and spaces is refused to the asker alone", async () => {
