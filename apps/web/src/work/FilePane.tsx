@@ -36,7 +36,6 @@ export interface FilePaneProps {
 	focused: boolean;
 	/** The zone to shade while a pane is being dragged over this one. */
 	dropEdge: DropEdge | null;
-	/** The other tabs this pane can join, named as the tab strip names them. */
 	/** The other tabs this pane can join; asked only while the menu is open. */
 	moveTargets: () => MoveTarget[];
 	/** Mark this pane as the one the keyboard is in, by its pane id. */

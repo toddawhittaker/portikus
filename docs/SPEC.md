@@ -952,6 +952,8 @@ reports. The agent compares it with the identity of the directory handle it
 opened and answers `PROJECT_NOT_FOUND` when they differ; a request without the
 header is served as before.
 
+Every project-scoped route opens the project the same way: a name that is a plain file under `~/projects`, not a directory, is refused with `PROJECT_NOT_FOUND`.
+
 The workspace agent exposes `GET /projects` (each entry is a slug, whether the
 directory holds a Git repository, and the directory's own identity), `GET /projects/:slug`,
 `POST /projects`, `POST /projects/:slug/rename`,
@@ -5676,6 +5678,8 @@ never accepts TCP 80 or 443 to a learned address directly, only through
 Squid, so a direct web connection opened in open mode stops at a switch
 to the allow-list.
 
+**Reading the applied policy.** The controller's `GET /egress-policy` reads `applied.json` with the same strict schema the worker uses. A damaged file answers `null`, as if nothing were applied, and logs a warning that carries no file contents.
+
 **Boot.** The helper also runs at boot, after `nftables.service` and
 before `incus.service`, and loads the last applied policy. If an
 allow-list or blocked-sites policy cannot be loaded, or `applied.json`
@@ -10069,6 +10073,23 @@ Includes:
 - test cleanups: API, worker and web tests on shared worlds and helpers, and browser tests that wait on real conditions.
 
 Acceptance: each issue's tests pass, and the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
+
+### Epic 99 — Fix batch 99: the audit refactors and three new defects
+
+Built on `epic/99-audit-refactors`. It closes #3023, #3022, #3019 and #2925 to #2934: the refactors the 2026-12-11 code audit left open, and three defects found since. No migrations. See sections 6.4, 7.6, 9.6, 9.7, 11.2, 18.2, 18.3, 20.1, 24.6, 24.12 and 25.8, and STACK.md section 13.
+
+Includes:
+
+- the workspace agent's one `/proc` stat parser and one process-gone check, a port stop that counts a zombie as exited, and one `projectPath()` that refuses a plain file under `~/projects` with `PROJECT_NOT_FOUND`;
+- API refactors: one presence hold for browser connections, one reader for root-helper request files, one 404 guard for admin directories, and the other small duplicates the audit named;
+- the controller, worker and shared packages' one copy each of the workspace name patterns, the terminal size range, the Git object id, the teaches-any-course query, the guard settings columns and the health timings, and a controller `GET /egress-policy` that reads `applied.json` strictly;
+- web refactors: one `Choice` radio group, one job-state table, a shared project-name form, a shared socket backoff, dialogs that close once, a 204 parsed through the schema, pane menus that work out Move into only when open, and a file tree pane split into upload, selection and dialog hooks;
+- primary link buttons on the shared `Button` and `IconButton` styles;
+- infrastructure: site limits tested against the contract, one Go toolchain pin for Dex and Caddy, shellcheck over the image's embedded scripts and the workspace agent's hook scripts, and a shared reader for CI pins;
+- three defects: the "Old image" tag follows a finished rebuild at once, the registry cache smoke check waits for a fresh write, and keys typed while a terminal's socket connects or reconnects are queued and sent on open;
+- flaky tests fixed at their cause: the terminal's size reaching tmux, a pencil rename surviving later Claude turns, the WebGL link test, the preview relay's check tick and the Old image browser test.
+
+Acceptance: each refactor's pinning tests pass unchanged; the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
 
 ### Estimated total
 
