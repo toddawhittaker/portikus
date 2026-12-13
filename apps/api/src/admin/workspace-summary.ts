@@ -15,6 +15,8 @@ import {
 /** What the newest health sample says about images, or null without one. */
 export interface ImageFacts {
 	currentFingerprint: string | null;
+	/** When the sample was taken. */
+	observedAt: Date;
 	instances: Map<string, { fingerprint: string | null; serial: string | null }>;
 }
 
@@ -40,6 +42,7 @@ export async function loadImageFacts(db: Kysely<Database>): Promise<ImageFacts |
 	if (!host) return null;
 	return {
 		currentFingerprint: host.image.fingerprint,
+		observedAt: new Date(host.observedAt),
 		instances: new Map(
 			host.instances.map((one) => [
 				one.name,
@@ -51,14 +54,22 @@ export async function loadImageFacts(db: Kysely<Database>): Promise<ImageFacts |
 
 /**
  * The readable image of one instance: its `image.serial`, else the first 12
- * characters of its fingerprint, compared with the current image.
+ * characters of its fingerprint, compared with the current image. The sample
+ * speaks for an instance only if it was taken after the workspace row last
+ * changed; an older sample still names the image from before a rebuild
+ * (SPEC.md section 25.6).
  */
 export function toImageVersion(
 	instanceName: string | null,
 	storedFingerprint: string | null,
+	rowUpdatedAt: Date,
 	facts: ImageFacts | null,
 ): AdminImageVersion {
-	const seen = instanceName === null ? undefined : facts?.instances.get(instanceName);
+	const sampleIsNewer = facts !== null && facts.observedAt > rowUpdatedAt;
+	const seen =
+		instanceName === null || !sampleIsNewer
+			? undefined
+			: facts.instances.get(instanceName);
 	const fingerprint = seen?.fingerprint ?? storedFingerprint;
 	const label = seen?.serial ?? (fingerprint ? fingerprint.slice(0, 12) : null);
 	const current =
@@ -103,7 +114,12 @@ export function toWorkspaceSummary(
 		lastActiveConnectionAt: iso(row.last_active_connection_at),
 		quotaConfig: row.quota_config ?? defaults,
 		quotaApplied: row.quota_applied,
-		image: toImageVersion(row.incus_instance_name, row.image_version, facts),
+		image: toImageVersion(
+			row.incus_instance_name,
+			row.image_version,
+			row.updated_at,
+			facts,
+		),
 		archivedAt: iso(row.archived_at),
 		pendingOperation: row.pending_operation,
 		cpuThrottle: row.cpu_throttle,

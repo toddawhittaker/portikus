@@ -235,7 +235,12 @@ export function registerAdminWorkspaceRoutes(
 				disabledAt: iso(owner.disabled_at),
 			},
 			quotaApplied: row.quota_applied,
-			image: toImageVersion(row.incus_instance_name, row.image_version, facts),
+			image: toImageVersion(
+				row.incus_instance_name,
+				row.image_version,
+				row.updated_at,
+				facts,
+			),
 			agent,
 			usage,
 			storage,

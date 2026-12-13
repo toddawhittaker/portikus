@@ -1,10 +1,13 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
 	loginAs,
+	openAdmin,
+	openDetail,
 	openToggletip,
 	query,
 	routeApi,
 	settledAxe,
+	studentIn,
 	WCAG_TAGS,
 } from "./helpers";
 import { expectTokenFill } from "./token-colour";
@@ -646,5 +649,49 @@ test.describe("admin health", () => {
 		await expect(page.getByTestId("health-chart-availability-readout")).toHaveText(
 			/, samples in 1 of 1 minutes, controller unreachable for 0$/,
 		);
+	});
+
+	test("a rebuild clears Old image on the account row and the detail panel before the next sample", async ({
+		page,
+		browser,
+	}) => {
+		const student = await studentIn(browser, "Imagetag");
+		const instance = `ws-${student.workspaceId.replace(/-/g, "").slice(0, 24)}`;
+		const oldPrint = "0ld0ld0ld0ld0ld0ld0ld";
+		const newPrint = "ne0ne0ne0ne0ne0ne0ne0";
+		// The workspace row changed an hour ago; the worker's last sample came after.
+		await query(
+			`update workspaces set incus_instance_name = $2, image_version = $3,
+			 updated_at = now() - interval '1 hour' where id = $1`,
+			[student.workspaceId, instance, oldPrint],
+		);
+		const stale = sample(40);
+		stale.host.observedAt = new Date(Date.now() - 30_000).toISOString();
+		stale.host.image = { fingerprint: newPrint, serial: "2026.09.13" };
+		stale.host.instances = [
+			{ name: instance, imageFingerprint: oldPrint, imageSerial: "2026.09.12" },
+		];
+		await query(
+			`insert into health_samples (observed_at, sample)
+			 values (now() - interval '30 seconds', $1)`,
+			[JSON.stringify(stale)],
+		);
+
+		await openAdmin(page);
+		const tag = page.getByTestId(`account-image-${student.userId}`);
+		await expect(tag).toHaveText("Old image");
+		const panel = await openDetail(page, student.name);
+		await expect(panel.getByText("2026.09.12 · older")).toBeVisible();
+
+		// Play the worker's rebuild: it records the new image and touches the row.
+		// No new health sample is written, so the one above still names the old image.
+		await query(
+			"update workspaces set image_version = $2, updated_at = now() where id = $1",
+			[student.workspaceId, newPrint],
+		);
+		await expect(tag).toHaveCount(0, { timeout: 10_000 });
+		await expect(panel.getByText(`${newPrint.slice(0, 12)} · current`)).toBeVisible({
+			timeout: 10_000,
+		});
 	});
 });
