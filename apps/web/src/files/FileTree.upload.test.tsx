@@ -209,6 +209,56 @@ describe("uploading to the file tree", () => {
 		await waitFor(() => expect(screen.queryByTestId("upload-replace")).toBeNull());
 	});
 
+	/** SPEC.md §25.8: after Replace the toast is gone, so focus goes back to the control that had it. */
+	it("returns focus to the control that held it when Replace is chosen", async () => {
+		answerPut = (put) => (put.replace ? json(200, { size: 3, mtimeMs: 0 }) : exists());
+		renderPane();
+		await screen.findByText("README.md");
+		const opener = screen.getByTestId("files-new");
+		opener.focus();
+		pick(file("README.md"));
+
+		const replace = await screen.findByTestId("upload-replace");
+		replace.focus();
+		fireEvent.click(replace);
+
+		await waitFor(() => expect(screen.queryByTestId("upload-replace")).toBeNull());
+		expect(document.activeElement).toBe(opener);
+	});
+
+	/** SPEC.md §25.8: with no control to return to (a drop), focus lands on the replaced file's row. */
+	it("focuses the replaced file's row when nothing held focus", async () => {
+		answerPut = (put) => (put.replace ? json(200, { size: 3, mtimeMs: 0 }) : exists());
+		renderPane();
+		await screen.findByText("README.md");
+		pick(file("README.md"));
+
+		const replace = await screen.findByTestId("upload-replace");
+		replace.focus();
+		fireEvent.click(replace);
+
+		await waitFor(() => expect(screen.queryByTestId("upload-replace")).toBeNull());
+		expect(document.activeElement).toBe(screen.getByTestId("file-row-README.md"));
+	});
+
+	/** SPEC.md §25.8: a replaced file inside a closed folder has no row, so the tree's tab stop takes focus. */
+	it("focuses the tree's tab stop when the replaced file's row is not drawn", async () => {
+		answerPut = (put) => (put.replace ? json(200, { size: 3, mtimeMs: 0 }) : exists());
+		renderPane();
+		fireEvent.keyDown(await screen.findByTestId("file-menu-src"), { key: "Enter" });
+		fireEvent.click(await screen.findByTestId("row-upload"));
+		pick(file("deep.txt"));
+
+		const replace = await screen.findByTestId("upload-replace");
+		replace.focus();
+		fireEvent.click(replace);
+
+		await waitFor(() => expect(screen.queryByTestId("upload-replace")).toBeNull());
+		const active = document.activeElement as HTMLElement;
+		expect(active.getAttribute("role")).toBe("treeitem");
+		expect(active.tabIndex).toBe(0);
+	});
+
 	/** SPEC.md §11.2: a failed Replace is reported, and does not offer Replace again. */
 	it("reports a failure of the overwrite itself", async () => {
 		answerPut = (put) =>

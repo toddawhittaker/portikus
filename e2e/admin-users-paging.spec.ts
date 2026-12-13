@@ -170,3 +170,41 @@ test("the person pickers still list everyone, not just one page", async ({ page 
 	await expect(page).toHaveURL(/user=[0-9a-f-]{36}/);
 	await expect(person).toHaveValue(name);
 });
+
+/** SPEC.md section 25.8: a refresh that adds accounts says so; one that adds none says nothing. */
+test("a refresh that adds an account is announced, and one that adds none is not", async ({
+	page,
+}) => {
+	const tag = crypto.randomUUID().slice(0, 8);
+	await openAdmin(page);
+	// A filter only this test's accounts match keeps the rows on the first page.
+	await page.getByTestId("admin-filter-text").fill(`Fresh ${tag}`);
+	await expect(page.getByTestId("admin-account-count")).toHaveText("0 accounts");
+	const region = page.getByTestId("admin-new-rows");
+	await expect(region).toHaveAttribute("role", "status");
+	await expect(region).toHaveText("");
+
+	const nextRefresh = () =>
+		page.waitForResponse(
+			(response) =>
+				response.request().method() === "GET" &&
+				new URL(response.url()).pathname === "/admin/users" &&
+				new URL(response.url()).searchParams.get("q") === `Fresh ${tag}`,
+			{ timeout: 15_000 },
+		);
+	await nextRefresh();
+	expect(await region.textContent()).toBe("");
+
+	await query(
+		`insert into users (oidc_issuer, oidc_subject, email, display_name, role, last_login_at)
+		 select $1, 'e2e-' || gen_random_uuid(), 'fresh-' || $2 || '-' || n || '@example.edu',
+		        'Fresh ' || $2 || ' ' || n, 'student', now()
+		 from generate_series(1, 2) as n`,
+		[DEX_ACCOUNT_ISSUER, tag],
+	);
+	await expect(region).toHaveText("2 new rows", { timeout: 15_000 });
+	const spoken = await region.textContent();
+
+	await nextRefresh();
+	expect(await region.textContent()).toBe(spoken);
+});

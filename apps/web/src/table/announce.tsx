@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type SortDirection, type SortState, sortText } from "./sort.js";
 
 /** What a screen reader hears after a header is pressed, such as "Sorted by Workspace, descending". */
@@ -26,7 +26,43 @@ export function useAnnouncedSort<C extends string>(
 	return { sort, setSort, announcement };
 }
 
-/** The polite region a table's sort is announced in; mounted with the tab so it never misses one. */
+/** Row ids never hold this, so it joins them into one comparable string. */
+const ID_SEPARATOR = "\u0000";
+
+/**
+ * The words for a table that refreshes on its own and gained rows (SPEC.md
+ * section 25.8), such as "2 new rows". `ids` is every row now shown, or
+ * undefined while the table has no settled answer. The first answer for a
+ * `scope` (the filters, sort and page in view) only sets the baseline, and a
+ * refresh that adds none leaves the words as they were, so nothing is spoken.
+ * Two refreshes in a row that add the same count still change the text, with
+ * an invisible trailing space, so each one is spoken.
+ */
+export function useNewRowsAnnouncement(
+	ids: readonly (string | number)[] | undefined,
+	scope: string,
+): string {
+	const key = ids?.join(ID_SEPARATOR);
+	const seen = useRef<{ scope: string; ids: ReadonlySet<string> } | null>(null);
+	const flip = useRef(false);
+	const [text, setText] = useState("");
+	useEffect(() => {
+		if (key === undefined) return;
+		const now = new Set(key === "" ? [] : key.split(ID_SEPARATOR));
+		const before = seen.current;
+		seen.current = { scope, ids: now };
+		if (before?.scope !== scope) return;
+		let added = 0;
+		for (const id of now) if (!before.ids.has(id)) added += 1;
+		if (added === 0) return;
+		flip.current = !flip.current;
+		const words = `${added} new ${added === 1 ? "row" : "rows"}`;
+		setText(flip.current ? words : `${words}\u00a0`);
+	}, [key, scope]);
+	return text;
+}
+
+/** The polite region a table's sort and new rows are announced in; mounted with the tab so it never misses one. */
 export function SortAnnouncement({ text, testId }: { text: string; testId: string }) {
 	return (
 		<span className="sr-only" role="status" aria-live="polite" data-testid={testId}>

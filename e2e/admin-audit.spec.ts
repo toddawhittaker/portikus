@@ -281,6 +281,52 @@ test.describe("admin audit", () => {
 		await expect(rows.first()).toContainText("6144");
 	});
 
+	/** SPEC.md §25.8: a refresh that adds rows says so in a polite live region; one that adds none stays quiet. */
+	test("a refresh that adds an event is announced, and one that adds none is not", async ({
+		page,
+		browser,
+	}) => {
+		const context = await browser.newContext({ baseURL: WEB_ORIGIN });
+		const student = await createStudent(context, { state: "stopped" });
+		await context.close();
+
+		await loginAs(page, "carol");
+		await page.goto(`/admin/audit?workspace=${student.workspaceId}`);
+		await expect(page.getByTestId("audit-page")).toHaveText("Page 1, 0 events", {
+			timeout: 15_000,
+		});
+		const region = page.getByTestId("audit-new-rows");
+		await expect(region).toHaveAttribute("role", "status");
+		await expect(region).toHaveAttribute("aria-live", "polite");
+		const nextRefresh = () =>
+			page.waitForResponse(
+				(response) =>
+					response.request().method() === "GET" &&
+					new URL(response.url()).pathname === "/admin/audit",
+				{ timeout: 15_000 },
+			);
+
+		// The first load and a refresh with nothing new say nothing.
+		await expect(region).toHaveText("");
+		await nextRefresh();
+		expect(await region.textContent()).toBe("");
+
+		await setMemoryLimit(page, student.workspaceId, 4096);
+		await expect(region).toHaveText("1 new row", { timeout: 15_000 });
+		const spoken = await region.textContent();
+
+		// Another refresh with nothing new leaves the words as they were.
+		await nextRefresh();
+		expect(await region.textContent()).toBe(spoken);
+
+		// A second new event is spoken again, so its text differs from the first.
+		await setMemoryLimit(page, student.workspaceId, 6144);
+		await expect
+			.poll(async () => region.textContent(), { timeout: 15_000 })
+			.not.toBe(spoken);
+		await expect(region).toHaveText("1 new row");
+	});
+
 	test("a refresh keeps an open details row and the typed filter", async ({
 		page,
 		browser,

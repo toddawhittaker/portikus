@@ -5,6 +5,7 @@ import {
 	readSeededFile,
 	seedFile,
 	settledAxe,
+	toast,
 	WCAG_TAGS,
 	workspacePath,
 } from "./helpers";
@@ -125,5 +126,79 @@ test.describe("replacing a file by rename", () => {
 		).toBeVisible();
 		await expect(page.getByTestId("dialog-replace-file")).toHaveCount(0);
 		await expect(page.getByTestId("file-row-draft.md")).toBeVisible();
+	});
+});
+
+/** SPEC.md §25.8: when the Replace toast closes, focus goes to a control, never to the page body. */
+test.describe("focus after the upload Replace toast", () => {
+	async function openClash(
+		page: import("@playwright/test").Page,
+		context: import("@playwright/test").BrowserContext,
+		name: string,
+	) {
+		const student = await createStudent(context);
+		const project = await createProject(student.workspaceId, { name });
+		await seedFile(student.workspaceId, project.slug, "notes.md", "old\n");
+		await page.goto(workspacePath(student.workspaceId, project.id));
+		await expect(page.getByTestId("file-tree")).toBeVisible({ timeout: 15_000 });
+		return { student, project };
+	}
+
+	const clash = {
+		name: "notes.md",
+		mimeType: "text/plain",
+		buffer: Buffer.from("new\n"),
+	};
+
+	test("goes back to the control that opened the upload", async ({ page, context }) => {
+		const { student, project } = await openClash(page, context, "Replace Opener");
+
+		// Keyboard only: open the menu, choose Upload files, pick the clashing file.
+		const more = page.getByTestId("files-more");
+		await more.focus();
+		await page.keyboard.press("Enter");
+		const chooser = page.waitForEvent("filechooser");
+		await page.getByRole("menuitem", { name: "Upload files…" }).focus();
+		await page.keyboard.press("Enter");
+		await (await chooser).setFiles(clash);
+		await expect(
+			toast(page, "Something with that name already exists here"),
+		).toBeVisible();
+
+		await page.getByTestId("upload-replace").focus();
+		await page.keyboard.press("Enter");
+		await expect
+			.poll(async () => readSeededFile(student.workspaceId, project.slug, "notes.md"))
+			.toBe("new\n");
+		await expect(page.getByTestId("upload-replace")).toHaveCount(0);
+		await expect(more).toBeFocused();
+	});
+
+	test("goes to the replaced file's row when nothing opened the upload", async ({
+		page,
+		context,
+	}) => {
+		const { student, project } = await openClash(page, context, "Replace Drop");
+
+		// A drop from the desktop has no control to return to.
+		await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+		const data = await page.evaluateHandle(() => {
+			const transfer = new DataTransfer();
+			transfer.items.add(new File(["new\n"], "notes.md", { type: "text/plain" }));
+			return transfer;
+		});
+		const body = page.getByTestId("file-tree-body");
+		await body.dispatchEvent("dragenter", { dataTransfer: data });
+		await body.dispatchEvent("drop", { dataTransfer: data });
+		await expect(
+			toast(page, "Something with that name already exists here"),
+		).toBeVisible();
+
+		await page.getByTestId("upload-replace").focus();
+		await page.keyboard.press("Enter");
+		await expect
+			.poll(async () => readSeededFile(student.workspaceId, project.slug, "notes.md"))
+			.toBe("new\n");
+		await expect(page.getByTestId("file-row-notes.md")).toBeFocused();
 	});
 });

@@ -20,3 +20,11 @@ export function backoff(firstMs: number, maxMs: number): Backoff {
 		},
 	};
 }
+
+/**
+ * The wait for a long-lived project socket (file events, language servers):
+ * 1 s doubling to 15 s, started over by a socket that lived `HEALTHY_MS`.
+ */
+export const FIRST_RETRY_MS = 1000;
+export const MAX_RETRY_MS = 15_000;
+export const HEALTHY_MS = 5_000;

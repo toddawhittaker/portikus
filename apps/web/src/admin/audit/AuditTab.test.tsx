@@ -579,6 +579,30 @@ test("the newest page refreshes on its own and keeps the admin's place", async (
 	expect((action as HTMLInputElement).value).toBe("user.");
 });
 
+/** SPEC.md section 25.8: a refresh that adds events says so; the first load and an unchanged refresh say nothing. */
+test("a refresh that adds events announces them, and one that adds none does not", async () => {
+	vi.useFakeTimers({ shouldAdvanceTime: true });
+	let events = [event(5)];
+	stubAudit(() => json(200, { events, nextBefore: null }));
+
+	renderTab("/admin/audit");
+	await screen.findByTestId("audit-row-5");
+	const region = screen.getByTestId("audit-new-rows");
+	expect(region.getAttribute("role")).toBe("status");
+	expect(region.textContent).toBe("");
+
+	await refresh();
+	expect(region.textContent).toBe("");
+
+	events = [event(7), event(6), event(5)];
+	await refresh();
+	await screen.findByTestId("audit-row-7");
+	expect(region.textContent).toBe("2 new rows");
+
+	await refresh();
+	expect(region.textContent).toBe("2 new rows");
+});
+
 test("an older page is fixed by its cursor and is not refreshed", async () => {
 	vi.useFakeTimers({ shouldAdvanceTime: true });
 	const fetch = stubAudit((url) =>
