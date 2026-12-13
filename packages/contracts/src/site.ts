@@ -149,7 +149,8 @@ export const MAX_GOOGLE_DOMAINS = 20;
 
 /**
  * Loopback ports the platform's own services use, which the site may not
- * move to (ADR 0059). The root site job holds the same list.
+ * move to (ADR 0059). The root site job holds the same list, and a test
+ * keeps both equal to the ports the Ansible play gives those services.
  */
 export const SITE_RESERVED_PORTS: readonly number[] = [
 	3000, 3001, 3128, 3129, 3130, 3199, 5000, 5001, 5300, 5398, 5399, 5432, 5556, 5557,
