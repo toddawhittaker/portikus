@@ -399,6 +399,27 @@ test("an entry can be edited and removed", async () => {
 		method: "DELETE",
 		url: "/admin/egress/entries/22222222-2222-4222-8222-222222222222?version=4",
 	});
+	expect(await screen.findByText("203.0.113.0/24 removed")).toBeDefined();
+	await waitFor(() => expect(document.activeElement?.id).toBe("egress-entries-title"));
+});
+
+test("cancelling a removal sends nothing and leaves focus to the dialog's usual return", async () => {
+	const calls = stubEgress(egressView({ mode: "open" }));
+	renderWithQuery(<NetworkTab />);
+	await shown();
+	for (const [name, testId] of [
+		["Remove api.example.edu", "egress-remove-dialog"],
+		["Remove dns.google", "egress-block-remove-dialog"],
+	] as const) {
+		const button = screen.getByRole("button", { name });
+		button.focus();
+		fireEvent.click(button);
+		const confirm = await screen.findByTestId(testId);
+		fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+		await waitFor(() => expect(screen.queryByTestId(testId)).toBeNull());
+		await waitFor(() => expect(document.activeElement).toBe(button));
+	}
+	expect(calls).toEqual([]);
 });
 
 test("removing in open mode says nothing changes yet", async () => {
@@ -661,6 +682,7 @@ describe("blocked sites (ADR 0043)", () => {
 		await waitFor(() =>
 			expect(document.activeElement?.id).toBe("egress-blocked-sites-title"),
 		);
+		expect(screen.getByText("dns.google unblocked")).toBeDefined();
 	});
 
 	test("Test a host explains a block in open mode, and refused rows mark blocked sites", async () => {
