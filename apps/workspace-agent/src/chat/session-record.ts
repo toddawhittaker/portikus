@@ -1,3 +1,12 @@
+/**
+ * What a chat tab keeps between hosts, one set of files per tab in a
+ * private directory of the student's home (SPEC.md §10.8): the Claude
+ * session or Codex thread it runs, its state across agent swaps, a swap
+ * prepared for the next host, and the automatic handoff's state. Kept in
+ * the home so it survives a workspace restart, and a chain of resumes
+ * keeps one session. It holds the student's conversation, so nothing here
+ * is logged (ADR 0012).
+ */
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -13,11 +22,7 @@ import { z } from "zod";
 import type { ChatEventBody } from "./agent.js";
 import { HandoffSegment } from "./handoff.js";
 
-/**
- * Which Claude session each chat tab runs, one file per tab holding only
- * the session id (SPEC.md §10.8). It lives in the student's home so it
- * survives a workspace restart, and so a chain of resumes keeps one session.
- */
+/** The directory of every chat tab's records. */
 export function chatSessionsDir(homeDir: string): string {
 	return join(homeDir, ".local", "state", "portikus", "chat-sessions");
 }
@@ -61,6 +66,15 @@ export async function recordChatSession(
 	return sessionId;
 }
 
+/** Write `text` to `path` in the private `dir` whole: readers see the old file or the new one. */
+async function writePrivate(dir: string, path: string, text: string): Promise<void> {
+	await mkdir(dir, { recursive: true, mode: 0o700 });
+	await chmod(dir, 0o700);
+	const temp = `${path}.${randomUUID()}.tmp`;
+	await writeFile(temp, text, { mode: 0o600 });
+	await rename(temp, path);
+}
+
 /** Record that a chat tab now runs this session, replacing what it ran before. */
 export async function writeChatSession(
 	homeDir: string,
@@ -70,11 +84,7 @@ export async function writeChatSession(
 	const tab = TerminalId.parse(tabId);
 	const session = TerminalId.parse(sessionId);
 	const dir = chatSessionsDir(homeDir);
-	await mkdir(dir, { recursive: true, mode: 0o700 });
-	await chmod(dir, 0o700);
-	const temp = join(dir, `.${tab}.${randomUUID()}.tmp`);
-	await writeFile(temp, session, { mode: 0o600 });
-	await rename(temp, join(dir, tab));
+	await writePrivate(dir, join(dir, tab), session);
 }
 
 /**
@@ -157,14 +167,6 @@ async function readJson<T>(path: string, schema: z.ZodType<T>): Promise<T | null
 	} catch {
 		return null;
 	}
-}
-
-async function writePrivate(dir: string, path: string, text: string): Promise<void> {
-	await mkdir(dir, { recursive: true, mode: 0o700 });
-	await chmod(dir, 0o700);
-	const temp = `${path}.${randomUUID()}.tmp`;
-	await writeFile(temp, text, { mode: 0o600 });
-	await rename(temp, path);
 }
 
 /** The tab's swap state, or null when it never swapped or the file is unreadable. */
