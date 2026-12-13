@@ -18,7 +18,6 @@ import {
 	MenuItem,
 	MenuRoot,
 	MenuSeparator,
-	MenuSub,
 	MenuTrigger,
 } from "@portikus/ui";
 import { createContext, type ReactNode, useContext, useEffect, useRef } from "react";
@@ -26,6 +25,7 @@ import { SchemeSubmenu } from "../editor/SchemeSubmenu.js";
 import { baseName, displayName, parentOf } from "../files/paths.js";
 import { type DropEdge, fileTabId } from "../layout/tree.js";
 import { fromEmptySpace } from "./barDrag.js";
+import { MoveIntoMenu, type MoveTarget } from "./MoveIntoMenu.js";
 import { usePaneMenuFocus } from "./pointerDismiss.js";
 
 export interface FilePaneProps {
@@ -37,7 +37,8 @@ export interface FilePaneProps {
 	/** The zone to shade while a pane is being dragged over this one. */
 	dropEdge: DropEdge | null;
 	/** The other tabs this pane can join, named as the tab strip names them. */
-	moveTargets: { tabId: string; label: string }[];
+	/** The other tabs this pane can join; asked only while the menu is open. */
+	moveTargets: () => MoveTarget[];
 	/** Mark this pane as the one the keyboard is in, by its pane id. */
 	onFocus: (paneId: string) => void;
 	/** Give this pane a tab of its own, the keyboard way to drag it. */
@@ -122,21 +123,11 @@ export function FilePane({
 				<MenuItem disabled={alone} onSelect={() => onMoveToNewTab(id)}>
 					<span data-testid="file-frame-move-to-new-tab">Move to new tab</span>
 				</MenuItem>
-				<MenuSub
-					label="Move into"
-					disabled={moveTargets.length === 0}
+				<MoveIntoMenu
+					targets={moveTargets}
 					testId="file-frame-move-into"
-				>
-					{moveTargets.map((target) => (
-						<MenuItem
-							key={target.tabId}
-							testId={`file-frame-move-into-${target.tabId}`}
-							onSelect={() => onMoveInto(id, target.tabId)}
-						>
-							{target.label}
-						</MenuItem>
-					))}
-				</MenuSub>
+					onMoveInto={(tabId) => onMoveInto(id, tabId)}
+				/>
 				{withScheme ? <SchemeSubmenu /> : null}
 				<MenuItem disabled={alone} onSelect={onResetSizes}>
 					<span data-testid="file-frame-reset-sizes">Reset pane sizes</span>

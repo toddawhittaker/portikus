@@ -30,7 +30,7 @@ function frameProps(): PaneFrameProps {
 		focused: false,
 		ended: false,
 		alone: false,
-		moveTargets: [],
+		moveTargets: () => [],
 		onFocus: vi.fn(),
 		onSplit: vi.fn(),
 		onMoveToNewTab: vi.fn(),
@@ -395,4 +395,28 @@ test("a terminal leaves the zoom keys to the shell", () => {
 	expect(sent).toBe(true);
 	fireEvent.keyDown(inside, { code: "Digit0", key: "0", ctrlKey: true });
 	expect(shown()).toBe("100%");
+});
+
+test("the Move into targets are worked out only while the menu is open", () => {
+	const moveTargets = vi.fn(() => [{ tabId: "tab-2", label: "Second" }]);
+	const props = renderFrame({ moveTargets });
+	expect(moveTargets).not.toHaveBeenCalled();
+	openMenu();
+	expect(moveTargets).toHaveBeenCalled();
+	const sub = screen.getByTestId("terminal-move-into");
+	expect(sub.closest("[role='menuitem']")?.getAttribute("data-disabled")).toBeNull();
+	fireEvent.keyDown(screen.getByTestId("terminal-move-into"), { key: "ArrowRight" });
+	fireEvent.click(screen.getByTestId("terminal-move-into-tab-2"));
+	expect(props.onMoveInto).toHaveBeenCalledWith("t1", "tab-2");
+});
+
+test("with no other tab to join, Move into is offered but disabled", () => {
+	renderFrame({ moveTargets: () => [] });
+	openMenu();
+	expect(
+		screen
+			.getByTestId("terminal-move-into")
+			.closest("[role='menuitem']")
+			?.getAttribute("data-disabled"),
+	).not.toBeNull();
 });

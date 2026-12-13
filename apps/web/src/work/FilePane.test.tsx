@@ -16,7 +16,7 @@ function renderPane(path = "src/app.ts", { alone = false, focused = true } = {})
 			alone={alone}
 			focused={focused}
 			dropEdge={null}
-			moveTargets={[]}
+			moveTargets={() => []}
 			onFocus={() => {}}
 			onMoveToNewTab={() => {}}
 			onMoveInto={() => {}}
@@ -151,7 +151,7 @@ test("the actions menu offers the color scheme only when the pane shows the edit
 			alone={false}
 			focused={false}
 			dropEdge={null}
-			moveTargets={[]}
+			moveTargets={() => []}
 			onFocus={() => {}}
 			onMoveToNewTab={() => {}}
 			onMoveInto={() => {}}

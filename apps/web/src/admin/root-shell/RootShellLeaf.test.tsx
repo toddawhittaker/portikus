@@ -15,7 +15,7 @@ function leaf(host: HTMLDivElement, focused = false) {
 			focused={focused}
 			alone={false}
 			dropEdge={null}
-			moveTargets={[]}
+			moveTargets={() => []}
 			onFocus={vi.fn()}
 			onSplit={vi.fn()}
 			onMoveToNewTab={vi.fn()}
