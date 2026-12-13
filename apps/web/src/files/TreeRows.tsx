@@ -181,7 +181,7 @@ function TreeRoot({ slug }: { slug: string }) {
 			onFocus={api.treeFocusHandlers.onFocus}
 			onBlur={api.treeFocusHandlers.onBlur}
 		>
-			<span id={helpId} className="pk-visually-hidden">
+			<span id={helpId} className="sr-only">
 				Arrow keys move and open folders, Home and End go to the first and last row, and
 				typing a name jumps to it. Shift with an arrow extends the selection, Ctrl+Space
 				adds or removes a row. Enter opens a file, Shift+F10 or the Menu key opens the
@@ -299,7 +299,7 @@ function RowFace({
 			</span>
 			<Icon name={isDir ? folderIcon : fileIconName(name)} size="md" />
 			<span className="pk-tree-name">{shown}</span>
-			{status ? <span className="pk-visually-hidden">, {status}</span> : null}
+			{status ? <span className="sr-only">, {status}</span> : null}
 			{ignored && !decoration && !dirty ? (
 				<span className="pk-tree-tag" aria-hidden="true">
 					ignored

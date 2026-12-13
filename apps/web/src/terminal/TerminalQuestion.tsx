@@ -155,7 +155,7 @@ export function TerminalQuestion({
 					{announcement ? (
 						// Keyed by question, so a swap from one question to the next is a new
 						// node a screen reader speaks even when the words are the same.
-						<span key={shownId} className="pk-visually-hidden">
+						<span key={shownId} className="sr-only">
 							{announcement}
 						</span>
 					) : null}

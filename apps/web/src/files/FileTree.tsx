@@ -478,7 +478,7 @@ export function FileTreePane({
 							</p>
 						) : null}
 						{announcement ? (
-							<p className="pk-visually-hidden" data-testid="files-announcement">
+							<p className="sr-only" data-testid="files-announcement">
 								{announcement}
 							</p>
 						) : null}
