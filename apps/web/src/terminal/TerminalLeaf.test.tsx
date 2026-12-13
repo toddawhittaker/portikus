@@ -152,7 +152,7 @@ function renderLeaf(
 			onNewChat={props.onNewChat}
 			onLeave={props.onLeave}
 			onMoveToNewTab={props.onMoveToNewTab}
-			moveTargets={moveTargets}
+			moveTargets={() => moveTargets}
 			onMoveInto={props.onMoveInto}
 			onResetSizes={props.onResetSizes}
 			alone={alone}

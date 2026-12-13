@@ -89,7 +89,7 @@ export function TerminalGroup(props: TerminalGroupProps) {
 					onNewChat={props.onNewChat}
 					onLeave={props.onLeave}
 					onMoveToNewTab={props.onMoveToNewTab}
-					moveTargets={props.moveTargetsFor(terminal.id)}
+					moveTargets={() => props.moveTargetsFor(terminal.id)}
 					onMoveInto={props.onMoveInto}
 					onResetSizes={resetSizes}
 					alone={root.type === "leaf"}
@@ -109,7 +109,7 @@ export function TerminalGroup(props: TerminalGroupProps) {
 					alone={root.type !== "split"}
 					focused={props.focusedPaneId === id}
 					dropEdge={props.dropTarget?.paneId === id ? props.dropTarget.edge : null}
-					moveTargets={props.moveTargetsFor(id)}
+					moveTargets={() => props.moveTargetsFor(id)}
 					onFocus={props.onFocus}
 					onMoveToNewTab={props.onMoveToNewTab}
 					onMoveInto={props.onMoveInto}

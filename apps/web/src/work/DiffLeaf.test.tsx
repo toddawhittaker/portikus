@@ -906,7 +906,7 @@ function renderInPane() {
 			alone={false}
 			focused={false}
 			dropEdge={null}
-			moveTargets={[]}
+			moveTargets={() => []}
 			onFocus={() => {}}
 			onMoveToNewTab={() => {}}
 			onMoveInto={() => {}}
