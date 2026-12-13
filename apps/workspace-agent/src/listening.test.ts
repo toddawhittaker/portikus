@@ -89,8 +89,8 @@ afterEach(async () => {
 });
 
 /** A `/proc/<pid>/stat` line; only the state and start time matter here. */
-function statLine(pid: number, comm: string, startTicks: number): string {
-	return `${pid} (${comm}) S ${Array(18).fill("0").join(" ")} ${startTicks}\n`;
+function statLine(pid: number, comm: string, startTicks: number, state = "S"): string {
+	return `${pid} (${comm}) ${state} ${Array(18).fill("0").join(" ")} ${startTicks}\n`;
 }
 
 async function fakeProcess(
@@ -555,6 +555,16 @@ function clearProcNet(): void {
 	writeFileSync(join(procRoot, "net", "tcp6"), HEADER);
 }
 
+/** The process ends: its directory leaves `/proc`, which is how the agent sees an exit. */
+function exitProcess(pid: number): void {
+	rmSync(join(procRoot, String(pid)), { recursive: true, force: true });
+}
+
+/** The process has exited but its parent has not waited for it yet. */
+function becomeZombie(pid: number): void {
+	writeFileSync(join(procRoot, String(pid), "stat"), statLine(pid, "node", 500, "Z"));
+}
+
 /** The error `process.kill` raises, with the errno the kernel gave. */
 function killError(code: "ESRCH" | "EPERM"): NodeJS.ErrnoException {
 	const error: NodeJS.ErrnoException = new Error(`kill ${code}`);
@@ -566,15 +576,10 @@ test("stopping a student listener sends SIGTERM and stops there", async () => {
 	await writeProcNet([HEADER, row("00000000:1435", "0A", "3", 1000)].join("\n"));
 	await fakeProcess(88, "node", [3]);
 	const signals: [number, string][] = [];
-	let alive = true;
 	const monitor = monitorFor({
 		kill: (pid, signal) => {
-			if (Number(signal) === 0) {
-				if (!alive) throw killError("ESRCH");
-				return;
-			}
 			signals.push([pid, String(signal)]);
-			alive = false;
+			exitProcess(pid);
 			// The socket goes with the process.
 			clearProcNet();
 		},
@@ -588,16 +593,11 @@ test("a process that ignores SIGTERM is killed after the grace period", async ()
 	await writeProcNet([HEADER, row("00000000:1435", "0A", "3", 1000)].join("\n"));
 	await fakeProcess(88, "node", [3]);
 	const signals: string[] = [];
-	let alive = true;
 	const monitor = monitorFor({
-		kill: (_pid, signal) => {
-			if (Number(signal) === 0) {
-				if (!alive) throw killError("ESRCH");
-				return;
-			}
+		kill: (pid, signal) => {
 			signals.push(String(signal));
 			if (signal === "SIGKILL") {
-				alive = false;
+				exitProcess(pid);
 				clearProcNet();
 			}
 		},
@@ -620,9 +620,9 @@ test("a port that frees shortly after the process exits is a success", async () 
 	await writeProcNet([HEADER, row("00000000:1435", "0A", "3", 1000)].join("\n"));
 	await fakeProcess(88, "node", [3]);
 	const monitor = monitorFor({
-		kill: (_pid, signal) => {
+		kill: (pid) => {
 			// The process has accepted the stop. The socket stays a moment.
-			if (Number(signal) === 0) throw killError("ESRCH");
+			exitProcess(pid);
 			setTimeout(() => clearProcNet(), 120);
 		},
 		graceMs: 500,
@@ -633,15 +633,10 @@ test("a port that frees shortly after the process exits is a success", async () 
 test("a port still listening after the pid died is not a success", async () => {
 	await writeProcNet([HEADER, row("00000000:1435", "0A", "3", 1000)].join("\n"));
 	await fakeProcess(88, "node", [3]);
-	let alive = true;
 	const monitor = monitorFor({
-		kill: (_pid, signal) => {
-			if (Number(signal) === 0) {
-				if (!alive) throw killError("ESRCH");
-				return;
-			}
+		kill: (pid) => {
 			// The process goes; the proc table keeps the port.
-			alive = false;
+			exitProcess(pid);
 		},
 		graceMs: 1000,
 	});
@@ -689,7 +684,6 @@ test("a PID reused during the grace period is never sent SIGKILL", async () => {
 	const signals: string[] = [];
 	const monitor = monitorFor({
 		kill: (_pid, signal) => {
-			if (Number(signal) === 0) return;
 			signals.push(String(signal));
 			// The server exits and a new process takes its PID at once.
 			clearProcNet();
@@ -699,21 +693,6 @@ test("a PID reused during the grace period is never sent SIGKILL", async () => {
 	});
 	await expect(monitor.stopListener(5173)).resolves.toBeUndefined();
 	expect(signals).toEqual(["SIGTERM"]);
-});
-
-test("a liveness check refused with EPERM is a conflict, not a success", async () => {
-	await writeProcNet([HEADER, row("00000000:1435", "0A", "3", 1000)].join("\n"));
-	await fakeProcess(88, "node", [3]);
-	const monitor = monitorFor({
-		kill: (_pid, signal) => {
-			// The signal lands, but we may not ask whether it worked.
-			if (Number(signal) === 0) throw killError("EPERM");
-		},
-		graceMs: 100,
-	});
-	await expect(monitor.stopListener(5173)).rejects.toMatchObject({
-		code: "STOP_FAILED",
-	});
 });
 
 /** A pid already gone is fine, as long as the port went with it. */
@@ -731,22 +710,38 @@ test("a pid that is already gone stops cleanly when the port is free", async () 
 });
 
 /**
- * After SIGKILL the port is the test, not the pid. A killed
- * process whose parent has not reaped it is a zombie, and a zombie still
- * answers signal 0, so asking whether the pid exists would refuse a stop
- * that worked.
+ * After SIGKILL the port is the test, not the pid: a killed process whose
+ * parent has not reaped it is a zombie, and the stop must still succeed.
  */
 test("a zombie left behind by SIGKILL still counts as stopped", async () => {
 	await writeProcNet([HEADER, row("00000000:1435", "0A", "3", 1000)].join("\n"));
 	await fakeProcess(88, "node", [3]);
 	const monitor = monitorFor({
-		kill: (_pid, signal) => {
-			// Nothing ever exits here: signal 0 keeps saying the pid is there.
-			if (signal === "SIGKILL") clearProcNet();
+		kill: (pid, signal) => {
+			if (signal === "SIGKILL") {
+				becomeZombie(pid);
+				clearProcNet();
+			}
 		},
 		graceMs: 50,
 	});
 	await expect(monitor.stopListener(5173)).resolves.toBeUndefined();
+});
+
+test("a zombie keeps the stop waiting out the grace period, then gets SIGKILL", async () => {
+	await writeProcNet([HEADER, row("00000000:1435", "0A", "3", 1000)].join("\n"));
+	await fakeProcess(88, "node", [3]);
+	const signals: string[] = [];
+	const monitor = monitorFor({
+		kill: (pid, signal) => {
+			signals.push(String(signal));
+			becomeZombie(pid);
+			clearProcNet();
+		},
+		graceMs: 100,
+	});
+	await monitor.stopListener(5173);
+	expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
 });
 
 test("a process that survives SIGKILL is reported as a conflict", async () => {
@@ -911,15 +906,10 @@ test("a stop walks the fds afresh, so a reused cached pid is never signalled", a
 	await writeProcNet([HEADER, row("00000000:1435", "0A", "900", 1000)].join("\n"));
 	await fakeProcess(90, "server", [900]);
 	const signals: number[] = [];
-	let alive = true;
 	const monitor = monitorFor({
-		kill: (pid, signal) => {
-			if (Number(signal) === 0) {
-				if (!alive) throw killError("ESRCH");
-				return;
-			}
+		kill: (pid) => {
 			signals.push(pid);
-			alive = false;
+			exitProcess(pid);
 			clearProcNet();
 		},
 		graceMs: 500,

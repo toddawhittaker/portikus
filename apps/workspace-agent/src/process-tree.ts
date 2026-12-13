@@ -6,9 +6,9 @@
  * process-tree-checked.ts.
  */
 import { readdirSync, readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { STOP_GRACE_MS } from "./processes.js";
+import { readText } from "./fs-helpers.js";
+import { gone, parseStatLine, STOP_GRACE_MS, type StatLine } from "./processes.js";
 
 /** One process, identified by pid and start time so a reused pid is never hit. */
 export interface TreeProcess {
@@ -16,42 +16,18 @@ export interface TreeProcess {
 	startTime: string;
 }
 
-interface ProcStat {
-	pid: number;
-	ppid: number;
-	session: number;
-	state: string;
-	startTime: string;
-}
+/** A parsed stat line with the pid it was read from. */
+type ProcStat = StatLine & { pid: number };
 
-/** Parse `/proc/<pid>/stat`. The command name may hold spaces and brackets. */
-function parseStat(text: string): ProcStat | null {
-	const close = text.lastIndexOf(")");
-	if (close === -1) return null;
-	const pid = Number.parseInt(text, 10);
-	// After the name: state ppid pgrp session ... with starttime as field 22.
-	const fields = text.slice(close + 2).split(" ");
-	const state = fields[0] ?? "";
-	const ppid = Number(fields[1]);
-	const session = Number(fields[3]);
-	const startTime = fields[19];
-	if (!Number.isInteger(pid) || !Number.isInteger(ppid) || startTime === undefined) {
-		return null;
-	}
-	return { pid, ppid, session, state, startTime };
-}
-
-async function readStat(pid: number): Promise<ProcStat | null> {
-	try {
-		return parseStat(await readFile(`/proc/${pid}/stat`, "utf8"));
-	} catch {
-		return null;
-	}
+function toTreeProcess({ pid, startTicks }: ProcStat): TreeProcess {
+	return { pid, startTime: String(startTicks) };
 }
 
 /** The start time of a live process, to pin its identity against pid reuse. */
 export async function readStartTime(pid: number): Promise<string | null> {
-	return (await readStat(pid))?.startTime ?? null;
+	const text = await readText(`/proc/${pid}/stat`);
+	const stat = text === null ? null : parseStatLine(text);
+	return stat ? String(stat.startTicks) : null;
 }
 
 function allProcesses(procRoot = "/proc"): ProcStat[] {
@@ -61,8 +37,8 @@ function allProcesses(procRoot = "/proc"): ProcStat[] {
 	for (const name of readdirSync(procRoot)) {
 		if (!/^\d+$/.test(name)) continue;
 		try {
-			const stat = parseStat(readFileSync(join(procRoot, name, "stat"), "utf8"));
-			if (stat) found.push(stat);
+			const stat = parseStatLine(readFileSync(join(procRoot, name, "stat"), "utf8"));
+			if (stat) found.push({ pid: Number(name), ...stat });
 		} catch {
 			// The process ended while we looked.
 		}
@@ -83,7 +59,8 @@ export async function collectProcessTree(
 	const root = processes.find((entry) => entry.pid === rootPid);
 	if (!root) return [];
 	// A pid reused since the root started belongs to someone else.
-	if (rootStartTime !== undefined && root.startTime !== rootStartTime) return [];
+	if (rootStartTime !== undefined && String(root.startTicks) !== rootStartTime)
+		return [];
 	const chosen = withDescendants(root, processes);
 	// Only a session the root leads: otherwise the session could be the agent's.
 	if (root.session === root.pid) {
@@ -92,7 +69,7 @@ export async function collectProcessTree(
 		}
 	}
 	chosen.delete(process.pid);
-	return [...chosen.values()].map(({ pid, startTime }) => ({ pid, startTime }));
+	return [...chosen.values()].map(toTreeProcess);
 }
 
 /** The root and every process below it by parent pid, keyed by pid. */
@@ -120,9 +97,7 @@ function withDescendants(
 }
 
 async function alive(target: TreeProcess): Promise<boolean> {
-	const stat = await readStat(target.pid);
-	// A zombie has already exited; only its parent's wait is missing.
-	return stat !== null && stat.state !== "Z" && stat.startTime === target.startTime;
+	return !(await gone("/proc", target.pid, Number(target.startTime)));
 }
 
 /**
@@ -132,7 +107,7 @@ async function alive(target: TreeProcess): Promise<boolean> {
 function sessionMembers(session: number): TreeProcess[] {
 	return allProcesses()
 		.filter((entry) => entry.session === session && entry.pid !== process.pid)
-		.map(({ pid, startTime }) => ({ pid, startTime }));
+		.map(toTreeProcess);
 }
 
 /**
@@ -146,7 +121,7 @@ export function processesWithEnv(entry: string, procRoot = "/proc"): TreeProcess
 		try {
 			const environ = readFileSync(join(procRoot, String(stat.pid), "environ"), "utf8");
 			if (environ.split("\0").includes(entry)) {
-				found.push({ pid: stat.pid, startTime: stat.startTime });
+				found.push(toTreeProcess(stat));
 			}
 		} catch {
 			// Ended meanwhile, or not ours to read.

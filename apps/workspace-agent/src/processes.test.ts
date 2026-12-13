@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { AgentFailure } from "./errors.js";
 import {
 	formatCommandLine,
+	gone,
 	isProtected,
 	parseStatLine,
 	parseStatusUids,
@@ -256,6 +257,17 @@ test("a zombie counts as exited", async () => {
 		exited: true,
 	});
 	expect(signals).toEqual([[303, "SIGTERM"]]);
+});
+
+test("gone: a live process is not gone, a missing one or a reused pid is", async () => {
+	expect(await gone(fakeProc, 302, 80)).toBe(false);
+	expect(await gone(fakeProc, 999, 80)).toBe(true);
+	expect(await gone(fakeProc, 302, 79)).toBe(true);
+});
+
+test("gone: a zombie counts as gone unless the caller says otherwise", async () => {
+	expect(await gone(fakeProc, 303, 90)).toBe(true);
+	expect(await gone(fakeProc, 303, 90, { zombieIsGone: false })).toBe(false);
 });
 
 test("a process that stays past the grace is not killed on its own", async () => {

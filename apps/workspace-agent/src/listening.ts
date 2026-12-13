@@ -25,7 +25,7 @@ import {
 import { AgentFailure } from "./errors.js";
 import { probeTls, type TlsProbe } from "./listening-probe.js";
 import { type ProcListener, parseProcNetTcp } from "./proc-net.js";
-import { readProcess, STOP_GRACE_MS, signalProcess } from "./processes.js";
+import { gone, readProcess, STOP_GRACE_MS, signalProcess } from "./processes.js";
 import {
 	isSystemListener,
 	readSocketOwners,
@@ -149,15 +149,6 @@ export interface ListeningMonitorOptions {
 }
 
 type Listener = (services: AgentListeningService[]) => void;
-
-/**
- * Whether a failed signal means the process is gone. Only ESRCH does. EPERM
- * means the kernel refused us, which tells us nothing about whether the
- * process stopped, so it must never read as success.
- */
-function isGone(error: unknown): boolean {
-	return (error as NodeJS.ErrnoException | undefined)?.code === "ESRCH";
-}
 
 /**
  * Keeps at most MAX_LISTENING_SERVICES, student listeners first and then by
@@ -357,7 +348,7 @@ export class ListeningMonitor {
 		if (
 			facts &&
 			(await this.signal(pid, facts.startTicks, "SIGTERM")) &&
-			!(await this.waitForExit(pid))
+			!(await this.waitForExit(pid, facts.startTicks))
 		) {
 			// Unlike a process stop (SPEC.md §18.3), a port stop escalates on its own.
 			if (await this.signal(pid, facts.startTicks, "SIGKILL")) {
@@ -401,11 +392,13 @@ export class ListeningMonitor {
 	}
 
 	/** Wait out the grace period. True when the process went away in time. */
-	private async waitForExit(pid: number): Promise<boolean> {
+	private async waitForExit(pid: number, startTicks: number): Promise<boolean> {
 		const deadline = Date.now() + this.graceMs;
 		while (Date.now() < deadline) {
 			await new Promise((resolve) => setTimeout(resolve, 50));
-			if (!this.alive(pid)) return true;
+			if (await gone(this.procRoot, pid, startTicks, { zombieIsGone: false })) {
+				return true;
+			}
 		}
 		return false;
 	}
@@ -429,21 +422,6 @@ export class ListeningMonitor {
 				);
 			}
 			await new Promise((resolve) => setTimeout(resolve, 50));
-		}
-	}
-
-	/**
-	 * True while the pid still exists. Signal 0 only checks. A refusal we
-	 * cannot read as "gone" ends the stop, because carrying on would report
-	 * a stop that never happened.
-	 */
-	private alive(pid: number): boolean {
-		try {
-			this.kill(pid, 0 as unknown as NodeJS.Signals);
-			return true;
-		} catch (error) {
-			if (isGone(error)) return false;
-			throw new AgentFailure("STOP_FAILED", "the process could not be signalled");
 		}
 	}
 
