@@ -64,6 +64,11 @@ class FakeQuery {
 		}
 	}
 	readonly sideCalls: { question: string; options: unknown }[] = [];
+	/** The SDK's undeclared in-session rename, as Claude Code answers it. */
+	readonly liveRenames: { title: string; sessionId: string }[] = [];
+	async renameSession(title: string, sessionId: string) {
+		this.liveRenames.push({ title, sessionId });
+	}
 
 	emit(message: Partial<SDKMessage> & { type: string }): void {
 		this.queue.push(message as SDKMessage);
@@ -2458,6 +2463,17 @@ describe("titles", () => {
 		client.send({ type: "rename", title: "  Grade\u0007 the\tquiz " });
 		await vi.waitFor(() => expect(postedTitles.at(-1)).toBe("Grade the quiz"));
 		expect(titles.get(ID)).toBe("Grade the quiz");
+	});
+
+	// A title only appended to the transcript is unknown to the running Claude
+	// Code, whose later summaries push it out of the part the SDK reads.
+	test("a rename tells the running Claude Code too, so its later turns keep the title", async () => {
+		const client = await attach();
+		await vi.waitFor(() => expect(ofType(client, "settings")).toHaveLength(1));
+		const fake = queries[0] as FakeQuery;
+		client.send({ type: "rename", title: "Pelican plans" });
+		await vi.waitFor(() => expect(postedTitles.at(-1)).toBe("Pelican plans"));
+		expect(fake.liveRenames).toEqual([{ title: "Pelican plans", sessionId: ID }]);
 	});
 
 	test("a title of only control characters and spaces is refused to the asker alone", async () => {

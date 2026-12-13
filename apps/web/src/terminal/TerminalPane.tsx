@@ -268,13 +268,24 @@ export function TerminalPane({
 				handlers.current.onExited(terminalId);
 			}
 
+			// The size the connect URL carried, to tell whether it went stale.
+			let connectSize = { cols: term.cols, rows: term.rows };
 			channel.current = openTerminalSocket(
 				`/workspaces/${workspaceId}/terminals/${terminalId}/ws`,
 				{
-					size: () => ({ cols: term.cols, rows: term.rows }),
+					size: () => {
+						connectSize = { cols: term.cols, rows: term.rows };
+						return connectSize;
+					},
 					onOpen: () => {
 						setReconnecting(false);
 						setConnected(true);
+						// A size that settled while the socket connected was dropped
+						// unsent, so say it now if it differs (SPEC.md §9.7).
+						if (!fit()) return;
+						if (term.cols !== connectSize.cols || term.rows !== connectSize.rows) {
+							send({ type: "resize", cols: term.cols, rows: term.rows });
+						}
 					},
 					onClose: () => setConnected(false),
 					onReconnecting: () => setReconnecting(true),

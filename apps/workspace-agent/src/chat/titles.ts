@@ -46,8 +46,15 @@ export class ChatTitle {
 		this.published = undefined;
 	}
 
-	/** Retitle the session and publish the result. */
-	async rename(sessionId: string, raw: string): Promise<void> {
+	/**
+	 * Retitle the session and publish the result. `live` tells a running
+	 * Claude Code too, so the title outlasts its later turns.
+	 */
+	async rename(
+		sessionId: string,
+		raw: string,
+		live?: (title: string) => Promise<void>,
+	): Promise<void> {
 		const title = agentTitleText(raw);
 		if (title === "") throw new Error("A title needs at least one letter or number.");
 		try {
@@ -59,6 +66,8 @@ export class ChatTitle {
 			}
 			throw new Error("The chat could not be renamed. Try again.");
 		}
+		// The transcript has the title already; this only keeps it there.
+		await live?.(title).catch(() => undefined);
 		await this.refresh(sessionId);
 	}
 
@@ -66,8 +75,9 @@ export class ChatTitle {
 	answerRename(
 		sessionId: string,
 		raw: string,
+		live?: (title: string) => Promise<void>,
 	): Promise<Extract<ChatServerEvent, { type: "rename.result" }>> {
-		return this.rename(sessionId, raw).then(
+		return this.rename(sessionId, raw, live).then(
 			() => ({ type: "rename.result", ok: true }),
 			(error: Error) => ({ type: "rename.result", ok: false, message: error.message }),
 		);
