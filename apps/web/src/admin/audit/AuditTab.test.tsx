@@ -597,10 +597,10 @@ test("a refresh that adds events announces them, and one that adds none does not
 	events = [event(7), event(6), event(5)];
 	await refresh();
 	await screen.findByTestId("audit-row-7");
-	expect(region.textContent).toBe("2 new rows");
+	expect(region.textContent).toBe("2 new events");
 
 	await refresh();
-	expect(region.textContent).toBe("2 new rows");
+	expect(region.textContent).toBe("2 new events");
 });
 
 test("an older page is fixed by its cursor and is not refreshed", async () => {

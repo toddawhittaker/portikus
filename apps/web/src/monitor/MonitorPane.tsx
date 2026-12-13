@@ -23,7 +23,7 @@ import {
 import { type FocusEvent, useEffect, useRef, useState } from "react";
 import "./monitor.css";
 import { useRightPaneState } from "../shell/rightPane.js";
-import { SortAnnouncement, sortAnnouncement } from "../table/announce.js";
+import { sortAnnouncement, TableAnnouncement } from "../table/announce.js";
 import { SortHeader } from "../table/SortHeader.js";
 import { FullCommandButton, FullCommandText } from "./FullCommand.js";
 import { formatBytes, formatCpu, formatRate } from "./format.js";
@@ -344,7 +344,7 @@ function Figures({
 			<span role="status" className="sr-only" data-testid="monitor-stop-announce">
 				{announcement}
 			</span>
-			<SortAnnouncement text={sortSpoken} testId="monitor-sort-announce" />
+			<TableAnnouncement text={sortSpoken} testId="monitor-sort-announce" />
 			<table className="pk-monitor-procs" data-testid="monitor-processes">
 				<thead>
 					<tr>

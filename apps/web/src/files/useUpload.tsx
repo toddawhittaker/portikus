@@ -28,11 +28,29 @@ async function runWithLimit<T>(
 	await Promise.all(workers);
 }
 
-/** The control focus was on, if it is still a place focus can go back to. */
-function usableOpener(opener: Element | null): HTMLElement | null {
-	return opener instanceof HTMLElement && opener.isConnected && opener !== document.body
-		? opener
-		: null;
+/**
+ * Puts focus back on the control it was on, if that control still takes it:
+ * a mounted but hidden or disabled element ignores `focus()`. Returns whether
+ * focus landed.
+ */
+function restoreOpener(opener: Element | null): boolean {
+	if (
+		!(opener instanceof HTMLElement) ||
+		!opener.isConnected ||
+		opener === document.body
+	) {
+		return false;
+	}
+	opener.focus();
+	return document.activeElement === opener;
+}
+
+/** Whether focus is on the page body or inside the toast stack, so taking it steals nothing. */
+function focusIsAdrift(): boolean {
+	const active = document.activeElement;
+	return (
+		!active || active === document.body || active.closest(".pk-toast-viewport") !== null
+	);
 }
 
 export function useUpload(
@@ -69,9 +87,19 @@ export function useUpload(
 			} catch (error) {
 				// A clash is the one failure with an obvious next step.
 				if (!replace && isFileExists(error)) {
+					const returnFocus = () => {
+						if (!restoreOpener(opener)) focusRow(joinPath(dir, file.name));
+					};
 					// Choosing Replace answers the question, so the toast goes with it.
 					const dismiss = toast.show({
 						...fileErrorToast(error),
+						// Escape and the close button leave focus on the empty toast stack; a click elsewhere does not.
+						onDismiss: () => {
+							// Radix moves focus to the stack as it closes, so look once that has happened.
+							setTimeout(() => {
+								if (focusIsAdrift()) returnFocus();
+							}, 0);
+						},
 						actions: (
 							<Button
 								size="sm"
@@ -80,9 +108,7 @@ export function useUpload(
 								onClick={() => {
 									dismiss();
 									// The toast held focus and is gone, so focus would fall to the page (SPEC.md section 25.8).
-									const back = usableOpener(opener);
-									if (back) back.focus();
-									else focusRow(joinPath(dir, file.name));
+									returnFocus();
 									void uploadOne(dir, file, true, opener);
 								}}
 							>
@@ -118,7 +144,8 @@ export function useUpload(
 				}
 				accepted.push(file);
 			}
-			// What had focus when the upload began is where it goes back to after a Replace.
+			// What had focus when the upload began (the menu button, or whatever held it
+			// when files were dropped) is where it goes back to; the page body is no place.
 			const opener = document.activeElement;
 			void runWithLimit(accepted, UPLOAD_CONCURRENCY, (file) =>
 				uploadOne(dir, file, false, opener),

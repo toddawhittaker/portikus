@@ -226,7 +226,7 @@ describe("uploading to the file tree", () => {
 		expect(document.activeElement).toBe(opener);
 	});
 
-	/** SPEC.md §25.8: with no control to return to (a drop), focus lands on the replaced file's row. */
+	/** SPEC.md §25.8: when focus was on the page body before the upload, it lands on the replaced file's row. */
 	it("focuses the replaced file's row when nothing held focus", async () => {
 		answerPut = (put) => (put.replace ? json(200, { size: 3, mtimeMs: 0 }) : exists());
 		renderPane();
@@ -239,6 +239,60 @@ describe("uploading to the file tree", () => {
 
 		await waitFor(() => expect(screen.queryByTestId("upload-replace")).toBeNull());
 		expect(document.activeElement).toBe(screen.getByTestId("file-row-README.md"));
+	});
+
+	/** SPEC.md §25.8: a control that is still mounted but takes no focus is not a place to return to. */
+	it("focuses the replaced file's row when the opener no longer takes focus", async () => {
+		answerPut = (put) => (put.replace ? json(200, { size: 3, mtimeMs: 0 }) : exists());
+		renderPane();
+		await screen.findByText("README.md");
+		const opener = screen.getByTestId("files-new") as HTMLButtonElement;
+		opener.focus();
+		pick(file("README.md"));
+
+		const replace = await screen.findByTestId("upload-replace");
+		opener.disabled = true;
+		replace.focus();
+		fireEvent.click(replace);
+
+		await waitFor(() => expect(screen.queryByTestId("upload-replace")).toBeNull());
+		expect(document.activeElement).toBe(screen.getByTestId("file-row-README.md"));
+	});
+
+	/** SPEC.md §25.8: Escape on the toast leaves focus on the empty toast stack, so it goes back to the opener. */
+	it("returns focus to the opener when the toast is dismissed with Escape", async () => {
+		answerPut = () => exists();
+		renderPane();
+		await screen.findByText("README.md");
+		const opener = screen.getByTestId("files-new");
+		opener.focus();
+		pick(file("README.md"));
+
+		const replace = await screen.findByTestId("upload-replace");
+		replace.focus();
+		fireEvent.keyDown(replace, { key: "Escape" });
+
+		await waitFor(() => expect(screen.queryByTestId("upload-replace")).toBeNull());
+		await waitFor(() => expect(document.activeElement).toBe(opener));
+	});
+
+	/** SPEC.md §25.8: dismissing the toast never takes focus from a control the person moved to. */
+	it("leaves focus alone when the toast closes while focus is elsewhere", async () => {
+		answerPut = () => exists();
+		renderPane();
+		await screen.findByText("README.md");
+		const opener = screen.getByTestId("files-new");
+		opener.focus();
+		pick(file("README.md"));
+
+		const replace = await screen.findByTestId("upload-replace");
+		const elsewhere = screen.getByTestId("file-row-README.md");
+		elsewhere.focus();
+		fireEvent.keyDown(replace, { key: "Escape" });
+
+		await waitFor(() => expect(screen.queryByTestId("upload-replace")).toBeNull());
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(document.activeElement).toBe(elsewhere);
 	});
 
 	/** SPEC.md §25.8: a replaced file inside a closed folder has no row, so the tree's tab stop takes focus. */

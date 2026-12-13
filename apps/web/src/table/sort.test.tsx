@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { SortAnnouncement, sortAnnouncement, useAnnouncedSort } from "./announce.js";
+import { sortAnnouncement, TableAnnouncement, useAnnouncedSort } from "./announce.js";
 import { SortHeader } from "./SortHeader.js";
 import { nextSort, type SortState, sortRows, sortText } from "./sort.js";
 
@@ -131,7 +131,7 @@ function AnnouncedTable() {
 					</tr>
 				</thead>
 			</table>
-			<SortAnnouncement text={announcement} testId="announce" />
+			<TableAnnouncement text={announcement} testId="announce" />
 		</>
 	);
 }
