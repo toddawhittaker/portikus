@@ -153,9 +153,9 @@ class ClaudeAgent implements ChatAgent {
 	private reportSkipped = false;
 	private readonly modelList = new ModelList((models) => this.sink.models(models));
 	/**
-	 * The last settings change still running, which the next one waits for. A
-	 * new session starts a fresh one, so a change stuck on the old session
-	 * never holds up the new.
+	 * The last settings change still running, which the next one waits for.
+	 * One queue serves every session, so changes never run at once; the
+	 * timeout lets a stuck change go.
 	 */
 	private settingsQueue: Promise<void> = Promise.resolve();
 	private settings: ClaudeSettings = {
@@ -314,7 +314,6 @@ class ClaudeAgent implements ChatAgent {
 			},
 		});
 		this.session = session;
-		this.settingsQueue = Promise.resolve();
 		this.sideQuestions = sideQuestionOf(session) !== null;
 		this.input = input;
 		this.ended = ended;
