@@ -1,7 +1,8 @@
 import { type Project, slugify } from "@portikus/contracts";
-import { Button, Dialog, DialogRoot, TextField } from "@portikus/ui";
+import { Button, Dialog, DialogRoot } from "@portikus/ui";
 import { useRef, useState } from "react";
 import { DialogError } from "../common/DialogError.js";
+import { ProjectNameField, ProjectNameForm } from "./ProjectNameForm.js";
 import { useDuplicateProject } from "./queries.js";
 
 /** Copy a project into a new folder (SPEC.md §7.3). */
@@ -60,29 +61,9 @@ export function DuplicateDialog({
 					</>
 				}
 			>
-				<form
-					onSubmit={(event) => {
-						event.preventDefault();
-						submit();
-					}}
-				>
-					<TextField
-						id="field-name"
-						data-testid="field-name"
-						label="Name for the copy"
-						value={name}
-						autoFocus
-						autoComplete="off"
-						spellCheck={false}
-						onChange={(event) => setName(event.target.value)}
-						hint={
-							<span data-testid="slug-preview" className="pk-mono-small">
-								{slug === "" ? "~/projects/…" : `~/projects/${slug}`}
-							</span>
-						}
-					/>
-					<button type="submit" className="hidden" tabIndex={-1} aria-hidden="true" />
-				</form>
+				<ProjectNameForm onSubmit={submit}>
+					<ProjectNameField label="Name for the copy" value={name} onChange={setName} />
+				</ProjectNameForm>
 				<DialogError error={duplicate.error} />
 			</Dialog>
 		</DialogRoot>

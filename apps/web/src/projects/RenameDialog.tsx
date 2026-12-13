@@ -1,7 +1,8 @@
 import { type Project, slugify } from "@portikus/contracts";
-import { Button, Dialog, DialogRoot, TextField } from "@portikus/ui";
+import { Button, Dialog, DialogRoot } from "@portikus/ui";
 import { useState } from "react";
 import { DialogError } from "../common/DialogError.js";
+import { ProjectNameField, ProjectNameForm } from "./ProjectNameForm.js";
 import { useRenameProject } from "./queries.js";
 
 /**
@@ -51,32 +52,10 @@ export function RenameDialog({
 					</>
 				}
 			>
-				{/* jscpd:ignore-start -- rename and duplicate share a name field but not their actions. */}
-				<form
-					onSubmit={(event) => {
-						event.preventDefault();
-						submit();
-					}}
-				>
-					<TextField
-						id="field-name"
-						data-testid="field-name"
-						label="Project name"
-						value={name}
-						autoFocus
-						autoComplete="off"
-						spellCheck={false}
-						onChange={(event) => setName(event.target.value)}
-						hint={
-							<span data-testid="slug-preview" className="pk-mono-small">
-								{slug === "" ? "~/projects/…" : `~/projects/${slug}`}
-							</span>
-						}
-					/>
-					<button type="submit" className="hidden" tabIndex={-1} aria-hidden="true" />
-				</form>
+				<ProjectNameForm onSubmit={submit}>
+					<ProjectNameField label="Project name" value={name} onChange={setName} />
+				</ProjectNameForm>
 				<DialogError error={rename.error} />
-				{/* jscpd:ignore-end */}
 			</Dialog>
 		</DialogRoot>
 	);
