@@ -83,13 +83,21 @@ sys.exit(0 if len(rules) == 1 and covered(443) and not covered(5000) and not cov
     ssh_cmd "sudo stat -c '%a %U %G' /etc/portikus/registry/ghcr-ca.key"
   check "the ghcr.io authority may sign only ghcr.io" \
     ssh_cmd "openssl x509 -in /etc/portikus/registry/ghcr-ca.crt -noout -ext nameConstraints | grep -q 'DNS:ghcr.io'"
+  # A snapshot rollback moves the clock past the last status write, so the
+  # check waits for the next one. 150 seconds covers one turn of the
+  # one-minute status timer, its 10-second accuracy and a slow run.
   # shellcheck disable=SC2016  # expanded on the VM
   check "the cache status file is fresh" \
     ssh_cmd 'sudo python3 -c "
-import datetime, json, sys
-s = json.load(open(\"/var/lib/portikus/registry-jobs/status.json\"))
-age = datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(s[\"updatedAt\"].replace(\"Z\", \"+00:00\"))
-sys.exit(0 if s[\"sizeBytes\"] > 0 and s[\"hubUp\"] and age.total_seconds() < 180 else 1)"'
+import datetime, json, sys, time
+def fresh():
+    s = json.load(open(\"/var/lib/portikus/registry-jobs/status.json\"))
+    age = datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(s[\"updatedAt\"].replace(\"Z\", \"+00:00\"))
+    return s[\"sizeBytes\"] > 0 and s[\"hubUp\"] and age.total_seconds() < 180
+deadline = time.monotonic() + 150
+while not fresh() and time.monotonic() < deadline:
+    time.sleep(5)
+sys.exit(0 if fresh() else 1)"'
 
   # A request as the API writes one (RegistryJobRequestFile): as the portikus
   # user, mode 0600, renamed into place.  Waits until the helper removed it.
