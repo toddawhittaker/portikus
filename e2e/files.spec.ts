@@ -333,6 +333,68 @@ test.describe("file tree", () => {
 		);
 	});
 
+	/** SPEC.md §11.2: a folder's menu uploads into that folder. */
+	test("uploading from a folder's menu puts the file in that folder", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		const project = await openProject(page, student.workspaceId, "Folder pick");
+		// An upload does not open the folder, so open it to see the new row.
+		await row(page, "src").click();
+		await expect(row(page, "src/app.ts")).toBeVisible();
+
+		await page.getByTestId("file-menu-src").click();
+		await page.getByTestId("row-upload").click();
+		await page.getByTestId("files-upload-input").setInputFiles({
+			name: "deep.txt",
+			mimeType: "text/plain",
+			buffer: Buffer.from("in src\n"),
+		});
+
+		await expect(row(page, "src/deep.txt")).toBeVisible();
+		expect(
+			await readSeededFile(student.workspaceId, project.slug, "src/deep.txt"),
+		).toBe("in src\n");
+	});
+
+	/** SPEC.md §11.2: files dropped from the desktop land in the folder under them, else the root. */
+	test("dropping files uploads them into the folder or the project root", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		const project = await openProject(page, student.workspaceId, "Dropped");
+		await row(page, "src").click();
+		await expect(row(page, "src/app.ts")).toBeVisible();
+		const transfer = (name: string) =>
+			page.evaluateHandle((fileName) => {
+				const data = new DataTransfer();
+				data.items.add(new File([`${fileName}\n`], fileName, { type: "text/plain" }));
+				return data;
+			}, name);
+
+		const inFolder = await transfer("into-src.txt");
+		const folder = row(page, "src").locator(".pk-tree-row").first();
+		await folder.dispatchEvent("dragenter", { dataTransfer: inFolder });
+		await folder.dispatchEvent("dragover", { dataTransfer: inFolder });
+		await folder.dispatchEvent("drop", { dataTransfer: inFolder });
+		await expect(row(page, "src/into-src.txt")).toBeVisible();
+		expect(
+			await readSeededFile(student.workspaceId, project.slug, "src/into-src.txt"),
+		).toBe("into-src.txt\n");
+
+		const atRoot = await transfer("at-root.txt");
+		const body = page.getByTestId("file-tree-body");
+		await body.dispatchEvent("dragenter", { dataTransfer: atRoot });
+		await body.dispatchEvent("drop", { dataTransfer: atRoot });
+		await expect(row(page, "at-root.txt")).toBeVisible();
+		expect(await readSeededFile(student.workspaceId, project.slug, "at-root.txt")).toBe(
+			"at-root.txt\n",
+		);
+		await expect(body).not.toHaveAttribute("data-upload-root", "true");
+	});
+
 	test("an upload onto an existing name says so and offers to replace", async ({
 		page,
 		context,
