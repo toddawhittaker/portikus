@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
+import WebSocket from "ws";
 import { type FakeAgent, startFakeAgent } from "./index.js";
 
 /** `reset` is what lets every API suite start on an agent as new (STACK.md section 13). */
@@ -47,4 +48,39 @@ test("reset forgets what a test seeded, recorded and switched, and keeps the age
 		headers: { authorization: `Bearer ${TOKEN}` },
 	});
 	expect(health.status).toBe(200);
+});
+
+test("reset forgets a chat's received messages, so a later test starts on a chat as new", async () => {
+	const id = "550e8400-e29b-41d4-a716-4466554400f5";
+	const base = `http://127.0.0.1:${agent.port}`;
+	const created = await fetch(`${base}/terminals`, {
+		method: "POST",
+		headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+		body: JSON.stringify({
+			id,
+			cwd: "/home/student",
+			theme: "dark",
+			timezone: "UTC",
+			agent: "claude",
+			kind: "chat",
+		}),
+	});
+	expect(created.ok).toBe(true);
+	const ws = new WebSocket(`ws://127.0.0.1:${agent.port}/terminals/${id}/chat`, {
+		headers: { authorization: `Bearer ${TOKEN}` },
+	});
+	await new Promise((resolve) => ws.once("open", resolve));
+	ws.send(JSON.stringify({ type: "send", text: "hello", attachments: [] }));
+	const received = async () =>
+		(
+			(await (await fetch(`${base}/__test/chats/${id}/received`)).json()) as {
+				received: string[];
+			}
+		).received;
+	await expect.poll(async () => (await received()).length).toBe(1);
+	ws.close();
+
+	agent.reset();
+
+	expect(await received()).toEqual([]);
 });

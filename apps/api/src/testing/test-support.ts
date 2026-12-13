@@ -198,6 +198,9 @@ export function useApiWorld(options: ApiWorldOptions = {}): ApiWorld {
 		if (!testDb) return;
 		await testDb.truncate();
 		agent?.reset();
+		// A `server: false` test that forgets to assign `world.app` meets the
+		// error from `part`, not the last test's closed server.
+		app = undefined;
 		if (options.server === false) return;
 		const config =
 			typeof options.config === "function" ? options.config() : options.config;
@@ -213,7 +216,10 @@ export function useApiWorld(options: ApiWorldOptions = {}): ApiWorld {
 		app = server;
 		await server.ready();
 		return async () => {
-			await app?.close();
+			// A test may swap `world.app` for its own; close both so a swap
+			// that threw midway leaks nothing.
+			await server.close();
+			if (app && app !== server) await app.close();
 		};
 	});
 

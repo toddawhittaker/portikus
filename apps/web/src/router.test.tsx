@@ -12,7 +12,10 @@ import {
 	WORKSPACE,
 } from "./test-utils.js";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+	vi.unstubAllGlobals();
+	FakeWebSocket.reset();
+});
 
 test("signed out, the front page offers the institution sign-in", async () => {
 	stubFetch((url) => {
@@ -336,7 +339,7 @@ function stubMissingWorkspace(role: "student" | "administrator" = "student") {
 		}
 		throw new Error(`unexpected request: ${url}`);
 	});
-	FakeWebSocket.last = null;
+	FakeWebSocket.reset();
 	vi.stubGlobal("WebSocket", FakeWebSocket);
 }
 

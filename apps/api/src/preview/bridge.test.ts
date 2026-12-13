@@ -657,7 +657,7 @@ describe("an owner's preview relay", () => {
 				await bridge.relay({ ...owner("s6", target), viewer: "helper" }),
 			),
 		);
-		await sleep(TICK_MS * 1.1);
+		await sleep(TICK_MS * 1.5);
 		await until(() => batches.length > 0);
 		const all = batches.find((batch) => batch.length === 6);
 		expect(all).toBeDefined();
@@ -672,7 +672,8 @@ describe("an owner's preview relay", () => {
 			]),
 		);
 		const started = batches.length;
-		await sleep(TICK_MS * 1.5);
+		// Past the next tick but well short of the one after it.
+		await sleep(TICK_MS * 1.4);
 		expect(batches.length - started).toBeLessThanOrEqual(1);
 	});
 
