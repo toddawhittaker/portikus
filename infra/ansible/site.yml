@@ -220,6 +220,12 @@
     # by commas or spaces.  LDAP does not go through the egress proxy.
     portikus_ldap_ip_allow: >-
       {{ lookup('env', 'PORTIKUS_LDAP_IP_ALLOW') | replace(',', ' ') | split | select | list }}
+    # The Go release Dex and Caddy are built with, so their standard
+    # library is current whatever their go.mod asks for (docs/SPEC.md
+    # section 24.12). It must be at least the go line of Dex's go.mod
+    # (go 1.27.0 at v2.46.1); with auto, Go would pick the oldest release
+    # Caddy's go.mod allows, whose standard library Trivy flags.
+    go_toolchain: go1.27.5
     # Dex is built from source at this upstream commit (docs/adr/0023).
     # Bump both together, after reading the upstream release notes.
     dex_version: v2.46.1

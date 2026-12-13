@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Reports hand-pinned components that are behind upstream (SPEC.md section 24).
 # Dependabot covers GitHub Actions and npm only, so the Caddy, xcaddy and
-# caddy-dns pins, Dex and the distrobuilder commit in the Ansible play, the
-# Debian image URL in the OpenTofu module, the Go toolchain pins in the dex and
-# caddy role defaults (under roles/ next to SITE_YML), and the bundled Node in
-# the package build script are checked here. It only reports; it never edits a pin.
+# caddy-dns pins, Dex, the Go toolchain and the distrobuilder commit in the
+# Ansible play, the Debian image URL in the OpenTofu module, and the bundled
+# Node in the package build script are checked here. It only reports; it never edits a pin.
 #
 # Usage:
 #   pinned-versions.sh pins   SITE_YML VARIABLES_TF BUILD_DEB       print each pin as a tab-separated line
@@ -20,31 +19,27 @@ die() {
 
 # One line per pin: kind, name, module ("-" unless a plugin), current version.
 pins() {
-  local site=$1 variables=$2 build_deb=$3 caddy xcaddy image dex distrobuilder node roles go_dex go_caddy
-  roles="$(dirname "$site")/roles"
+  local site=$1 variables=$2 build_deb=$3 caddy xcaddy image dex distrobuilder node go
   caddy="$(sed -nE 's/^ *caddy_version: *([^ #]+).*/\1/p' "$site")"
   xcaddy="$(sed -nE 's/^ *caddy_xcaddy_version: *([^ #]+).*/\1/p' "$site")"
   image="$(sed -nE 's#.*cloud\.debian\.org/images/cloud/trixie/([0-9]{8}-[0-9]+)/.*#\1#p' "$variables")"
   dex="$(sed -nE 's/^ *dex_version: *([^ #]+).*/\1/p' "$site")"
   distrobuilder="$(sed -nE 's/^ *image_builder_distrobuilder_commit: *"?([0-9a-f]{40})"?.*/\1/p' "$site")"
-  go_dex="$(sed -nE 's/^dex_go_toolchain: *(go[0-9.]+).*/\1/p' "$roles/dex/defaults/main.yml" 2>/dev/null || true)"
-  go_caddy="$(sed -nE 's/^caddy_go_toolchain: *(go[0-9.]+).*/\1/p' "$roles/caddy/defaults/main.yml" 2>/dev/null || true)"
+  go="$(sed -nE 's/^ *go_toolchain: *(go[0-9.]+).*/\1/p' "$site")"
   node="$(sed -nE 's/^NODE_VERSION="([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' "$build_deb")"
   [[ -n "$caddy" ]] || die "no caddy_version in $site"
   [[ -n "$xcaddy" ]] || die "no caddy_xcaddy_version in $site"
   [[ -n "$image" ]] || die "no dated Debian image URL in $variables"
   [[ -n "$dex" ]] || die "no dex_version in $site"
   [[ -n "$distrobuilder" ]] || die "no image_builder_distrobuilder_commit in $site"
-  [[ -n "$go_dex" ]] || die "no dex_go_toolchain in $roles/dex/defaults/main.yml"
-  [[ -n "$go_caddy" ]] || die "no caddy_go_toolchain in $roles/caddy/defaults/main.yml"
+  [[ -n "$go" ]] || die "no go_toolchain in $site"
   [[ -n "$node" ]] || die "no NODE_VERSION in $build_deb"
   printf 'caddy\tcaddy\t-\t%s\n' "$caddy"
   printf 'xcaddy\txcaddy\t-\t%s\n' "$xcaddy"
   sed -nE 's/^ *- \{ name: ([^ ,]+), module: ([^ ,]+), version: ([^ ,}]+) \}.*/plugin\t\1\t\2\t\3/p' "$site"
   printf 'image\tdebian\t-\t%s\n' "$image"
   printf 'dex\tdex\t-\t%s\n' "$dex"
-  printf 'go\tdex\t-\t%s\n' "$go_dex"
-  printf 'go\tcaddy\t-\t%s\n' "$go_caddy"
+  printf 'go\tgo\t-\t%s\n' "$go"
   printf 'node\tnode\t-\t%s\n' "$node"
   printf 'distrobuilder\tdistrobuilder\t-\t%s\n' "$distrobuilder"
 }
@@ -164,9 +159,9 @@ report() {
         ;;
       go)
         latest="$(latest_go "$current" "$dir/go.json")"
-        where="\`${name}_go_toolchain\` in \`infra/ansible/roles/$name/defaults/main.yml\`"
+        where="\`go_toolchain\` in \`infra/ansible/site.yml\`"
         link="https://go.dev/doc/devel/release#$latest"
-        name="Go for the ${name^} build"
+        name="Go for the Dex and Caddy builds"
         ;;
       node)
         latest="$(latest_node "${current%%.*}" "$dir/node.json")"

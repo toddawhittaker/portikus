@@ -489,14 +489,14 @@ jobs:
       DEX_DIR: /tmp/dex
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      # The Go release is the dex role's, so CI builds what the VM builds.
+      # The Go release is the play's, so CI builds what the VM builds.
       - name: Read the pinned Dex version, commit and Go release
         id: pin
         run: |
           set -euo pipefail
           version=$(infra/scripts/site-var.sh dex_version)
           commit=$(infra/scripts/site-var.sh dex_commit)
-          go=$(sed -n 's/^dex_go_toolchain: *\(go[0-9.]*\)$/\1/p' infra/ansible/roles/dex/defaults/main.yml)
+          go=$(infra/scripts/site-var.sh go_toolchain)
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]] && [[ "$go" =~ ^go[0-9.]+$ ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
@@ -816,10 +816,10 @@ jobs:
         id: caddy-version
         if: needs.changes.outputs.infra == 'true'
         run: |
-          version=$(sed -n 's/^ *caddy_version: v//p' infra/ansible/site.yml)
-          test -n "$version"
-          sha512=$(sed -n 's/^ *caddy_tarball_sha512: "\(.*\)"/\1/p' infra/ansible/site.yml)
-          test -n "$sha512"
+          set -euo pipefail
+          version=$(infra/scripts/site-var.sh caddy_version)
+          version=${version#v}
+          sha512=$(infra/scripts/site-var.sh caddy_tarball_sha512)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "sha512=$sha512" >> "$GITHUB_OUTPUT"
       - name: Cache Caddy
