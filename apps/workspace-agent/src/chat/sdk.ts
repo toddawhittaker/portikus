@@ -88,6 +88,7 @@ export function sideQuestionOf(session: Query): SideQuestion | null {
 export function liveRenameOf(
 	session: Query,
 ): ((title: string, sessionId: string) => Promise<void>) | null {
+	// Checked against @anthropic-ai/claude-agent-sdk 0.3.332.
 	const rename = (session as unknown as { renameSession?: unknown }).renameSession;
 	if (typeof rename !== "function") return null;
 	return async (title, sessionId) => {

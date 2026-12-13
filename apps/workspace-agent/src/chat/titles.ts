@@ -66,8 +66,9 @@ export class ChatTitle {
 			}
 			throw new Error("The chat could not be renamed. Try again.");
 		}
-		// The transcript has the title already; this only keeps it there.
-		await live?.(title).catch(() => undefined);
+		// The transcript has the title already; this only keeps it there, so a
+		// hung or failing Claude Code must not hold up the title.
+		void live?.(title).catch(() => undefined);
 		await this.refresh(sessionId);
 	}
 

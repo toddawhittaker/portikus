@@ -300,12 +300,12 @@ export function TerminalPane({
 					},
 					onOutput: (bytes) => term.write(bytes),
 					// The size in the connect URL is measured before the pane's box
-					// has settled, and a correction sent in the meantime is lost:
-					// this socket was not open yet, or the workspace agent had not
-					// yet started the PTY. Output means both are ready, so say the
-					// size again. Without this tmux keeps repainting a taller
-					// screen than xterm.js has, which scrolls the shell prompt out
-					// of view and leaves a blank pane (SPEC.md §9.7).
+					// has settled. A correction sent before this socket opened is
+					// resent on open, but one can still be lost if the workspace
+					// agent had not yet started the PTY. Output means it has, so
+					// say the size again. Without this tmux keeps repainting a
+					// taller screen than xterm.js has, which scrolls the shell
+					// prompt out of view and leaves a blank pane (SPEC.md §9.7).
 					onFirstOutput: () => {
 						sendSize();
 						// A line the browser queued for this terminal (Run now, SPEC.md
