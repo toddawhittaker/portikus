@@ -39,11 +39,10 @@ if ssh_cmd sudo -n incus image info portikus --project portikus >/dev/null 2>&1;
     ssh_cmd "sudo -n incus exec ${WS_NAME} --project ${PROJECT} -- su -l student -c '${escaped}'"
   }
 
-  # Give the container a moment to finish booting.
-  sleep 5
-
-  # 12. systemd is running with no failed units
-  check "systemd is-system-running"             ws_exec systemctl is-system-running
+  # 12. systemd is running with no failed units. --wait blocks until boot
+  # has finished, so a slow start reads "running", not "starting"; the
+  # timeout keeps a hung boot from stalling the run.
+  check "systemd is-system-running"             ws_exec timeout 120 systemctl is-system-running --wait
   check_zero_lines "no failed systemd units"    ws_exec systemctl --failed --no-legend --no-pager
 
   # 13. /home/student is owned by student and contains projects/
