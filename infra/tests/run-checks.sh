@@ -101,6 +101,7 @@ run_group() {
       check bash infra/tests/admin-signin-remote-test.sh
       check bash infra/tests/ssh-host-key-test.sh
       check bash infra/tests/sign-in-trial-test.sh
+      check bash infra/tests/sign-in-throttle-gate-test.sh
       check bash infra/tests/oidc-mock-place-test.sh
       check bash infra/tests/load-test-override-test.sh
       check bash infra/tests/deploy-app-test.sh

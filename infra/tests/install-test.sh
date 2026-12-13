@@ -40,7 +40,10 @@
 #      the key, rsync the set back in, show that a forged set is listed as
 #      not verified and refused, `portikus restore`, and check that the
 #      users, the Dex accounts and the workspace's files, with their owners
-#      and modes, are back, and the worker's database role again;
+#      and modes, are back, and the worker's database role again; with
+#      KEEP_VM=1, trust the mock LMS again and remove the rehearsal's
+#      workspace, so the kept VM passes a full smoke run with the sign-in
+#      file this prints;
 #  12. destroy the VM.
 #
 # Usage: install-test.sh   (through `make install-test`)
@@ -152,6 +155,7 @@ finish() {
   fi
   if [ -n "${KEEP_VM:-}" ]; then
     echo "KEEP_VM is set: the rehearsal VM stays at ${IP:-<no address>}; remove it with make rehearsal-destroy."
+    [ ! -s "${LOGS}/admin-signin" ] || echo "Its Dex sign-in file: ${LOGS}/admin-signin"
   else
     step "destroy the rehearsal VM" destroy_vm || rc=1
     set +e
@@ -951,6 +955,17 @@ check_restored() {
     --password-file /root/portikus-install-test/old-password --totp-file /root/portikus-install-test/old-totp"
 }
 
+# The restore brings back the old server's Dex password and second factor,
+# so the old sign-in file is the one that works from here on, both for the
+# later rehearsal sign-ins on the VM and for a smoke run on a kept VM.
+use_restored_signin() {
+  cp "${LOGS}/admin-signin-old" "${LOGS}/admin-signin"
+  sed -n 3p "${LOGS}/admin-signin" \
+    | vm_stdin "sudo sh -c 'umask 077; cat >/root/portikus-install-test/totp'"
+}
+
+remove_seed() { rehearse remove-seed --expect /tmp/seed.json; }
+
 trap finish EXIT
 echo "Install test on ${REHEARSAL_NAME}. Logs: ${LOGS}"
 step "check this host is ready" preflight
@@ -1019,4 +1034,10 @@ step "rebuild: rsync the set back onto the server" copy_in
 step "rebuild: a forged set is shown not verified and refused" forged_set
 step "rebuild: portikus restore" restore_server
 step "rebuild: users, Dex accounts, files and modes are back" check_restored
+step "rebuild: the restored administrator's sign-in file" use_restored_signin
 step "rebuild: the worker's database role after the restore" worker_db_role
+if [ -n "${KEEP_VM:-}" ]; then
+  # A kept VM must pass a full smoke run as it is (docs/WORKFLOW.md).
+  step "rebuild: trust the mock LMS on the VM again (lti-mock-register)" register_mock_lms
+  step "rebuild: remove the backup rehearsal's workspace" remove_seed
+fi
