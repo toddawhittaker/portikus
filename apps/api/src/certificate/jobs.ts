@@ -10,9 +10,7 @@ import {
 import type { Database } from "@portikus/db";
 import type { Kysely } from "kysely";
 import { recordAuditOnce } from "../audit-once.js";
-import { fileTime, listDir, readJson } from "../job-files.js";
-
-const REQUEST_FILE = /^request-([0-9a-f-]{36})\.json$/;
+import { fileTime, listDir, queuedRequests, readJson } from "../job-files.js";
 
 /** The request file's body is never read back: it may hold secrets. Only its name and age are used. */
 export function queuedView(
@@ -61,13 +59,8 @@ export function auditSummary(settings: AnySettings | null) {
 }
 
 export async function queuedJobs(dir: string): Promise<CertificateJobView[]> {
-	const jobs: CertificateJobView[] = [];
-	for (const name of await listDir(dir)) {
-		const match = REQUEST_FILE.exec(name);
-		if (!match?.[1] || !CertificateJobId.safeParse(match[1]).success) continue;
-		jobs.push(queuedView(match[1], await fileTime(join(dir, name)), null));
-	}
-	return jobs;
+	const queued = await queuedRequests(dir, CertificateJobId);
+	return queued.map(({ id, requestedAt }) => queuedView(id, requestedAt, null));
 }
 
 export async function readJob(

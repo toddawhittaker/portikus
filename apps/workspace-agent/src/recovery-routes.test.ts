@@ -170,6 +170,16 @@ test("an unknown project is 404", async () => {
 	expect(response.json().error.code).toBe("PROJECT_NOT_FOUND");
 });
 
+test("a plain file under ~/projects is not a project", async () => {
+	await writeFile(join(homeDir, "projects", "plain"), "not a folder");
+	const response = await create(
+		{ projectId: randomUUID(), pointId: randomUUID() },
+		"plain",
+	);
+	expect(response.statusCode).toBe(404);
+	expect(response.json().error.code).toBe("PROJECT_NOT_FOUND");
+});
+
 test("a full recovery volume is STORAGE_FULL and leaves no partial file", async () => {
 	const projectId = randomUUID();
 	failNextPartial.on = true;

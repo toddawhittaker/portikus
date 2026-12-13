@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
 	CERTIFICATE_EXPIRY_WARNING_DAYS,
@@ -8,6 +7,7 @@ import {
 import type { Database } from "@portikus/db";
 import { errorMessage, type Logger } from "@portikus/observability";
 import type { Kysely } from "kysely";
+import { readJson } from "../job-files.js";
 import { notifyOnce } from "../notifications/notify-once.js";
 import { startTicker } from "../ticker.js";
 import { allJobs, noteFinished } from "./jobs.js";
@@ -21,14 +21,7 @@ export function certificateStatusDirOf(jobsDir: string): string {
 export async function readCertificateStatus(
 	statusDir: string,
 ): Promise<CertificateStatusFile | null> {
-	try {
-		const parsed = CertificateStatusFile.safeParse(
-			JSON.parse(await readFile(join(statusDir, "status.json"), "utf8")),
-		);
-		return parsed.success ? parsed.data : null;
-	} catch {
-		return null;
-	}
+	return readJson(join(statusDir, "status.json"), CertificateStatusFile);
 }
 
 /** One certificate is its name and expiry: a renewal makes a new one. */

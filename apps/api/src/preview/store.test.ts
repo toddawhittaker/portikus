@@ -9,6 +9,7 @@ import {
 } from "@portikus/db/testing";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import {
+	clearPreviewLookups,
 	createGrant,
 	createPreviewLookupCache,
 	createPreviewSession,
@@ -183,7 +184,7 @@ dbDescribe("createPreviewLookupCache", () => {
 		expect((await cache.get(b.token)).user?.id).toBe(b.user);
 		expect((await cache.get(a.token)).user?.id).toBe(a.user);
 		expect(cache.size).toBe(2);
-		cache.clear();
+		clearPreviewLookups();
 		expect(cache.size).toBe(0);
 	});
 
@@ -191,9 +192,20 @@ dbDescribe("createPreviewLookupCache", () => {
 		const { token } = await world();
 		const cache = createPreviewLookupCache(testDb.db, PRESENCE);
 		const pending = cache.get(token);
-		cache.clear();
+		clearPreviewLookups();
 		expect((await pending).user).not.toBeNull();
 		expect(cache.size).toBe(0);
+	});
+
+	test("a closed cache holds nothing and is no longer cleared with the rest", async () => {
+		const { token } = await world();
+		const cache = createPreviewLookupCache(testDb.db, PRESENCE);
+		await cache.get(token);
+		cache.close();
+		expect(cache.size).toBe(0);
+		await cache.get(token);
+		clearPreviewLookups();
+		expect(cache.size).toBe(1);
 	});
 
 	test("drops expired entries as it adds new ones", async () => {

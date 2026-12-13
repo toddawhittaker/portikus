@@ -613,6 +613,14 @@ describe("route", () => {
 		expect((await socket.closed).code).toBe(CloseCode.NOT_FOUND);
 	});
 
+	test("a plain file under ~/projects is NOT_FOUND", async () => {
+		await start();
+		await writeFile(join(homeDir, "projects", "plain"), "not a folder");
+		const socket = await open("plain", "python");
+		const closed = await socket.closed;
+		expect(closed.code).toBe(CloseCode.NOT_FOUND);
+	});
+
 	test("shutting the agent down stops every server", async () => {
 		await start();
 		const { socket } = await ready("alpha", "python");

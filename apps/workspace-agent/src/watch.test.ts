@@ -3,15 +3,27 @@
  * (SPEC.md §11.4, §25.1).
  */
 import { EventEmitter } from "node:events";
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import {
+	chmod,
+	mkdir,
+	mkdtemp,
+	realpath,
+	rm,
+	symlink,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FS_EVENT_BATCH_MS, type FsEvent } from "@portikus/contracts";
+import {
+	type BrowserOpenRequest,
+	FS_EVENT_BATCH_MS,
+	type FsEvent,
+} from "@portikus/contracts";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FSWatcher } from "chokidar";
 import type { FastifyBaseLogger } from "fastify";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { ProjectWatchers, WatchLimitedError } from "./watch.js";
+import { ProjectWatchers, type WatchFrame, WatchLimitedError } from "./watch.js";
 
 /** When set, the next watch() returns this instead of a real watcher. */
 let nextWatcher: FSWatcher | null = null;
@@ -48,8 +60,8 @@ afterEach(async () => {
 });
 
 /** Collect frames from a subscription, remembering how to unsubscribe. */
-async function listen(): Promise<(FsEvent | null)[]> {
-	const frames: (FsEvent | null)[] = [];
+async function listen(): Promise<(WatchFrame | null)[]> {
+	const frames: (WatchFrame | null)[] = [];
 	stops.push(
 		await watchers.subscribe(homeDir, "demo", (event) => {
 			frames.push(event);
@@ -59,8 +71,8 @@ async function listen(): Promise<(FsEvent | null)[]> {
 }
 
 /** The change frames only, for the tests that do not care about failure. */
-function events(frames: (FsEvent | null)[]): FsEvent[] {
-	return frames.filter((frame): frame is FsEvent => frame !== null);
+function events(frames: (WatchFrame | null)[]): FsEvent[] {
+	return frames.filter((frame): frame is FsEvent => frame?.type === "fs");
 }
 
 test("a written file arrives as one frame with its relative path", async () => {
@@ -154,7 +166,7 @@ test("changes under node_modules produce nothing", async () => {
 test("with hidden files shown, a change directly inside node_modules arrives", async () => {
 	await mkdir(join(project, "node_modules", "left-pad", "lib"), { recursive: true });
 	await mkdir(join(project, "src"));
-	const frames: (FsEvent | null)[] = [];
+	const frames: (WatchFrame | null)[] = [];
 	stops.push(
 		await watchers.subscribe(homeDir, "demo", (event) => frames.push(event), {
 			hidden: true,
@@ -192,9 +204,25 @@ test("the hidden-files watcher runs only while someone asks for it", async () =>
 	expect(watchers.size()).toBe(0);
 });
 
+test("a browser-open frame reaches the project's subscribers, and needs one", async () => {
+	const frame: BrowserOpenRequest = {
+		type: "browser.open.request",
+		requestId: "11111111-1111-4111-8111-111111111111",
+		workspaceId: "00000000-0000-0000-0000-000000000000",
+		url: "https://example.com/",
+		brokerClass: "external",
+		requestedAt: new Date().toISOString(),
+	};
+	const root = await realpath(project);
+	expect(watchers.publish(root, frame)).toBe(false);
+	const frames = await listen();
+	expect(watchers.publish(root, frame)).toBe(true);
+	expect(frames).toEqual([frame]);
+});
+
 test("two subscribers share one watcher, which closes when both leave", async () => {
-	const first: (FsEvent | null)[] = [];
-	const second: (FsEvent | null)[] = [];
+	const first: (WatchFrame | null)[] = [];
+	const second: (WatchFrame | null)[] = [];
 	const stopFirst = await watchers.subscribe(homeDir, "demo", (event) => {
 		first.push(event);
 	});
@@ -224,6 +252,14 @@ test("a missing project is rejected", async () => {
 	await expect(watchers.subscribe(homeDir, "nope", () => {})).rejects.toThrow(
 		/no such project/,
 	);
+});
+
+test("a plain file under ~/projects is not a project", async () => {
+	await mkdir(join(homeDir, "projects"), { recursive: true });
+	await writeFile(join(homeDir, "projects", "plain"), "not a folder");
+	await expect(watchers.subscribe(homeDir, "plain", () => {})).rejects.toMatchObject({
+		code: "PROJECT_NOT_FOUND",
+	});
 });
 
 test("changes through a symlink that leaves the project produce nothing", async () => {

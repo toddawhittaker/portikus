@@ -9,14 +9,8 @@ import { agentClientFor } from "../agent-client.js";
 import type { ServerDeps } from "../deps.js";
 import { TerminalParam } from "../http.js";
 import { pipeMessages } from "../workspaces/message-pipe.js";
-import {
-	createPendingWork,
-	dropPresence,
-	openPresence,
-	PRESENCE_INTERVAL_MS,
-	touchPresence,
-	workspaceUpgradeGuard,
-} from "../workspaces/presence.js";
+import { createPendingWork, workspaceUpgradeGuard } from "../workspaces/presence.js";
+import { holdPresence, type PresenceHold } from "../workspaces/presence-hold.js";
 import { createSocketSlots } from "../workspaces/socket-slots.js";
 import { terminalSockets } from "../workspaces/terminal-sockets.js";
 
@@ -101,32 +95,21 @@ export function registerChatSocket(
 				chatAttachments.release(terminalId);
 			};
 
-			const connectionId = crypto.randomUUID();
+			let presence: PresenceHold;
 			try {
-				await openPresence(db, workspaceId, connectionId);
+				presence = await holdPresence(db, workspaceId, request.log);
 			} catch (error) {
 				release();
 				throw error;
 			}
-			const dropOwnPresence = () =>
-				dropPresence(db, connectionId).catch((error) => {
-					request.log.error(
-						{ err: error, connectionId },
-						"failed to delete workspace connection",
-					);
-				});
 
 			if (socket.readyState !== socket.OPEN) {
 				// The browser gave up while we were writing presence.
 				release();
-				track(dropOwnPresence());
+				track(presence.release());
 				socket.resume();
 				return;
 			}
-
-			const presenceTimer = setInterval(() => {
-				void touchPresence(db, connectionId).catch(() => {});
-			}, PRESENCE_INTERVAL_MS);
 
 			track(
 				pipeMessages({
@@ -144,9 +127,8 @@ export function registerChatSocket(
 					oversizedFrame: { code: 1009, reason: "frame too large" },
 					failureMessage: "chat agent socket failed",
 				}).finally(() => {
-					clearInterval(presenceTimer);
 					release();
-					track(dropOwnPresence());
+					track(presence.release());
 				}),
 			);
 			socket.resume();

@@ -76,3 +76,22 @@ export function sideQuestionOf(session: Query): SideQuestion | null {
 		return { response };
 	};
 }
+
+/**
+ * The SDK's `Query.renameSession`, which tells the running Claude Code the
+ * student's own title, but which the SDK does not declare. A title only
+ * appended to the transcript is not known to the running Claude Code, which
+ * keeps appending its own summary; once a turn adds more than the 64 KB that
+ * `getSessionInfo` reads from the end, the summary shows through. Null when
+ * this SDK has no such method.
+ */
+export function liveRenameOf(
+	session: Query,
+): ((title: string, sessionId: string) => Promise<void>) | null {
+	// Checked against @anthropic-ai/claude-agent-sdk 0.3.332.
+	const rename = (session as unknown as { renameSession?: unknown }).renameSession;
+	if (typeof rename !== "function") return null;
+	return async (title, sessionId) => {
+		await rename.call(session, title, sessionId);
+	};
+}

@@ -11,8 +11,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CERTIFICATE_JOB_STALE_MS, IMAGE_JOB_STALE_MS } from "@portikus/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { allJobs as alertJobs } from "./alerts/jobs.js";
 import { allJobs as certificateJobs } from "./certificate/jobs.js";
 import { currentJob, removeStaleRequests, writeRequestFile } from "./job-files.js";
+import { allSiteJobs } from "./site/jobs.js";
 
 let dir: string;
 
@@ -199,5 +201,33 @@ describe("removeStaleRequests", () => {
 		await expect(
 			removeStaleRequests(dir, [queued("gone", old)], IMAGE_JOB_STALE_MS),
 		).resolves.toBeUndefined();
+	});
+});
+
+describe("the queued-job listings", () => {
+	const ID = "0b5d1f0e-8f2a-4c37-9f43-0a1b2c3d4e5f";
+	const listers = {
+		certificate: (d: string) => certificateJobs(d),
+		site: (d: string) => allSiteJobs(d),
+		alerts: (d: string) => alertJobs(d),
+	};
+
+	for (const [name, list] of Object.entries(listers)) {
+		test(`${name}: a waiting request is queued at its file time, and its body is never read`, async () => {
+			await writeFile(join(dir, `request-${ID}.json`), "not even JSON");
+			await writeFile(join(dir, `.request-${ID}.tmp`), "{}");
+			await writeFile(join(dir, "request-not-an-id.json"), "{}");
+			await writeFile(join(dir, `request-${ID}.json.bak`), "{}");
+			const mtime = (await stat(join(dir, `request-${ID}.json`))).mtime.toISOString();
+			const jobs = await list(dir);
+			expect(jobs).toHaveLength(1);
+			expect(jobs[0]).toMatchObject({ id: ID, state: "queued", requestedAt: mtime });
+		});
+	}
+
+	test("a missing directory lists nothing", async () => {
+		for (const list of Object.values(listers)) {
+			expect(await list(join(dir, "absent"))).toEqual([]);
+		}
 	});
 });

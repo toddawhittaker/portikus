@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import {
 	escapeHtml,
 	parseOr400,
+	requireDirOr404,
 	sendError,
 	sendNoStoreError,
 	UuidParam,
@@ -74,4 +75,23 @@ test("escapeHtml escapes the five HTML-significant characters", () => {
 	expect(escapeHtml(`<a href="x">Tom & Jerry's</a>`)).toBe(
 		"&lt;a href=&quot;x&quot;&gt;Tom &amp; Jerry&#39;s&lt;/a&gt;",
 	);
+});
+
+test("requireDirOr404 answers 404 only while the path is unset", async () => {
+	const server = Fastify();
+	for (const [url, dir] of [
+		["/set", "/var/lib/portikus/jobs"],
+		["/unset", undefined],
+	] as const) {
+		server.get(url, (_request, reply) => {
+			if (!requireDirOr404(dir, reply)) return;
+			return reply.send({ dir });
+		});
+	}
+	expect((await server.inject({ url: "/set" })).json()).toEqual({
+		dir: "/var/lib/portikus/jobs",
+	});
+	const off = await server.inject({ url: "/unset" });
+	expect(off.statusCode).toBe(404);
+	expect(off.json()).toEqual({ code: "NOT_FOUND", message: "Not found." });
 });

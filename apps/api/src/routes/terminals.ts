@@ -37,12 +37,8 @@ import {
 	launcherFields,
 	refuseInstitutionalKey,
 } from "../workspaces/launcher-env.js";
-import {
-	createPendingWork,
-	dropPresence,
-	openPresence,
-	workspaceUpgradeGuard,
-} from "../workspaces/presence.js";
+import { createPendingWork, workspaceUpgradeGuard } from "../workspaces/presence.js";
+import { holdPresence, type PresenceHold } from "../workspaces/presence-hold.js";
 import { makeRecoveryPoint } from "../workspaces/recovery-points.js";
 import { pipeTerminal } from "../workspaces/terminal-pipe.js";
 import { terminalSockets } from "../workspaces/terminal-sockets.js";
@@ -717,9 +713,9 @@ export function registerTerminalRoutes(
 				return;
 			}
 
-			const connectionId = crypto.randomUUID();
+			let presence: PresenceHold;
 			try {
-				await openPresence(db, workspaceId, connectionId);
+				presence = await holdPresence(db, workspaceId, request.log);
 			} catch (error) {
 				terminalSockets.release(userId);
 				throw error;
@@ -728,14 +724,7 @@ export function registerTerminalRoutes(
 			if (socket.readyState !== socket.OPEN) {
 				// The browser gave up while we were writing presence.
 				terminalSockets.release(userId);
-				track(
-					dropPresence(db, connectionId).catch((error) => {
-						request.log.error(
-							{ err: error, connectionId },
-							"failed to delete workspace connection",
-						);
-					}),
-				);
+				track(presence.release());
 				socket.resume();
 				return;
 			}
@@ -747,12 +736,15 @@ export function registerTerminalRoutes(
 					agent,
 					workspaceId,
 					terminalId,
-					connectionId,
+					connectionId: presence.connectionId,
 					log: request.log,
 					sessionToken: request.sessionToken,
 					cols: size.cols,
 					rows: size.rows,
-				}).finally(() => terminalSockets.release(userId)),
+				}).finally(() => {
+					terminalSockets.release(userId);
+					track(presence.release());
+				}),
 			);
 			socket.resume();
 		},

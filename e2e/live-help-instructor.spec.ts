@@ -159,9 +159,14 @@ async function openSession(setup: Setup): Promise<Locator> {
 	await expect(table).toContainText("Live Work");
 	await expect(table).toContainText("Viewing only");
 	await expectNoViolationsInBothThemes(page);
-	await table
-		.getByRole("link", { name: "Open live help with Ada Student on Live Work" })
-		.click();
+	// The selected request's primary button is found by role and name, with the shared button's border.
+	const join = page
+		.getByTestId("live-detail")
+		.getByRole("link", { name: "Join session with Ada Student on Live Work" });
+	await expect(join).toHaveCSS("border-top-width", "1px");
+	await join.focus();
+	await expect(join).toBeFocused();
+	await page.keyboard.press("Enter");
 	await expect(page.getByRole("heading", { level: 1 })).toHaveText(
 		"Live help with Ada Student",
 	);

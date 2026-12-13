@@ -18,6 +18,7 @@ import { recordAuditOnce } from "../audit-once.js";
 import {
 	fileTime,
 	listDir,
+	queuedRequests,
 	type RootJobRequest,
 	readJson,
 	tailLines,
@@ -30,7 +31,6 @@ import {
  * request file's body is never read back.
  */
 
-const REQUEST_FILE = /^request-([0-9a-f-]{36})\.json$/;
 const STATUS_FILE = /^([0-9a-f-]{36})\.json$/;
 
 /** Owner-only: a signin request may hold the client secret. */
@@ -77,12 +77,8 @@ export async function readSiteJob(
 
 /** Every job the directory holds: requests still waiting, then those the job took. */
 export async function allSiteJobs(dir: string): Promise<SiteJobView[]> {
-	const jobs: SiteJobView[] = [];
-	for (const name of await listDir(dir)) {
-		const id = REQUEST_FILE.exec(name)?.[1];
-		if (!id || !SiteJobId.safeParse(id).success) continue;
-		jobs.push(queuedView(id, await fileTime(join(dir, name))));
-	}
+	const queued = await queuedRequests(dir, SiteJobId);
+	const jobs = queued.map(({ id, requestedAt }) => queuedView(id, requestedAt));
 	for (const name of await listDir(statusDir(dir))) {
 		const id = STATUS_FILE.exec(name)?.[1];
 		if (!id || jobs.some((job) => job.id === id)) continue;

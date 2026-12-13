@@ -28,10 +28,15 @@ export class FramingError extends Error {}
 
 /**
  * Splits a byte stream into messages. A body over `maxBodyBytes` is never
- * held in memory: only its first bytes are kept, to find the id.
+ * held in memory: only its first bytes are kept, to find the id. A body
+ * that spans chunks is collected as a list and joined once it is whole, so
+ * a large one costs one copy rather than one per chunk.
  */
 export class MessageReader {
+	/** Bytes after the last message, while a header is awaited. */
 	private pending: Buffer = Buffer.alloc(0);
+	/** A body whose header has been read, still arriving. */
+	private body: { length: number; chunks: Buffer[]; bytes: number } | null = null;
 	/** Bytes of an oversized body still to skip. */
 	private skipping = 0;
 	private skippedPrefix: Buffer | null = null;
@@ -42,8 +47,22 @@ export class MessageReader {
 	) {}
 
 	push(chunk: Buffer): void {
-		this.pending =
-			this.pending.length === 0 ? chunk : Buffer.concat([this.pending, chunk]);
+		const body = this.body;
+		if (body) {
+			body.chunks.push(chunk);
+			body.bytes += chunk.length;
+			if (body.bytes < body.length) return;
+			const joined = Buffer.concat(body.chunks);
+			this.body = null;
+			this.pending = joined.subarray(body.length);
+			this.onMessage({
+				kind: "message",
+				body: joined.subarray(0, body.length).toString("utf8"),
+			});
+		} else {
+			this.pending =
+				this.pending.length === 0 ? chunk : Buffer.concat([this.pending, chunk]);
+		}
 		for (;;) {
 			if (this.skipping > 0) {
 				if (!this.skip()) return;
@@ -64,7 +83,12 @@ export class MessageReader {
 				this.skippedPrefix = Buffer.alloc(0);
 				continue;
 			}
-			if (this.pending.length < start + length) return;
+			if (this.pending.length < start + length) {
+				const rest = this.pending.subarray(start);
+				this.body = { length, chunks: [rest], bytes: rest.length };
+				this.pending = Buffer.alloc(0);
+				return;
+			}
 			const body = this.pending.subarray(start, start + length).toString("utf8");
 			this.pending = this.pending.subarray(start + length);
 			this.onMessage({ kind: "message", body });

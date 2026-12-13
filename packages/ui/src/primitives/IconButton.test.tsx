@@ -36,4 +36,75 @@ describe("IconButton", () => {
 		act(() => screen.getByRole("button", { name: "Project actions" }).focus());
 		expect(await screen.findByRole("tooltip")).toBeDefined();
 	});
+
+	it("shows the tooltip text in place of the label, keeping the label as the name", () => {
+		render(
+			<IconButton
+				icon="more"
+				label="Pick an element"
+				tooltip="Pick an element: open an agent first"
+				tooltipOpen={true}
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "Pick an element" })).toBeDefined();
+		expect(
+			screen.getAllByText("Pick an element: open an agent first").length,
+		).toBeGreaterThan(0);
+		expect(screen.queryByText("Pick an element")).toBeNull();
+	});
+
+	it("with no tooltip prop the tooltip is the label, described to assistive technology", async () => {
+		render(<IconButton icon="more" label="Project actions" />);
+		const button = screen.getByRole("button", { name: "Project actions" });
+		act(() => button.focus());
+		const tooltip = await screen.findByRole("tooltip");
+		expect(tooltip.textContent).toContain("Project actions");
+		expect(button.getAttribute("aria-describedby")).not.toBeNull();
+	});
+
+	it("keeps its resting colours on hover while aria-disabled, and changes them otherwise", () => {
+		render(
+			<>
+				<IconButton icon="more" label="Off" aria-disabled="true" />
+				<IconButton
+					icon="more"
+					label="Off secondary"
+					variant="secondary"
+					aria-disabled="true"
+				/>
+				<IconButton icon="more" label="On" />
+			</>,
+		);
+		const off = screen.getByRole("button", { name: "Off" }).className;
+		expect(off).toContain("aria-disabled:hover:bg-transparent");
+		expect(off).toContain("aria-disabled:hover:text-ink-muted");
+		expect(screen.getByRole("button", { name: "Off secondary" }).className).toContain(
+			"aria-disabled:hover:bg-surface-raised",
+		);
+		// The enabled hover fill is still there for every button.
+		expect(screen.getByRole("button", { name: "On" }).className).toContain(
+			"hover:bg-surface-hover",
+		);
+	});
+
+	it("a decorative tooltip leaves the description blank", async () => {
+		render(
+			<IconButton
+				icon="more"
+				label="Pick an element"
+				tooltip="Pick an element: why not"
+				decorative={true}
+			/>,
+		);
+		const button = screen.getByRole("button", { name: "Pick an element" });
+		act(() => button.focus());
+		expect(
+			(await screen.findAllByText("Pick an element: why not")).length,
+		).toBeGreaterThan(0);
+		// Radix still links the tooltip, but its description is blank.
+		const described = document.getElementById(
+			button.getAttribute("aria-describedby") ?? "",
+		);
+		expect(described?.textContent?.trim()).toBe("");
+	});
 });

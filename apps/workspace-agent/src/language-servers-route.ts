@@ -8,7 +8,7 @@ import {
 	LanguageServerHost,
 	type LanguageServerHostOptions,
 } from "./language-servers.js";
-import { projectsDir, resolveProject } from "./projects.js";
+import { projectPath, projectsDir } from "./projects.js";
 
 export interface LanguageServersRouteOptions {
 	homeDir: string;
@@ -42,16 +42,15 @@ export async function languageServersRoute(
 				socket.close(CloseCode.LANGUAGE_SERVER_UNAVAILABLE, "UNKNOWN_SERVER");
 				return;
 			}
-			let projectPath: string;
+			let path: string;
 			try {
 				// Rejects a bad slug and a symlink out of ~/projects (SPEC.md §24.6).
-				const project = await resolveProject(params.slug, options.homeDir);
-				if (!project.exists) {
-					socket.close(CloseCode.NOT_FOUND, "PROJECT_NOT_FOUND");
+				path = await projectPath(params.slug, options.homeDir);
+			} catch (error) {
+				if (error instanceof AgentFailure && error.code === "PROJECT_NOT_FOUND") {
+					socket.close(CloseCode.NOT_FOUND, error.code);
 					return;
 				}
-				projectPath = project.path;
-			} catch (error) {
 				const code = error instanceof AgentFailure ? error.code : "SERVER_ERROR";
 				socket.close(
 					error instanceof AgentFailure ? CloseCode.POLICY : CloseCode.SERVER_ERROR,
@@ -64,7 +63,7 @@ export async function languageServersRoute(
 				{
 					slug: params.slug,
 					server: server.data,
-					projectPath,
+					projectPath: path,
 					// Not resolved: the browser maps URIs against the path the API reports.
 					rootPath: join(projectsDir(options.homeDir), params.slug),
 				},

@@ -261,6 +261,17 @@ test("the route reports an unknown project", async () => {
 	expect(response.json()).toMatchObject({ error: { code: "PROJECT_NOT_FOUND" } });
 });
 
+test("the route refuses a plain file under ~/projects", async () => {
+	await writeFile(join(homeDir, "projects", "plain"), "not a folder");
+	const response = await app.inject({
+		method: "GET",
+		url: "/projects/plain/search?q=x",
+		headers: { authorization: `Bearer ${TOKEN}` },
+	});
+	expect(response.statusCode).toBe(404);
+	expect(response.json()).toMatchObject({ error: { code: "PROJECT_NOT_FOUND" } });
+});
+
 test.skipIf(!haveRg)(
 	"a very long matching line comes back cut to 300 characters",
 	async () => {

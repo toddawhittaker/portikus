@@ -29,6 +29,7 @@ import {
 	readGuide,
 	searchGuides,
 } from "./guides.js";
+import { plainJson } from "./plain-json.js";
 import { UNTRUSTED_DATA_RULE } from "./untrusted.js";
 
 /**
@@ -269,7 +270,7 @@ function resolveBatch(input: unknown, caller: ToolCaller): ResolvedCall {
 	const checked = checkRows(args.data.rows, (raw) => checkInput(operation, url, raw));
 	if ("problem" in checked) return refusal("VALIDATION_FAILED", checked.problem);
 	// Plain JSON for the card and the stored approval, as a single call's input is.
-	const rows = JSON.parse(JSON.stringify(checked.inputs));
+	const rows = plainJson<AssistantBatchInput["rows"]>(checked.inputs);
 	return { kind: "batch", operation, batch: { operation: operation.name, rows } };
 }
 
