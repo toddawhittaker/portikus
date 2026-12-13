@@ -1,3 +1,4 @@
+import { buttonClass } from "@portikus/ui";
 import { useEffect, useRef } from "react";
 import { StandalonePage } from "./StandalonePage.js";
 
@@ -25,7 +26,7 @@ export function SessionEnded() {
 				<a
 					data-testid="signin"
 					href="/auth/login"
-					className="pk-btn pk-focus-ring inline-flex h-[var(--size-control-lg)] items-center justify-center rounded-sm bg-accent-fill px-5 font-medium text-md text-on-accent-fill no-underline hover:bg-accent-fill-hover active:bg-accent-fill-active"
+					className={buttonClass("primary", "lg")}
 				>
 					Sign in again
 				</a>
