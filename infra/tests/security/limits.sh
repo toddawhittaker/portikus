@@ -32,20 +32,27 @@ lim_var() { awk -v k="$1:" '$1 == k { gsub(/"/, "", $2); print $2; exit }' <<<"$
 lim_cpu=$(lim_var workspace_cpu_limit)
 lim_mem=$(lim_var workspace_memory_limit)
 lim_pids=$(lim_var workspace_process_limit)
-lim_root_gb=$(lim_var workspace_root_disk_quota | tr -dc 0-9)
+lim_root=$(lim_var workspace_root_disk_quota)
 lim_home_gib=$(lim_var portikus_workspace_home_size_gib)
 lim_docker_gib=$(lim_var portikus_workspace_docker_size_gib)
-echo "Profile (site.yml): ${lim_cpu} CPUs, ${lim_mem} memory, ${lim_pids} processes; root ${lim_root_gb} GB, home ${lim_home_gib} GiB, Docker ${lim_docker_gib} GiB"
+echo "Profile (site.yml): ${lim_cpu} CPUs, ${lim_mem} memory, ${lim_pids} processes; root ${lim_root}, home ${lim_home_gib} GiB, Docker ${lim_docker_gib} GiB"
 
 # ── The container's cgroup, read on the VM ───────────────────────
 
 lim_a=$(sec_instance a)
 lim_cg="/sys/fs/cgroup/lxc.payload.portikus_${lim_a}"
 lim_cgroup() { sec_ssh "cat ${lim_cg}/$1"; }
-# Incus reads "4GB" as decimal gigabytes; the kernel rounds down to whole pages.
-lim_mem_bytes=$(awk -v m="$lim_mem" 'BEGIN { n = m + 0; u = m; sub(/^[0-9.]+/, "", u)
-  f["kB"] = 1e3; f["MB"] = 1e6; f["GB"] = 1e9; f["KiB"] = 1024; f["MiB"] = 1048576; f["GiB"] = 1073741824
-  b = n * f[u]; printf "%d", b - b % 4096 }')
+# A size as Incus reads it, in bytes: "4GB" is decimal gigabytes.
+lim_bytes() {
+  awk -v m="$1" 'BEGIN { n = m + 0; u = m; sub(/^[0-9.]+/, "", u)
+    f["kB"] = 1e3; f["MB"] = 1e6; f["GB"] = 1e9; f["KiB"] = 1024; f["MiB"] = 1048576; f["GiB"] = 1073741824
+    printf "%d", n * f[u] }'
+}
+# The kernel rounds the memory limit down to whole pages.
+lim_mem_bytes=$(lim_bytes "$lim_mem")
+lim_mem_bytes=$((lim_mem_bytes - lim_mem_bytes % 4096))
+# The root quota in whole GiB, rounded up, to add to the volumes' GiB.
+lim_root_gib=$(( ($(lim_bytes "$lim_root") + 1073741823) / 1073741824 ))
 check_output "a's pids.max matches the profile" "$lim_pids" lim_cgroup pids.max
 check_output "a's memory.max matches the profile" "$lim_mem_bytes" lim_cgroup memory.max
 # limits.cpu is a CPU count, which Incus applies as a CPU set; no time quota is set.
@@ -85,10 +92,10 @@ lim_pool_size=$(awk -F, '$1 == "thinpool" { print $2 }' <<<"$lim_pool")
 lim_pool_used=$(awk -F, '$1 == "thinpool" { print $4 }' <<<"$lim_pool")
 lim_virtual=$(awk -F, '$3 == "thinpool" { s += $2 } END { printf "%.0f", s }' <<<"$lim_pool")
 lim_free=$(awk -v s="$lim_pool_size" -v d="$lim_pool_used" 'BEGIN { printf "%.0f", s * (100 - d) / 100 }')
-lim_quota=$((lim_root_gb + lim_home_gib + lim_docker_gib))
-echo "Thin pool: ${lim_pool_size} GB, ${lim_free} GB free; volumes promise ${lim_virtual} GB ($(awk -v v="$lim_virtual" -v s="$lim_pool_size" 'BEGIN { printf "%.1f", v / s }') times the pool)"
+lim_quota=$((lim_root_gib + lim_home_gib + lim_docker_gib))
+echo "Thin pool: ${lim_pool_size} GiB, ${lim_free} GiB free; volumes promise ${lim_virtual} GiB ($(awk -v v="$lim_virtual" -v s="$lim_pool_size" 'BEGIN { printf "%.1f", v / s }') times the pool)"
 if [ "${lim_free%.*}" -lt "$lim_quota" ]; then
-  echo "WARNING: less free pool space than one full workspace quota (${lim_quota} GB)."
+  echo "WARNING: less free pool space than one full workspace quota (${lim_quota} GiB)."
 fi
 
 # ── Liveness of everything else while a is under pressure ────────
@@ -314,8 +321,8 @@ lim_refused "fallocate past a's home volume (${lim_home_gib} GiB) is refused for
   a student /home/student "$((lim_home_gib + 1))G"
 lim_refused "fallocate past a's Docker volume (${lim_docker_gib} GiB) is refused for lack of space" \
   a root /var/lib/docker "$((lim_docker_gib + 1))G"
-lim_refused "fallocate past a's root disk (${lim_root_gb} GB) is refused for lack of space" \
-  a root /var/tmp "$((lim_root_gb + 1))G"
+lim_refused "fallocate past a's root disk (${lim_root}) is refused for lack of space" \
+  a root /var/tmp "$((lim_root_gib + 1))G"
 
 # ── Heavy: memory past the limit ─────────────────────────────────
 
