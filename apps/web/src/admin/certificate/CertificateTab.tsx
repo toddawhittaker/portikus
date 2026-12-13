@@ -20,17 +20,10 @@ import { ApiError, errorText } from "../../api/request.js";
 import { AdminSection, AdminGroup as Group } from "../AdminSection.js";
 import "../backups/backups.css";
 import { longTime } from "../backups/model.js";
-import { isActive, JobPanel } from "../JobPanel.js";
+import { isActive, JOB_STATE_LABEL, JobPanel } from "../JobPanel.js";
 import { Notice } from "../Notice.js";
 import { TableBox } from "../TableBox.js";
-import {
-	daysText,
-	expiry,
-	KIND_LABEL,
-	SOURCE_LABEL,
-	STATE_LABEL,
-	settingsText,
-} from "./form.js";
+import { daysText, expiry, KIND_LABEL, SOURCE_LABEL, settingsText } from "./form.js";
 import {
 	ROOT_CERTIFICATE_URL,
 	useAdminCertificate,
@@ -422,7 +415,7 @@ function jobTitle(job: CertificateJobView): string {
 /** What the status region says about the job, in one line. */
 function jobAnnouncement(job: CertificateJobView): string {
 	const kind = job.kind ? KIND_LABEL[job.kind] : "Unknown request";
-	const parts = [`${kind}: ${STATE_LABEL[job.state]}.`, sentence(job.step)];
+	const parts = [`${kind}: ${JOB_STATE_LABEL[job.state]}.`, sentence(job.step)];
 	if (job.message && (job.state === "failed" || job.state === "refused")) {
 		parts.push(sentence(job.message));
 	}
@@ -446,7 +439,6 @@ function JobGroup({ job }: { job: CertificateJobView }) {
 				kind={jobTitle(shown)}
 				wrapKind
 				state={shown.state}
-				stateLabel={STATE_LABEL[shown.state]}
 				step={<span className="pk-muted"> {shown.step}</span>}
 				message={shown.message}
 				messageLabel="Reason"

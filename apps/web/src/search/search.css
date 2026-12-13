@@ -34,7 +34,7 @@
 	font-family: var(--font-mono);
 	font-variant-ligatures: none;
 	font-size: var(--text-xs);
-	line-height: 16px;
+	line-height: var(--leading-xs);
 	overflow-wrap: anywhere;
 }
 
@@ -48,7 +48,7 @@
 	font-family: var(--font-mono);
 	font-variant-ligatures: none;
 	font-size: var(--text-xs);
-	line-height: 18px;
+	line-height: var(--leading-sm);
 	text-align: left;
 	white-space: pre;
 	overflow: hidden;
@@ -89,7 +89,7 @@
 	padding: var(--space-1) var(--space-2);
 	color: var(--ink-muted);
 	font-size: var(--text-xs);
-	line-height: 16px;
+	line-height: var(--leading-xs);
 }
 
 /*

@@ -1,10 +1,9 @@
 import { render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { isActive, JobPanel } from "./JobPanel.js";
+import { isActive, JOB_STATE_LABEL, JobPanel, type JobStateName } from "./JobPanel.js";
 
 const base = {
 	prefix: "x",
-	stateLabel: "Label",
 	message: null,
 	messageLabel: "Reason",
 	times: [] as [string, string | null][],
@@ -15,10 +14,20 @@ test("only a queued or running job is active", () => {
 	expect(["succeeded", "failed", "refused", undefined].some(isActive)).toBe(false);
 });
 
+test("each state reads the same on every tab", () => {
+	expect(JOB_STATE_LABEL).toEqual({
+		queued: "Waiting to start",
+		running: "Running",
+		succeeded: "Finished",
+		failed: "Failed",
+		refused: "Refused",
+	});
+});
+
 test("a failed or refused job is an error badge, a succeeded one quiet text, the rest the starting badge", () => {
-	const tag = (state: string) => {
+	const tag = (state: JobStateName) => {
 		const { unmount } = render(<JobPanel {...base} state={state} />);
-		const label = screen.getByText("Label");
+		const label = screen.getByText(JOB_STATE_LABEL[state]);
 		const seen = [label.dataset.tone, label.className] as const;
 		unmount();
 		return seen;
@@ -37,7 +46,7 @@ test("the state is a live region only when asked, and a finished job's message i
 	expect(state.getAttribute("role")).toBe("status");
 	expect(state.textContent).toContain(". Out of space");
 	rerender(<JobPanel {...base} state="running" message="Out of space" statusRegion />);
-	expect(screen.getByTestId("x-job-state").textContent).toBe("Label");
+	expect(screen.getByTestId("x-job-state").textContent).toBe("Running");
 	rerender(<JobPanel {...base} state="failed" message="Out of space" />);
 	expect(screen.getByTestId("x-job-state").getAttribute("role")).toBeNull();
 });

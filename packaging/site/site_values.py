@@ -18,9 +18,10 @@ PROVIDERS = ("dex", "entra", "google", "oidc")
 # Loopback ports Portikus's own services use; packages/contracts SITE_RESERVED_PORTS.
 RESERVED_PORTS = (3000, 3001, 3128, 3129, 3130, 3199, 5000, 5001, 5300, 5398, 5399, 5432, 5556, 5557,
                   7400, 8792, 8796)
+# The contract's limits, by the same names; a test keeps them equal.
 MAX_PROXY_HOSTS = 50
-MAX_PLATFORMS = 20
-MAX_SERVICE_ORIGINS = 10  # packages/contracts MAX_SERVICE_ORIGINS
+MAX_ADMIN_LTI_PLATFORMS = 20
+MAX_SERVICE_ORIGINS = 10
 MAX_DEPLOYMENT_IDS = 20
 MAX_GOOGLE_DOMAINS = 20
 
@@ -298,7 +299,7 @@ def check_platforms(value, repeated_issuers=False):
     refused; the caller then keeps only the entries the API loads (the first per issuer, none the operator's file
     already holds).
     """
-    platforms = [check_platform(p) for p in _list(value, MAX_PLATFORMS)]
+    platforms = [check_platform(p) for p in _list(value, MAX_ADMIN_LTI_PLATFORMS)]
     _unique([p["name"] for p in platforms])
     if not repeated_issuers:
         _unique([p["issuer"] for p in platforms])

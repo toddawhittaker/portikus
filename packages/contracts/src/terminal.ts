@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { GitObjectId } from "./git.js";
 import { TerminalTheme } from "./settings.js";
 
 /** Maximum terminals a single workspace may have open (SPEC.md §9.3). */
@@ -24,13 +25,16 @@ export const SCROLLBACK_LINES = 5_000;
 /** Maximum bytes accepted in one terminal input frame (SPEC.md §24.2). */
 export const MAX_INPUT_FRAME_BYTES = 65536;
 
+/** A terminal's width in columns or height in rows (SPEC.md §9.7). */
+export const TerminalDimension = z.number().int().min(1).max(1000);
+
 /**
  * A terminal socket's `?cols=&rows=` query; a missing or bad value falls
  * back to 80 by 24 (SPEC.md §9.7).
  */
 export const TerminalSizeQuery = z.object({
-	cols: z.coerce.number().int().min(1).max(1000).catch(80),
-	rows: z.coerce.number().int().min(1).max(1000).catch(24),
+	cols: z.coerce.number().pipe(TerminalDimension).catch(80),
+	rows: z.coerce.number().pipe(TerminalDimension).catch(24),
 });
 
 /**
@@ -61,13 +65,6 @@ export const CODING_AGENT_LABEL: Record<CodingAgent, string> = {
 /** A terminal tab runs a shell; a chat tab runs a coding agent through its SDK (SPEC.md §10.8). */
 export const TerminalKind = z.enum(["terminal", "chat"]);
 export type TerminalKind = z.infer<typeof TerminalKind>;
-
-/**
- * Full object id from Git: `git stash create` for the review baseline, or
- * the HEAD that baseline was taken against (SPEC.md §10.9). SHA-1 or SHA-256.
- * Not a second snapshot format.
- */
-const GitObjectId = z.string().regex(/^[0-9a-f]{40}$|^[0-9a-f]{64}$/);
 
 /**
  * Terminal metadata persisted by the control plane (SPEC.md §9.6, §26).

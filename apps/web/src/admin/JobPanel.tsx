@@ -12,8 +12,21 @@ export function isActive(state: string | undefined): boolean {
 	return state === "queued" || state === "running";
 }
 
+/** The states a root job moves through; the seed job is never refused. */
+export type JobStateName = "queued" | "running" | "succeeded" | "failed" | "refused";
+
+/** What each job state reads as, on every admin tab with a "Latest job" panel. */
+export const JOB_STATE_LABEL: Record<JobStateName, string> = {
+	queued: "Waiting to start",
+	running: "Running",
+	succeeded: "Finished",
+	failed: "Failed",
+	refused: "Refused",
+};
+
 /** How a job's state reads: a failed or refused job is an error, a succeeded one quiet text. */
-function JobState({ state, label }: { state: string; label: string }) {
+function JobState({ state }: { state: JobStateName }) {
+	const label = JOB_STATE_LABEL[state];
 	if (state === "succeeded")
 		return <span className="pk-quiet-ok font-medium">{label}</span>;
 	const failed = state === "failed" || state === "refused";
@@ -53,7 +66,6 @@ export function useJobDetail<T>({
 export function JobPanel({
 	prefix,
 	state,
-	stateLabel,
 	step,
 	message,
 	messageLabel,
@@ -69,8 +81,7 @@ export function JobPanel({
 }: {
 	/** Roots the test ids: `${prefix}-job-kind`, `-job-state`, `-job-message`, `-job-log`. */
 	prefix: string;
-	state: string;
-	stateLabel: string;
+	state: JobStateName;
 	/** Already styled by the caller, since the panels show the step differently. */
 	step?: ReactNode;
 	message: string | null | undefined;
@@ -94,7 +105,7 @@ export function JobPanel({
 }) {
 	const stateText = (
 		<>
-			<JobState state={state} label={stateLabel} />
+			<JobState state={state} />
 			{step}
 			{statusRegion && message && !isActive(state) ? (
 				<span className="sr-only">. {message}</span>

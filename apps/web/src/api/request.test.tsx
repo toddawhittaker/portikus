@@ -41,10 +41,16 @@ test("passes init through and keeps same-origin credentials", async () => {
 	});
 });
 
-test("a 204 resolves to undefined without touching the schema", async () => {
+test("a 204 is parsed as undefined, so only a schema that allows no content passes it", async () => {
 	stubFetch(() => new Response(null, { status: 204 }));
 
-	await expect(request(schema, "/x", { method: "DELETE" })).resolves.toBeUndefined();
+	await expect(
+		request(z.undefined(), "/x", { method: "DELETE" }),
+	).resolves.toBeUndefined();
+	await expect(request(schema.optional(), "/x")).resolves.toBeUndefined();
+	await expect(request(schema, "/x", { method: "DELETE" })).rejects.toBeInstanceOf(
+		z.ZodError,
+	);
 });
 
 test("a 401 throws SessionEndedError", async () => {

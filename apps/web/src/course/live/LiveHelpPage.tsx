@@ -1,4 +1,4 @@
-import { Badge, Icon, PageIntro, StateBadge } from "@portikus/ui";
+import { Badge, buttonClass, Icon, PageIntro, StateBadge } from "@portikus/ui";
 import { Link, useParams } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { ApiError } from "../../api/request.js";
@@ -265,7 +265,7 @@ function LiveHelpList() {
 							<Link
 								to="/course/$courseId/live/$sessionId"
 								params={{ courseId, sessionId: selected.id }}
-								className="pk-live-open pk-btn pk-focus-ring inline-flex h-[var(--size-control-md)] items-center justify-center gap-1.5 rounded-sm border border-transparent bg-accent-fill px-4 font-semibold text-on-accent-fill hover:bg-accent-fill-hover"
+								className={`pk-live-open ${buttonClass("primary", "lg")}`}
 							>
 								Join session
 								<span className="sr-only">

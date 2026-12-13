@@ -65,7 +65,7 @@ function LastChanged() {
 	return (
 		// Reserved while loading, so the sections do not move when it arrives.
 		<p
-			className="pk-muted m-0 min-h-[18px] text-sm leading-[18px]"
+			className="pk-muted m-0 min-h-[18px] text-sm leading-sm"
 			data-testid="settings-last-changed"
 		>
 			{updatedAt ? (

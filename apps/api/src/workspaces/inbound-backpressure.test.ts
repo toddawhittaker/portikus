@@ -139,7 +139,6 @@ const pipes: Record<string, (url: string) => (socket: ServerSocket) => Promise<v
 				log,
 				cols: 80,
 				rows: 24,
-				presence: false,
 			}),
 	};
 

@@ -6,6 +6,7 @@ import {
 	type StartInstanceRequest,
 	type StartInstanceResponse,
 	type WorkspaceDockerConfig,
+	workspaceVolumeName,
 } from "@portikus/contracts";
 import { errorMessage } from "@portikus/observability";
 import {
@@ -491,7 +492,7 @@ async function ensureRecoveryDevice(
 		const existed = await ensureVolume(
 			host.client,
 			host.pool,
-			`${name}-recovery`,
+			workspaceVolumeName(name, "recovery"),
 			sizeGiB,
 			{},
 			signal,

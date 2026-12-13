@@ -20,7 +20,7 @@
 	gap: var(--space-1) var(--space-4);
 	margin: 0;
 	font-size: var(--text-xs);
-	line-height: 16px;
+	line-height: var(--leading-xs);
 }
 
 .pk-monitor-stats dt {
@@ -54,7 +54,7 @@
 	font-family: var(--font-mono);
 	font-variant-ligatures: none;
 	font-size: var(--text-xs);
-	line-height: 16px;
+	line-height: var(--leading-xs);
 }
 
 .pk-monitor-procs th {

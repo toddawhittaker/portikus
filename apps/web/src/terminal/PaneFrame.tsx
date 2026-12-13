@@ -36,6 +36,7 @@ import { usePaneZoom } from "../layout/paneZoom.js";
 import type { DropEdge, SplitDirection } from "../layout/tree.js";
 import type { SpeechInput } from "../voice/useSpeechInput.js";
 import { VoiceButton } from "../voice/VoiceButton.js";
+import { MoveIntoMenu, type MoveTarget } from "../work/MoveIntoMenu.js";
 import { usePaneMenuFocus } from "../work/pointerDismiss.js";
 
 /** The dnd-kit ids for one pane's drag handle and its drop area. */
@@ -62,8 +63,8 @@ export interface PaneFrameProps {
 	alone: boolean;
 	/** The zone to shade while a pane is being dragged over this one. */
 	dropEdge?: DropEdge | null;
-	/** The other tabs this pane can join, named as the tab strip names them. */
-	moveTargets: { tabId: string; label: string }[];
+	/** The other tabs this pane can join; asked only while the menu is open. */
+	moveTargets: () => MoveTarget[];
 	onFocus: (terminalId: string) => void;
 	/** Split with a new plain shell; used when `splitItems` is not given. */
 	onSplit?: (terminalId: string, direction: SplitDirection) => void;
@@ -336,21 +337,11 @@ export function PaneFrame({
 						<MenuItem disabled={alone} onSelect={() => onMoveToNewTab(terminalId)}>
 							<span data-testid="terminal-move-to-new-tab">Move to new tab</span>
 						</MenuItem>
-						<MenuSub
-							label="Move into"
-							disabled={moveTargets.length === 0}
+						<MoveIntoMenu
+							targets={moveTargets}
 							testId="terminal-move-into"
-						>
-							{moveTargets.map((target) => (
-								<MenuItem
-									key={target.tabId}
-									testId={`terminal-move-into-${target.tabId}`}
-									onSelect={() => onMoveInto(terminalId, target.tabId)}
-								>
-									{target.label}
-								</MenuItem>
-							))}
-						</MenuSub>
+							onMoveInto={(tabId) => onMoveInto(terminalId, tabId)}
+						/>
 						<MenuItem disabled={alone} onSelect={onResetSizes}>
 							<span data-testid="terminal-reset-sizes">Reset pane sizes</span>
 						</MenuItem>

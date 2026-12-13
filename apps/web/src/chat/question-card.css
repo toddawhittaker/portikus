@@ -126,7 +126,6 @@
 	inline-size: var(--pk-chat-box);
 	block-size: var(--pk-chat-box);
 	margin: 1px 0 0;
-	accent-color: var(--accent);
 	cursor: pointer;
 }
 

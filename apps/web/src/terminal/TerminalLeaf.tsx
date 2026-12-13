@@ -28,6 +28,7 @@ import type { DropEdge, SplitDirection } from "../layout/tree.js";
 import { useProjects } from "../projects/queries.js";
 import { useSpeechInput } from "../voice/useSpeechInput.js";
 import { dropZone } from "../work/dropZone.js";
+import type { MoveTarget } from "../work/MoveIntoMenu.js";
 import { agentLabel } from "./agentLabel.js";
 import { PaneFrame } from "./PaneFrame.js";
 import { TerminalPane } from "./TerminalPane.js";
@@ -68,7 +69,7 @@ export interface TerminalLeafProps {
 	/** Give this pane a tab of its own, the keyboard way to drag it. */
 	onMoveToNewTab: (terminalId: string) => void;
 	/** The other tabs this pane can join, named as the tab strip names them. */
-	moveTargets: { tabId: string; label: string }[];
+	moveTargets: () => MoveTarget[];
 	/** Put this pane into another tab's split, the click way to drag it there. */
 	onMoveInto: (terminalId: string, tabId: string) => void;
 	/** Share this tab's space out evenly again, the click way to drag splitters. */

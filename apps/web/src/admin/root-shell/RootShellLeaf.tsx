@@ -7,6 +7,7 @@ import type { TerminalTheme } from "@portikus/contracts";
 import { useLayoutEffect, useRef } from "react";
 import type { DropEdge, SplitDirection } from "../../layout/tree.js";
 import { PaneFrame } from "../../terminal/PaneFrame.js";
+import type { MoveTarget } from "../../work/MoveIntoMenu.js";
 
 export interface RootShellLeafProps {
 	shellId: string;
@@ -19,7 +20,7 @@ export interface RootShellLeafProps {
 	focused: boolean;
 	alone: boolean;
 	dropEdge: DropEdge | null;
-	moveTargets: { tabId: string; label: string }[];
+	moveTargets: () => MoveTarget[];
 	onFocus: (shellId: string) => void;
 	onSplit: (shellId: string, direction: SplitDirection) => void;
 	onMoveToNewTab: (shellId: string) => void;

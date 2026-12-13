@@ -114,7 +114,6 @@ export function WorkspaceDialog({
 					testId="dialog-workspace-status"
 					title="Your workspace"
 					description="What Portikus knows about the machine behind this window."
-					onClose={() => setStatusOpen(false)}
 				>
 					<div className="flex flex-col gap-5">
 						<WorkspaceControls

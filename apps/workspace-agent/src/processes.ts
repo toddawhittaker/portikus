@@ -5,7 +5,7 @@
  * the tmux server and its pane shells from being signalled by accident.
  * Command lines are returned to the student only and never logged.
  */
-import { readdir } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PROCESS_COMMAND_LINE_LIMIT } from "@portikus/contracts";
 import { AgentFailure } from "./errors.js";
@@ -103,19 +103,38 @@ export function parseStatusUids(text: string): [number, number] | null {
 	return [real as number, effective as number];
 }
 
+/**
+ * A stat file read: the parsed line, "missing" when the process does not
+ * exist (ENOENT, or ESRCH when it exits mid-read), or "unreadable" for any
+ * other failure, which says nothing about whether the process is running.
+ */
+export type StatRead = StatLine | "missing" | "unreadable";
+
+/** Read and parse `<procRoot>/<pid>/stat`. */
+export async function readStat(procRoot: string, pid: number): Promise<StatRead> {
+	try {
+		const stat = parseStatLine(
+			await readFile(join(procRoot, String(pid), "stat"), "utf8"),
+		);
+		return stat ?? "unreadable";
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		return code === "ENOENT" || code === "ESRCH" ? "missing" : "unreadable";
+	}
+}
+
 /** Read one process, or null when it is gone or unreadable. */
 export async function readProcess(
 	procRoot: string,
 	pid: number,
 ): Promise<ProcessFacts | null> {
-	const [statText, statusText] = await Promise.all([
-		readText(join(procRoot, String(pid), "stat")),
+	const [stat, statusText] = await Promise.all([
+		readStat(procRoot, pid),
 		readText(join(procRoot, String(pid), "status")),
 	]);
-	if (statText === null || statusText === null) return null;
-	const stat = parseStatLine(statText);
+	if (typeof stat === "string" || statusText === null) return null;
 	const uids = parseStatusUids(statusText);
-	if (!stat || !uids) return null;
+	if (!uids) return null;
 	return { pid, ...stat, uids };
 }
 
@@ -178,9 +197,8 @@ export async function protectedTree(
 	await Promise.all(
 		names.map(async (name) => {
 			if (!/^[1-9]\d*$/.test(name)) return;
-			const text = await readText(join(procRoot, name, "stat"));
-			const stat = text === null ? null : parseStatLine(text);
-			if (stat?.ppid === tmuxPid) tree.add(Number(name));
+			const stat = await readStat(procRoot, Number(name));
+			if (typeof stat === "object" && stat.ppid === tmuxPid) tree.add(Number(name));
 		}),
 	);
 	return tree;
@@ -292,12 +310,31 @@ export async function stopProcess(
 	}
 }
 
-/** Gone, a zombie, or a different process under the same PID. */
+/**
+ * Whether a process has exited, or its PID now names a different process.
+ * Reads only `stat`, so it is cheap to poll. A file that cannot be read says
+ * nothing about the process, so it is not gone. State Z means the main thread
+ * has exited; the process is gone only when no other thread is left, since a
+ * zombie leader can still have threads running.
+ */
 export async function gone(
 	procRoot: string,
 	pid: number,
 	startTicks: number,
 ): Promise<boolean> {
-	const facts = await readProcess(procRoot, pid);
-	return !facts || facts.state === "Z" || facts.startTicks !== startTicks;
+	const stat = await readStat(procRoot, pid);
+	if (stat === "missing") return true;
+	if (stat === "unreadable") return false;
+	if (stat.startTicks !== startTicks) return true;
+	return stat.state === "Z" && (await onlyLeaderLeft(procRoot, pid));
+}
+
+/** True when `task` lists no thread but the leader, or is missing. */
+async function onlyLeaderLeft(procRoot: string, pid: number): Promise<boolean> {
+	try {
+		const threads = await readdir(join(procRoot, String(pid), "task"));
+		return threads.every((thread) => thread === String(pid));
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ENOENT";
+	}
 }

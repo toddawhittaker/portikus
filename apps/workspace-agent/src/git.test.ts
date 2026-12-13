@@ -262,6 +262,23 @@ test("a rename carries the old path and reads before from it", async () => {
 	expect(diff.after).toBe("same\n");
 });
 
+test("a rename with spaces in both names diffs from the old name", async () => {
+	await initRepo(project);
+	await writeFile(join(project, "old name.txt"), "same\n");
+	await writeFile(join(project, "other.txt"), "x\n");
+	await commitAll(project, "first");
+	await git(["mv", "old name.txt", "new name.txt"], project);
+	await writeFile(join(project, "other.txt"), "y\n");
+
+	const diff = await gitDiff(homeDir, SLUG, "new name.txt");
+	expect(diff.status).toBe("R");
+	expect(diff.oldPath).toBe("old name.txt");
+	expect(diff.before).toBe("same\n");
+	const other = await gitDiff(homeDir, SLUG, "other.txt");
+	expect(other.status).toBe("M");
+	expect(other.oldPath).toBeUndefined();
+});
+
 test("an unresolved merge conflict is counted and diffs as U", async () => {
 	await initRepo(project);
 	await writeFile(join(project, "a.txt"), "base\n");

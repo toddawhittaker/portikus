@@ -136,8 +136,12 @@ function sample(overrides: Partial<HealthSample["host"] & object> = {}): HealthS
 }
 
 describe("toImageVersion", () => {
+	const sampledAt = new Date("2026-12-13T03:37:19.000Z");
+	const before = new Date("2026-12-13T03:36:35.000Z");
+	const after = new Date("2026-12-13T03:38:00.000Z");
 	const facts: ImageFacts = {
 		currentFingerprint: "aaaa1111bbbb2222",
+		observedAt: sampledAt,
 		instances: new Map([
 			["ws-new", { fingerprint: "aaaa1111bbbb2222", serial: "2026.09.9" }],
 			["ws-old", { fingerprint: "cccc3333dddd4444", serial: null }],
@@ -145,7 +149,7 @@ describe("toImageVersion", () => {
 	};
 
 	test("an instance on the current image shows its serial and is current", () => {
-		expect(toImageVersion("ws-new", null, facts)).toEqual({
+		expect(toImageVersion("ws-new", null, before, facts)).toEqual({
 			label: "2026.09.9",
 			fingerprint: "aaaa1111bbbb2222",
 			current: true,
@@ -153,15 +157,55 @@ describe("toImageVersion", () => {
 	});
 
 	test("an instance without a serial falls back to the fingerprint prefix", () => {
-		expect(toImageVersion("ws-old", null, facts)).toEqual({
+		expect(toImageVersion("ws-old", null, before, facts)).toEqual({
 			label: "cccc3333dddd",
 			fingerprint: "cccc3333dddd4444",
 			current: false,
 		});
 	});
 
+	test("a newer sample wins even when it disagrees with the stored fingerprint", () => {
+		expect(toImageVersion("ws-old", "aaaa1111bbbb2222", before, facts)).toEqual({
+			label: "cccc3333dddd",
+			fingerprint: "cccc3333dddd4444",
+			current: false,
+		});
+	});
+
+	test("a sample older than the row's last change loses to the stored fingerprint", () => {
+		expect(toImageVersion("ws-old", "aaaa1111bbbb2222", after, facts)).toEqual({
+			label: "aaaa1111bbbb",
+			fingerprint: "aaaa1111bbbb2222",
+			current: true,
+		});
+	});
+
+	test("an older sample that agrees with the stored fingerprint still supplies the serial", () => {
+		expect(toImageVersion("ws-new", "aaaa1111bbbb2222", after, facts)).toEqual({
+			label: "2026.09.9",
+			fingerprint: "aaaa1111bbbb2222",
+			current: true,
+		});
+	});
+
+	test("an older sample that disagrees is dropped, and the stored fingerprint is labelled by its hash", () => {
+		expect(toImageVersion("ws-new", "cccc3333dddd4444", after, facts)).toEqual({
+			label: "cccc3333dddd",
+			fingerprint: "cccc3333dddd4444",
+			current: false,
+		});
+	});
+
+	test("a sample taken at the very moment of the change does not outrank it", () => {
+		expect(toImageVersion("ws-old", "aaaa1111bbbb2222", sampledAt, facts)).toEqual({
+			label: "aaaa1111bbbb",
+			fingerprint: "aaaa1111bbbb2222",
+			current: true,
+		});
+	});
+
 	test("without a sample, the stored fingerprint is shown and currency is unknown", () => {
-		expect(toImageVersion("ws-new", "eeee5555ffff6666", null)).toEqual({
+		expect(toImageVersion("ws-new", "eeee5555ffff6666", before, null)).toEqual({
 			label: "eeee5555ffff",
 			fingerprint: "eeee5555ffff6666",
 			current: null,

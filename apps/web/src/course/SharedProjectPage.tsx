@@ -140,7 +140,7 @@ function SharedProject() {
 				{listed?.projectName ?? "Shared project"}
 			</h1>
 			{/* Always mounted, so a change of state is announced. */}
-			<p className="pk-visually-hidden" role="status" data-testid="shared-status">
+			<p className="sr-only" role="status" data-testid="shared-status">
 				{problem ? NOTICE_TITLE[problem] : ""}
 			</p>
 			{listed ? (

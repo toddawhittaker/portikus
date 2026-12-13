@@ -104,11 +104,11 @@ async function sendFollowingNewSession(
 }
 
 /**
- * Fetch `input` and parse the response through `schema`. A 204 resolves to
- * undefined, which is why callers of a no-content route pass a schema that
- * accepts it. An action refused for want of a step-up proof asks for one
- * and is sent once more (SPEC.md section 5.3); the refusal came before the
- * action ran, so sending it again does it once.
+ * Fetch `input` and parse the response through `schema`. A 204 is parsed as
+ * undefined, so a caller of a no-content route passes a schema that accepts
+ * it. An action refused for want of a step-up proof asks for one and is sent
+ * once more (SPEC.md section 5.3); the refusal came before the action ran, so
+ * sending it again does it once.
  */
 export async function request<T>(
 	schema: ZodType<T>,
@@ -127,9 +127,7 @@ export async function request<T>(
 		if (!response.ok) throw await toApiError(response);
 	}
 
-	if (response.status === 204) {
-		return undefined as T;
-	}
+	if (response.status === 204) return schema.parse(undefined);
 
 	return schema.parse(await response.json());
 }

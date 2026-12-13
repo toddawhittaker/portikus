@@ -83,7 +83,8 @@ if [ -n "${STANDIN:-}" ]; then
 fi
 ADMIN_EMAIL="admin@${PUBLIC_HOST}"
 RECIPE_VERSION=$(cat "${ROOT}/infra/workspace-image/VERSION")
-CADDY_VERSION=$(sed -n "s/^ *caddy_version: v//p" "${ROOT}/infra/ansible/site.yml")
+CADDY_VERSION=$("${ROOT}/infra/scripts/site-var.sh" caddy_version)
+CADDY_VERSION=${CADDY_VERSION#v}
 CACHE="${XDG_CACHE_HOME:-${HOME}/.cache}/portikus"
 IMAGE_DIR="${REHEARSAL_IMAGE_DIR:-${CACHE}/rehearsal-image/${RECIPE_VERSION}}"
 # Beside the image cache, so the releases can hard-link its 900 MB rootfs.

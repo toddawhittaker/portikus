@@ -19,7 +19,7 @@ import {
 	type DnsProvider,
 	isJobActive,
 } from "@portikus/contracts";
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance } from "fastify";
 import {
 	allJobs,
 	auditSummary,
@@ -40,7 +40,7 @@ import {
 } from "../certificate/preflight.js";
 import { checkUpload } from "../certificate/upload-check.js";
 import type { ServerDeps } from "../deps.js";
-import { parseOr400, sendError } from "../http.js";
+import { parseOr400, requireDirOr404, sendError } from "../http.js";
 import {
 	currentJob,
 	listDir,
@@ -190,15 +190,8 @@ export function registerAdminCertificateRoutes(
 	net: PreflightNet = systemNet,
 ): void {
 	const jobsDir = config.CERTIFICATE_JOBS_DIR;
-	const statusDir = jobsDir ? certificateStatusDirOf(jobsDir) : null;
 	const siteName = new URL(config.PUBLIC_URL).hostname;
 	const lock: WriteLock = { held: false };
-
-	function off(reply: FastifyReply): boolean {
-		if (jobsDir) return false;
-		sendError(reply, 404, "NOT_FOUND", "Not found.");
-		return true;
-	}
 
 	async function rootAvailable(dir: string): Promise<boolean> {
 		return (await listDir(dir)).includes("root.crt");
@@ -253,7 +246,8 @@ export function registerAdminCertificateRoutes(
 	}
 
 	app.get("/admin/certificate", adminOnly, async (_request, reply) => {
-		if (off(reply) || !jobsDir || !statusDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
+		const statusDir = certificateStatusDirOf(jobsDir);
 		const jobs = await allJobs(jobsDir);
 		await noteFinished(db, jobs);
 		const status = await readCertificateStatus(statusDir);
@@ -270,7 +264,7 @@ export function registerAdminCertificateRoutes(
 	});
 
 	app.get("/admin/certificate/jobs/:id", adminOnly, async (request, reply) => {
-		if (off(reply) || !jobsDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const id = CertificateJobId.safeParse((request.params as { id: string }).id);
 		if (!id.success)
 			return sendError(reply, 400, "VALIDATION_FAILED", "invalid job id");
@@ -288,7 +282,8 @@ export function registerAdminCertificateRoutes(
 	});
 
 	app.get("/admin/certificate/root.crt", adminOnly, async (_request, reply) => {
-		if (off(reply) || !statusDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
+		const statusDir = certificateStatusDirOf(jobsDir);
 		let pem: string;
 		try {
 			pem = await readFile(join(statusDir, "root.crt"), "utf8");
@@ -303,7 +298,7 @@ export function registerAdminCertificateRoutes(
 	});
 
 	app.post("/admin/certificate/preflight", adminOnly, async (request, reply) => {
-		if (off(reply)) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const body = parseOr400(
 			CertificatePreflightRequest,
 			request.body ?? {},
@@ -316,7 +311,8 @@ export function registerAdminCertificateRoutes(
 	});
 
 	app.post("/admin/certificate/jobs", adminOnly, async (request, reply) => {
-		if (off(reply) || !jobsDir || !statusDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
+		const statusDir = certificateStatusDirOf(jobsDir);
 		const admin = requireUser(request);
 		const body = CertificateJobRequest.safeParse(dropBlankSecrets(request.body ?? {}));
 		if (!body.success) {

@@ -5,8 +5,8 @@ import {
 } from "@portikus/contracts";
 import { Checkbox, HINT_CLASS, Select, TextField, Toggletip } from "@portikus/ui";
 import type { ReactNode } from "react";
+import { Choice } from "../../common/Choice.js";
 import { TextAreaField } from "../TextAreaField.js";
-import { Choice } from "./Choice.js";
 import {
 	type CertificateForm,
 	type ChallengeMode,

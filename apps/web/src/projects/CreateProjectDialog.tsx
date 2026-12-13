@@ -7,6 +7,7 @@ import { DialogError } from "../common/DialogError.js";
 import { isStorageFull, STORAGE_FULL_MESSAGE } from "../files/errors.js";
 import { cloneUrlForRequest, projectNameFromCloneUrl } from "./cloneUrl.js";
 import { createProblems } from "./createProblems.js";
+import { ProjectNameField, ProjectNameForm } from "./ProjectNameForm.js";
 import { useCreateProject, useProjects, useProjectTemplates } from "./queries.js";
 
 export type CreateMode = "new" | "clone" | "template";
@@ -111,7 +112,6 @@ export function CreateProjectDialog({
 				testId="dialog-create-project"
 				title={TITLE[mode]}
 				description="Projects live in ~/projects in your workspace."
-				onClose={onClose}
 				footer={
 					<>
 						<Button variant="secondary" onClick={onClose}>
@@ -135,19 +135,13 @@ export function CreateProjectDialog({
 					</>
 				}
 			>
-				<form
-					className="grid gap-4"
-					onSubmit={(event) => {
-						event.preventDefault();
-						submit();
-					}}
-				>
+				<ProjectNameForm className="grid gap-4" onSubmit={submit}>
 					<div className="grid gap-1.5">
 						<span className="pk-text-label text-ink" aria-hidden="true">
 							What to create
 						</span>
 						<fieldset className="pk-segmented self-start">
-							<legend className="pk-visually-hidden">What to create</legend>
+							<legend className="sr-only">What to create</legend>
 							{modeOptions.map((option) => (
 								<button
 									key={option.value}
@@ -184,16 +178,12 @@ export function CreateProjectDialog({
 							hint="An https, ssh or user@host:path Git URL."
 						/>
 					)}
-					<TextField
-						id="field-name"
-						data-testid="field-name"
+					<ProjectNameField
 						label="Project name"
 						value={name}
 						autoFocus={mode !== "clone"}
-						autoComplete="off"
-						spellCheck={false}
-						onChange={(event) => {
-							setName(event.target.value);
+						onChange={(next) => {
+							setName(next);
 							setNameEdited(true);
 						}}
 						error={announced(attempted ? problems.name : null)}
@@ -204,17 +194,12 @@ export function CreateProjectDialog({
 								</span>
 							) : undefined
 						}
-						hint={
-							<>
-								{mode === "clone" ? (
-									<span className="block" data-testid="clone-name-hint">
-										Leave it as is to use the name the repository gives itself.
-									</span>
-								) : null}
-								<span data-testid="slug-preview" className="pk-mono-small">
-									{slug === "" ? "~/projects/…" : `~/projects/${slug}`}
+						note={
+							mode === "clone" ? (
+								<span className="block" data-testid="clone-name-hint">
+									Leave it as is to use the name the repository gives itself.
 								</span>
-							</>
+							) : null
 						}
 					/>
 					{mode === "template" && (
@@ -243,9 +228,7 @@ export function CreateProjectDialog({
 							/>
 						</div>
 					)}
-					{/* Enter submits the form even though the button is in the footer. */}
-					<button type="submit" className="hidden" tabIndex={-1} aria-hidden="true" />
-				</form>
+				</ProjectNameForm>
 				<DialogError
 					error={
 						isStorageFull(create.error)

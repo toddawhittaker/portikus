@@ -952,6 +952,8 @@ reports. The agent compares it with the identity of the directory handle it
 opened and answers `PROJECT_NOT_FOUND` when they differ; a request without the
 header is served as before.
 
+Every project-scoped route opens the project the same way: a name that is a plain file under `~/projects`, not a directory, is refused with `PROJECT_NOT_FOUND`.
+
 The workspace agent exposes `GET /projects` (each entry is a slug, whether the
 directory holds a Git repository, and the directory's own identity), `GET /projects/:slug`,
 `POST /projects`, `POST /projects/:slug/rename`,
@@ -5676,6 +5678,8 @@ never accepts TCP 80 or 443 to a learned address directly, only through
 Squid, so a direct web connection opened in open mode stops at a switch
 to the allow-list.
 
+**Reading the applied policy.** The controller's `GET /egress-policy` reads `applied.json` with the same strict schema the worker uses. A damaged file answers `null`, as if nothing were applied, and logs a warning that carries no file contents.
+
 **Boot.** The helper also runs at boot, after `nftables.service` and
 before `incus.service`, and loads the last applied policy. If an
 allow-list or blocked-sites policy cannot be loaded, or `applied.json`
@@ -7070,7 +7074,7 @@ The project must define a process for:
 - revoking compromised credentials;
 - updating coding-agent CLIs.
 
-Added by the 2026-12 security review (#2472): when a critical or actively exploited vulnerability affects a component Portikus ships or runs on, the maintainer decides what to do within one business day and patches or mitigates within 72 hours, or records why not. `sudo portikus versions` on the server lists the running version of every shipped and underlying component, one line each: the kernel, Incus, Docker (the workspace image's, read from its manifest, since the host runs none), Caddy, Dex, PostgreSQL (the running server's), Node, the application's package, the workspace image and the bundled coding agents. Each is read with a fixed command or file as root. Incus is read from its daemon, and Caddy, Dex and Node from the executable of their service's systemd main process (`/proc/<pid>/exe`), which still runs the old binary after a package replaced it; when the installed version differs, the line names both and the unit to restart, and the command exits 1. One that cannot be read prints `unknown` and the command exits 1, so the smoke test fails on it. Releases are signed only from `main` after a merge by a maintainer, and the release workflow's signing step cannot run from any other branch or from a pull request (section 21.13). For the system's packages, Debian security updates install automatically (`unattended-upgrades`, set up by the `base` role) but never reboot the server on their own (`Automatic-Reboot "false"`), so an update that needs a reboot waits until the operator reboots by hand. An automatic reboot window set in the admin interface was proposed under #2403 and not built. A monthly workflow (`.github/workflows/pinned-versions.yml`, #2405) compares the hand-pinned Caddy, xcaddy, caddy-dns plugin, Debian image, Dex and bundled Node versions with upstream, the Dex and Caddy Go toolchain pins with the newest stable Go release in the same minor line (a new minor line is not behind), and the pinned distrobuilder commit with upstream's latest release tag (#2803) and opens or updates one issue titled "Hand-pinned components behind upstream", and closes it once every pin is current; it only reports, and a bump stays a hand-made pull request. Dex and Caddy are compiled from source with a pinned Go release (`dex_go_toolchain`, `caddy_go_toolchain`); each build records that release in a marker under `/usr/local/share/portikus`, so moving only the Go pin rebuilds the binary on the next configuration run. Watching that the server is up and collecting its logs centrally are the operator's responsibility (section 25.6).
+Added by the 2026-12 security review (#2472): when a critical or actively exploited vulnerability affects a component Portikus ships or runs on, the maintainer decides what to do within one business day and patches or mitigates within 72 hours, or records why not. `sudo portikus versions` on the server lists the running version of every shipped and underlying component, one line each: the kernel, Incus, Docker (the workspace image's, read from its manifest, since the host runs none), Caddy, Dex, PostgreSQL (the running server's), Node, the application's package, the workspace image and the bundled coding agents. Each is read with a fixed command or file as root. Incus is read from its daemon, and Caddy, Dex and Node from the executable of their service's systemd main process (`/proc/<pid>/exe`), which still runs the old binary after a package replaced it; when the installed version differs, the line names both and the unit to restart, and the command exits 1. One that cannot be read prints `unknown` and the command exits 1, so the smoke test fails on it. Releases are signed only from `main` after a merge by a maintainer, and the release workflow's signing step cannot run from any other branch or from a pull request (section 21.13). For the system's packages, Debian security updates install automatically (`unattended-upgrades`, set up by the `base` role) but never reboot the server on their own (`Automatic-Reboot "false"`), so an update that needs a reboot waits until the operator reboots by hand. An automatic reboot window set in the admin interface was proposed under #2403 and not built. A monthly workflow (`.github/workflows/pinned-versions.yml`, #2405) compares the hand-pinned Caddy, xcaddy, caddy-dns plugin, Debian image, Dex and bundled Node versions with upstream, the Go toolchain pin with the newest stable Go release in the same minor line (a new minor line is not behind), and the pinned distrobuilder commit with upstream's latest release tag (#2803) and opens or updates one issue titled "Hand-pinned components behind upstream", and closes it once every pin is current; it only reports, and a bump stays a hand-made pull request. Dex and Caddy are compiled from source with one pinned Go release (`go_toolchain`); each build records that release in a marker under `/usr/local/share/portikus`, so moving only the Go pin rebuilds the binary on the next configuration run. Watching that the server is up and collecting its logs centrally are the operator's responsibility (section 25.6).
 
 ### 24.13 Sign-in abuse
 
@@ -10069,6 +10073,23 @@ Includes:
 - test cleanups: API, worker and web tests on shared worlds and helpers, and browser tests that wait on real conditions.
 
 Acceptance: each issue's tests pass, and the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
+
+### Epic 99 — Fix batch 99: the audit refactors and three new defects
+
+Built on `epic/99-audit-refactors`. It closes #3023, #3022, #3019 and #2925 to #2934: the refactors the 2026-12-11 code audit left open, and three defects found since. No migrations. See sections 6.4, 7.6, 9.6, 9.7, 11.2, 18.2, 18.3, 20.1, 24.6, 24.12 and 25.8, and STACK.md section 13.
+
+Includes:
+
+- the workspace agent's one `/proc` stat parser and one process-gone check, a port stop that counts a zombie as exited, and one `projectPath()` that refuses a plain file under `~/projects` with `PROJECT_NOT_FOUND`;
+- API refactors: one presence hold for browser connections, one reader for root-helper request files, one 404 guard for admin directories, and the other small duplicates the audit named;
+- the controller, worker and shared packages' one copy each of the workspace name patterns, the terminal size range, the Git object id, the teaches-any-course query, the guard settings columns and the health timings, and a controller `GET /egress-policy` that reads `applied.json` strictly;
+- web refactors: one `Choice` radio group, one job-state table, a shared project-name form, a shared socket backoff, dialogs that close once, a 204 parsed through the schema, pane menus that work out Move into only when open, and a file tree pane split into upload, selection and dialog hooks;
+- primary link buttons on the shared `Button` and `IconButton` styles;
+- infrastructure: site limits tested against the contract, one Go toolchain pin for Dex and Caddy, shellcheck over the image's embedded scripts and the workspace agent's hook scripts, and a shared reader for CI pins;
+- three defects: the "Old image" tag follows a finished rebuild at once, the registry cache smoke check waits for a fresh write, and keys typed while a terminal's socket connects or reconnects are queued and sent on open;
+- flaky tests fixed at their cause: the terminal's size reaching tmux, a pencil rename surviving later Claude turns, the WebGL link test, the preview relay's check tick and the Old image browser test.
+
+Acceptance: each refactor's pinning tests pass unchanged; the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
 
 ### Estimated total
 

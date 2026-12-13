@@ -64,14 +64,6 @@ const KIND_LABEL: Record<NonNullable<ImageJobView["kind"]>, string> = {
 	"agents-rollback": "Roll back coding agent",
 };
 
-const STATE_LABEL: Record<ImageJobView["state"], string> = {
-	queued: "Waiting to start",
-	running: "Running",
-	succeeded: "Finished",
-	failed: "Failed",
-	refused: "Refused",
-};
-
 /** The Workspace image tab of the admin page (docs/SPEC.md section 22.4; ADR 0030). */
 export function ImageTab() {
 	const image = useAdminImage();
@@ -461,7 +453,6 @@ function JobGroup({
 				prefix="image"
 				kind={jobTitle(shown)}
 				state={shown.state}
-				stateLabel={STATE_LABEL[shown.state]}
 				step={<span className="pk-muted"> {shown.step}</span>}
 				message={shown.message}
 				messageLabel={shown.state === "succeeded" ? "Result" : "Reason"}

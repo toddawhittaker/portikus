@@ -489,22 +489,25 @@ jobs:
       DEX_DIR: /tmp/dex
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Read the pinned Dex version and commit
+      # The Go release is the play's, so CI builds what the VM builds.
+      - name: Read the pinned Dex version, commit and Go release
         id: pin
         run: |
           set -euo pipefail
-          version=$(awk '$1 == "dex_version:" { print $2 }' infra/ansible/site.yml)
-          commit=$(awk '$1 == "dex_commit:" { print $2 }' infra/ansible/site.yml)
-          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] && [ -n "$version" ]
+          version=$(infra/scripts/site-var.sh dex_version)
+          commit=$(infra/scripts/site-var.sh dex_commit)
+          go=$(infra/scripts/site-var.sh go_toolchain)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] && [[ "$go" =~ ^go[0-9.]+$ ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "go=$go" >> "$GITHUB_OUTPUT"
       # The binary and the pages it serves, from the pinned source.
       - name: Cache the Dex build
         id: dex-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ env.DEX_DIR }}/out
-          key: dex-${{ runner.os }}-${{ steps.pin.outputs.commit }}
+          key: dex-${{ runner.os }}-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.go }}
       - name: Fetch Dex at the pinned commit
         if: steps.dex-cache.outputs.cache-hit != 'true'
         run: |
@@ -520,20 +523,22 @@ jobs:
           go-version-file: ${{ env.DEX_DIR }}/src/go.mod
           # The Dex build cache above covers reruns.
           cache: false
-      # The same flags as the dex role (infra/ansible/roles/dex/tasks/main.yml).
+      # The same flags and Go release as the dex role (infra/ansible/roles/dex/tasks/main.yml).
       - name: Build Dex
         if: steps.dex-cache.outputs.cache-hit != 'true'
         working-directory: ${{ env.DEX_DIR }}/src
         env:
           GOFLAGS: -buildvcs=false
-          GOTOOLCHAIN: auto
+          GOTOOLCHAIN: ${{ steps.pin.outputs.go }}
         run: |
           set -euo pipefail
           mkdir -p "$DEX_DIR/out"
           go build -trimpath -ldflags "-w -X main.version=${{ steps.pin.outputs.version }}" -o "$DEX_DIR/out/dex" ./cmd/dex
           cp -r web "$DEX_DIR/out/web"
       - name: Check the Dex version
-        run: '"$DEX_DIR/out/dex" version | grep -F "Dex Version: ${{ steps.pin.outputs.version }}"'
+        run: |
+          "$DEX_DIR/out/dex" version | grep -F "Dex Version: ${{ steps.pin.outputs.version }}"
+          "$DEX_DIR/out/dex" version | grep -Fx "Go Version: ${{ steps.pin.outputs.go }}"
       # The role's real template and guards, with the published test users,
       # and the role's theme and template patches on a copy of the stock
       # pages, so the cached build stays stock.
@@ -811,10 +816,10 @@ jobs:
         id: caddy-version
         if: needs.changes.outputs.infra == 'true'
         run: |
-          version=$(sed -n 's/^ *caddy_version: v//p' infra/ansible/site.yml)
-          test -n "$version"
-          sha512=$(sed -n 's/^ *caddy_tarball_sha512: "\(.*\)"/\1/p' infra/ansible/site.yml)
-          test -n "$sha512"
+          set -euo pipefail
+          version=$(infra/scripts/site-var.sh caddy_version)
+          version=${version#v}
+          sha512=$(infra/scripts/site-var.sh caddy_tarball_sha512)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "sha512=$sha512" >> "$GITHUB_OUTPUT"
       - name: Cache Caddy

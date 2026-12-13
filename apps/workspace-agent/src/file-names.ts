@@ -1,11 +1,17 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import {
 	type FileNameSearchResponse,
 	MAX_FILE_NAME_MATCHES,
 	ProjectPath,
 } from "@portikus/contracts";
 import { AgentFailure } from "./errors.js";
-import { resolveInProject } from "./files.js";
+import { projectPath } from "./projects.js";
+import {
+	type RipgrepControl,
+	type RipgrepResult,
+	RipgrepSlots,
+	runRipgrep,
+} from "./ripgrep.js";
 
 /** How long one file-name search may run before it answers with what it has. */
 const FILE_NAME_SEARCH_TIMEOUT_MS = 3000;
@@ -19,7 +25,7 @@ const MAX_FILES_SCANNED = 200_000;
  * windows typing together reach this.
  */
 export const MAX_RUNNING_FILE_NAME_SEARCHES = 4;
-let runningSearches = 0;
+const slots = new RipgrepSlots(MAX_RUNNING_FILE_NAME_SEARCHES);
 
 export interface FileNameSearchOptions {
 	signal?: AbortSignal;
@@ -116,42 +122,23 @@ export async function searchFileNames(
 	limit: number,
 	options: FileNameSearchOptions = {},
 ): Promise<FileNameSearchResponse> {
-	// The same gate every file route uses, so the root is the same folder.
-	const root = await resolveInProject(homeDir, slug, "", { mustExist: true });
+	const root = await projectPath(slug, homeDir);
 	if (options.signal?.aborted) return { paths: [], truncated: false };
-	if (runningSearches >= MAX_RUNNING_FILE_NAME_SEARCHES) {
-		throw new AgentFailure("BUSY", "too many searches are running");
-	}
 
 	const wanted = Math.min(limit, MAX_FILE_NAME_MATCHES);
 	const maxScanned = options.maxScanned ?? MAX_FILES_SCANNED;
 	const lowered = query.toLowerCase();
-	const child = spawn("rg", RG_ARGS, {
-		cwd: root.path,
-		stdio: ["ignore", "pipe", "pipe"],
-		// An rg config file could otherwise inject flags such as --pre.
-		env: { ...process.env, RIPGREP_CONFIG_PATH: "" },
-	});
-	runningSearches += 1;
-	options.onChild?.(child);
-
 	const candidates: Candidate[] = [];
 	let matched = 0;
 	let scanned = 0;
 	let truncated = false;
-	let stopped = false;
-	const stop = () => {
-		if (!stopped) {
-			stopped = true;
-			child.kill("SIGKILL");
-		}
-	};
 
-	const consume = (path: string) => {
+	const consume = (path: string, control: RipgrepControl) => {
+		if (control.stopped) return;
 		scanned += 1;
 		if (scanned > maxScanned) {
 			truncated = true;
-			stop();
+			control.stop();
 			return;
 		}
 		if (!ProjectPath.safeParse(path).success) return;
@@ -161,44 +148,28 @@ export async function searchFileNames(
 		keepBest(candidates, { path, rank, depth: path.split("/").length }, wanted);
 	};
 
-	const timer = setTimeout(() => {
-		truncated = true;
-		stop();
-	}, options.timeoutMs ?? FILE_NAME_SEARCH_TIMEOUT_MS);
-	const onAbort = () => stop();
-	options.signal?.addEventListener("abort", onAbort, { once: true });
-
-	let pending = "";
-	child.stdout.setEncoding("utf8");
-	child.stdout.on("data", (chunk: string) => {
-		if (stopped) return;
-		const parts = (pending + chunk).split("\0");
-		pending = parts.pop() ?? "";
-		for (const part of parts) {
-			if (stopped) return;
-			if (part !== "") consume(part);
-		}
-	});
-	// Drained so a noisy run cannot stall ripgrep; the text is not kept.
-	child.stderr.resume();
-
+	let result: RipgrepResult;
 	try {
-		await new Promise<void>((resolve, reject) => {
-			child.once("error", () => {
-				reject(new AgentFailure("INTERNAL", "could not list files"));
-			});
-			child.once("close", resolve);
-		});
-	} finally {
-		clearTimeout(timer);
-		options.signal?.removeEventListener("abort", onAbort);
-		runningSearches -= 1;
+		result = await runRipgrep(
+			{
+				args: RG_ARGS,
+				cwd: root,
+				separator: "\0",
+				slots,
+				timeoutMs: options.timeoutMs ?? FILE_NAME_SEARCH_TIMEOUT_MS,
+				signal: options.signal,
+				onChild: options.onChild,
+			},
+			consume,
+		);
+	} catch (error) {
+		if (error instanceof AgentFailure) throw error;
+		throw new AgentFailure("INTERNAL", "could not list files");
 	}
 	if (options.signal?.aborted) return { paths: [], truncated: false };
-	if (!stopped && pending !== "") consume(pending);
 
 	return {
 		paths: candidates.map((candidate) => candidate.path),
-		truncated: truncated || matched > wanted,
+		truncated: truncated || result.timedOut || matched > wanted,
 	};
 }

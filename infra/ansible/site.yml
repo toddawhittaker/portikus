@@ -47,6 +47,10 @@
     # Not configurable: the image job and controller hard-code this path;
     # only tests override it.
     portikus_coding_agents_dir: /var/lib/portikus/coding-agents
+    # The root Docker cache helper's request directory, which the
+    # registry_cache role makes and the API writes to. The helper and its
+    # systemd units fix it too.
+    portikus_registry_jobs_dir: /var/lib/portikus/registry-jobs
     workspace_root_disk_quota: 10GB
     # Lower than SPEC 19.1's suggested 4 vCPU and 6 GiB so that several
     # workspaces fit on a small VM; the development VM has 8 GiB in all.
@@ -216,6 +220,12 @@
     # by commas or spaces.  LDAP does not go through the egress proxy.
     portikus_ldap_ip_allow: >-
       {{ lookup('env', 'PORTIKUS_LDAP_IP_ALLOW') | replace(',', ' ') | split | select | list }}
+    # The Go release Dex and Caddy are built with, so their standard
+    # library is current whatever their go.mod asks for (docs/SPEC.md
+    # section 24.12). It must be at least the go line of Dex's go.mod
+    # (go 1.27.0 at v2.46.1); with auto, Go would pick the oldest release
+    # Caddy's go.mod allows, whose standard library Trivy flags.
+    go_toolchain: go1.27.5
     # Dex is built from source at this upstream commit (docs/adr/0023).
     # Bump both together, after reading the upstream release notes.
     dex_version: v2.46.1

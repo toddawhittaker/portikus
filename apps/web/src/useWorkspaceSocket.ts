@@ -7,6 +7,7 @@ import {
 	type Workspace,
 } from "@portikus/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { backoff } from "./api/backoff.js";
 import { sessionEnded } from "./api/sessionEnded.js";
 import { wsUrl } from "./api/ws.js";
 import { announceLayout } from "./layout/announcements.js";
@@ -111,7 +112,7 @@ export function useWorkspaceSocket(
 		let socket: WebSocket | null = null;
 		let heartbeat: ReturnType<typeof setInterval> | undefined;
 		let retry: ReturnType<typeof setTimeout> | undefined;
-		let backoffMs = RECONNECT_MS;
+		const refused = backoff(RECONNECT_MS, MAX_RECONNECT_MS);
 
 		function connect(id: string) {
 			if (stopped) return;
@@ -123,7 +124,7 @@ export function useWorkspaceSocket(
 
 			next.onopen = () => {
 				opened = true;
-				backoffMs = RECONNECT_MS;
+				refused.reset();
 				heartbeat = setInterval(() => {
 					if (next.readyState === WebSocket.OPEN) {
 						next.send(JSON.stringify({ type: "heartbeat" }));
@@ -164,8 +165,7 @@ export function useWorkspaceSocket(
 					// workspace itself: 401 means the session is gone, 404 that there
 					// is no such workspace for this person, so retrying is pointless.
 					// Anything else may pass, so back off rather than hammer the server.
-					const wait = backoffMs;
-					backoffMs = Math.min(backoffMs * 2, MAX_RECONNECT_MS);
+					const wait = refused.next();
 					void fetch(`/workspaces/${id}`, { credentials: "same-origin" })
 						.then((response) => {
 							if (stopped) return;

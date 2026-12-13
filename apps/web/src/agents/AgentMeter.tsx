@@ -166,7 +166,7 @@ function ProviderStatus({
 					className="pk-meter-line--slim"
 				/>
 				{/* In the name and the details; hidden here so the strip stays short. */}
-				<span className="pk-visually-hidden">resets {resets}</span>
+				<span className="sr-only">resets {resets}</span>
 			</button>
 			{detail}
 		</>

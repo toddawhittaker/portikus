@@ -2,6 +2,7 @@ import { Button, EmptyState } from "@portikus/ui";
 import { useLayoutStore } from "../layout/store.js";
 import type { Problem } from "../lsp/store.js";
 import { useShowRightPane } from "../shell/rightPane.js";
+import { plural } from "../text.js";
 import { type FileProblems, useProblems } from "./problems.js";
 import "./problems.css";
 
@@ -10,10 +11,6 @@ const SEVERITY_WORD = {
 	warning: "Warning",
 	info: "Information",
 } as const;
-
-function plural(count: number, word: string): string {
-	return `${count} ${word}${count === 1 ? "" : "s"}`;
-}
 
 function summary(files: readonly FileProblems[]): string {
 	const all = files.flatMap((file) => file.problems);

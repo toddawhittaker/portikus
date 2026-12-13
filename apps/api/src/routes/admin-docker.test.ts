@@ -113,24 +113,50 @@ beforeEach(async () => {
 	};
 });
 
+const DOCKER_ROUTES = [
+	["GET", "/admin/docker"],
+	["PUT", "/admin/docker/settings"],
+	["PUT", "/admin/docker/hub-credential"],
+	["DELETE", "/admin/docker/hub-credential"],
+	["POST", "/admin/docker/cache/clear"],
+	["PUT", "/admin/docker/seed/images"],
+	["POST", "/admin/docker/seed/jobs"],
+	["POST", "/admin/docker/seed/match"],
+	["GET", "/admin/docker/seed/jobs"],
+	["GET", "/admin/docker/usage"],
+] as const;
+
 dbDescribe("access", () => {
 	test("a student is refused every Docker route", async () => {
-		for (const [method, url] of [
-			["GET", "/admin/docker"],
-			["PUT", "/admin/docker/settings"],
-			["PUT", "/admin/docker/hub-credential"],
-			["DELETE", "/admin/docker/hub-credential"],
-			["POST", "/admin/docker/cache/clear"],
-			["PUT", "/admin/docker/seed/images"],
-			["POST", "/admin/docker/seed/jobs"],
-			["POST", "/admin/docker/seed/match"],
-			["GET", "/admin/docker/seed/jobs"],
-			["GET", "/admin/docker/usage"],
-		] as const) {
+		for (const [method, url] of DOCKER_ROUTES) {
 			const res = await send(alice, method, url, method === "GET" ? undefined : {});
 			expect(res.statusCode, `${method} ${url}`).toBe(403);
 		}
 		expect(await requests()).toEqual([]);
+	});
+
+	// With no root helper installed the tab does not exist (SPEC.md 24.11).
+	test("with REGISTRY_JOBS_DIR unset every route is 404 and writes nothing", async () => {
+		const offApp = buildTestServer(world.db, world.mock.issuer);
+		await offApp.ready();
+		const jar = new CookieJar();
+		await loginAs(offApp, "carol", jar);
+		try {
+			for (const [method, url] of DOCKER_ROUTES) {
+				const res = await offApp.inject({
+					method,
+					url,
+					headers: csrfHeaders(jar, PUBLIC_URL),
+					...(method === "GET" ? {} : { payload: { images: ["redis:7"] } }),
+				});
+				expect(res.statusCode, `${method} ${url}`).toBe(404);
+			}
+		} finally {
+			await offApp.close();
+		}
+		const rows = await world.db.selectFrom("docker_seed_jobs").select("id").execute();
+		expect(rows).toEqual([]);
+		expect((await dockerAudits()).map((row) => row.action)).toEqual([]);
 	});
 });
 

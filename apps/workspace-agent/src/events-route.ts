@@ -1,8 +1,8 @@
 import type { WebSocket } from "@fastify/websocket";
-import { CloseCode, type FsEvent, MAX_EVENT_SOCKETS } from "@portikus/contracts";
+import { CloseCode, MAX_EVENT_SOCKETS } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
 import { AgentFailure } from "./errors.js";
-import { ProjectWatchers, WatchLimitedError } from "./watch.js";
+import { ProjectWatchers, type WatchFrame, WatchLimitedError } from "./watch.js";
 
 export interface EventsRouteOptions {
 	homeDir: string;
@@ -59,7 +59,7 @@ export async function eventsRoute(
 				const stop = await watchers.subscribe(
 					options.homeDir,
 					slug,
-					(event: FsEvent | null) => {
+					(event: WatchFrame | null) => {
 						if (event !== null) {
 							send(socket, event);
 							return;

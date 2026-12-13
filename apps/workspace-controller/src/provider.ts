@@ -26,6 +26,7 @@ import {
 	type StartInstanceResponse,
 	type StopInstanceResponse,
 	VOLUME_CREATE_TIMEOUT_MS,
+	workspaceVolumeName,
 } from "@portikus/contracts";
 import { errorMessage, type Logger, silentLogger } from "@portikus/observability";
 import {
@@ -260,32 +261,32 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 		// A volume that already exists is adopted only after it is checked.
 		const volumes = [
 			{
-				volume: `${name}-home`,
+				volume: workspaceVolumeName(name, "home"),
 				gib: sizes.homeGiB,
 				seeded: false,
 				existed: await ensureVolume(
 					this.host.client,
 					this.host.pool,
-					`${name}-home`,
+					workspaceVolumeName(name, "home"),
 					sizes.homeGiB,
 					{},
 					signal,
 				),
 			},
 			{
-				volume: `${name}-docker`,
+				volume: workspaceVolumeName(name, "docker"),
 				gib: sizes.dockerGiB,
 				seeded: true,
 				existed: await ensureDockerVolume(this.host, name, sizes.dockerGiB, signal),
 			},
 			{
-				volume: `${name}-recovery`,
+				volume: workspaceVolumeName(name, "recovery"),
 				gib: sizes.recoveryGiB,
 				seeded: false,
 				existed: await ensureVolume(
 					this.host.client,
 					this.host.pool,
-					`${name}-recovery`,
+					workspaceVolumeName(name, "recovery"),
 					sizes.recoveryGiB,
 					{},
 					signal,
@@ -406,7 +407,11 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 			});
 			this.logIfCallerLeft(name, caller);
 			return { forced: false };
-		} catch {
+		} catch (err) {
+			this.host.log.warn(
+				{ instance: name, err: errorMessage(err) },
+				"graceful stop failed; forcing the stop",
+			);
 			await forceStop(this.host, name, opts.timeoutSeconds);
 			this.logIfCallerLeft(name, caller);
 			return { forced: true };
@@ -498,7 +503,7 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 	): Promise<void> {
 		validateName(name);
 		const path = `/1.0/instances/${enc(name)}`;
-		const dockerVolume = `${name}-docker`;
+		const dockerVolume = workspaceVolumeName(name, "docker");
 		const { metadata: inst, etag } = await this.host.client.getWithEtag(
 			path,
 			Instance,
@@ -508,10 +513,11 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 
 		// The PUT below writes back what was read; if home is not in it, what
 		// was read is not what we think it is, so touch nothing.
-		if (inst.devices?.home?.source !== `${name}-home`) {
+		const home = workspaceVolumeName(name, "home");
+		if (inst.devices?.home?.source !== home) {
 			throw new IncusError(
 				"OPERATION_FAILED",
-				`instance ${name} has no home device on ${name}-home; refusing to reset Docker`,
+				`instance ${name} has no home device on ${home}; refusing to reset Docker`,
 			);
 		}
 

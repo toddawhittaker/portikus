@@ -4,6 +4,7 @@ import { lstat, mkdtemp, readdir, readlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	GIT_OBJECT_ID_PATTERN,
 	GIT_TIMEOUT_MS,
 	type GitDiff,
 	type GitEntry,
@@ -17,12 +18,11 @@ import {
 	emptyStatus,
 	type GitDebugLog,
 	isRepoRoot,
-	OBJECT_ID,
 	type PathState,
-	projectDir,
 	showFromRev,
 } from "./git.js";
 import { gitKilled, readGit, runGit } from "./git-runner.js";
+import { projectPath } from "./projects.js";
 
 /** Directories that must not be copied into the baseline object. */
 const BASELINE_SKIP = new Set(["node_modules", ".git", "dist", ".next"]);
@@ -63,7 +63,8 @@ export async function recordBaseline(dir: string): Promise<{
 	if (!created.ok) return { baselineObjectId: null, baselineHead };
 	const printed = created.stdout.toString().trim();
 	const objectId = printed === "" ? (baselineHead ?? "") : printed;
-	if (!OBJECT_ID.test(objectId)) return { baselineObjectId: null, baselineHead };
+	if (!GIT_OBJECT_ID_PATTERN.test(objectId))
+		return { baselineObjectId: null, baselineHead };
 	const withExtras = await attachUntracked(dir, objectId);
 	return { baselineObjectId: withExtras, baselineHead };
 }
@@ -258,7 +259,7 @@ async function objectIdFrom(
 ): Promise<string | null> {
 	const result = await runGit(args, dir, 128, GIT_TIMEOUT_MS, options);
 	const oid = result.ok ? result.stdout.toString().trim() : "";
-	return OBJECT_ID.test(oid) ? oid : null;
+	return GIT_OBJECT_ID_PATTERN.test(oid) ? oid : null;
 }
 
 /**
@@ -289,7 +290,7 @@ async function untrackedSide(
 		const meta = record.slice(0, tab).split(" ");
 		const oid = meta[2] ?? "";
 		const path = record.slice(tab + 1);
-		if (!OBJECT_ID.test(oid) || !path) continue;
+		if (!GIT_OBJECT_ID_PATTERN.test(oid) || !path) continue;
 		map.set(path, oid);
 	}
 	return map;
@@ -415,10 +416,10 @@ export async function baselineStatus(
 	objectId: string,
 	options: { log?: GitDebugLog } = {},
 ): Promise<GitStatus> {
-	if (!OBJECT_ID.test(objectId)) {
+	if (!GIT_OBJECT_ID_PATTERN.test(objectId)) {
 		throw new AgentFailure("BAD_REQUEST", "invalid object");
 	}
-	const dir = await projectDir(homeDir, slug);
+	const dir = await projectPath(slug, homeDir);
 	if (!(await isRepoRoot(dir))) return emptyStatus();
 	const kind = await runGit(["cat-file", "-t", objectId], dir, 64);
 	if (!kind.ok) {
@@ -510,7 +511,7 @@ export async function baselineDiff(
 	relPath: string,
 	options: { log?: GitDebugLog } = {},
 ): Promise<GitDiff> {
-	if (!OBJECT_ID.test(objectId)) {
+	if (!GIT_OBJECT_ID_PATTERN.test(objectId)) {
 		throw new AgentFailure("BAD_REQUEST", "invalid object");
 	}
 	const { dir, repo, target } = await diffablePath(homeDir, slug, relPath);

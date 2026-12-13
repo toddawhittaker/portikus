@@ -10,7 +10,8 @@ import { type OperationInputValues, runOperation } from "../catalog/run.js";
 import { toolResult } from "../mcp/result.js";
 import { toolName } from "../mcp/server.js";
 import type { AssistantHub } from "./hub.js";
-import type { TurnCaller } from "./loop.js";
+import { FAILED_TEXT, type TurnCaller } from "./loop.js";
+import { plainJson } from "./plain-json.js";
 import { loadEvents, nameConversation, touchConversation } from "./store.js";
 import { RUN_TOOL, textOf } from "./tools.js";
 
@@ -33,8 +34,6 @@ export type DiagnosePlan = {
 
 /** About a screenful per read, so five reads never swamp the model's context. */
 const DIAGNOSE_RESULT_CHARS = 6000;
-
-const FAILED_TEXT = "Something went wrong, and the assistant stopped.";
 
 export const UuidText = z.string().uuid();
 
@@ -226,7 +225,7 @@ export async function startDiagnose(
 				id: call.id,
 				name: call.name,
 				title: call.title,
-				input: JSON.parse(JSON.stringify(call.input)),
+				input: plainJson(call.input),
 			});
 		}
 		for (const call of calls) {

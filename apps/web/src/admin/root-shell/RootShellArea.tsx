@@ -307,7 +307,7 @@ export function RootShellArea({ visible, onLoss }: RootShellAreaProps) {
 												focused={focusedId === id}
 												alone={tab.root.type === "leaf"}
 												dropEdge={drop?.paneId === id ? drop.edge : null}
-												moveTargets={panes.moveTargetsFor(id)}
+												moveTargets={() => panes.moveTargetsFor(id)}
 												onFocus={(shellId) => store.getState().setFocused(shellId)}
 												onSplit={split}
 												onMoveToNewTab={panes.moveToNewTab}

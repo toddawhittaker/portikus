@@ -9,11 +9,7 @@ import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from "fastify";
 import type { Kysely } from "kysely";
 import { AgentCallError, type AgentClient } from "../agent-client.js";
 import { sendError } from "../http.js";
-import {
-	claimLongOperation,
-	claimOperation,
-	releaseLongOperation,
-} from "./long-operation.js";
+import { claimOperation } from "./long-operation.js";
 import { lockedProjectRoom, projectRoom, sendProjectLimit } from "./project-budget.js";
 import {
 	type ProjectRow,
@@ -274,7 +270,10 @@ export function isSlowCreate(input: CreateProjectRequest): boolean {
 	return input.source !== "new";
 }
 
-/** Plan and make a project in one request. Null after answering a refusal. */
+/**
+ * Plan and make a new project in one request; a clone or template copy goes
+ * through replyWithBackgroundCreate instead. Null after answering a refusal.
+ */
 export async function createProject(
 	db: Kysely<Database>,
 	config: ApiConfig,
@@ -284,11 +283,5 @@ export async function createProject(
 ): Promise<{ row: ProjectRow; isGitRepo: boolean } | null> {
 	const plan = await planProject(db, config, scope, reply, input);
 	if (!plan) return null;
-	const slow = isSlowCreate(input);
-	if (slow && !claimLongOperation(scope.workspaceId, reply)) return null;
-	try {
-		return await makeProject(db, scope.workspaceId, reply, plan, reply.log);
-	} finally {
-		if (slow) releaseLongOperation(scope.workspaceId);
-	}
+	return makeProject(db, scope.workspaceId, reply, plan, reply.log);
 }

@@ -1,4 +1,5 @@
 import { CloseCode } from "@portikus/contracts";
+import { backoff } from "../api/backoff.js";
 import { sessionEnded } from "../api/sessionEnded.js";
 import { wsUrl } from "../api/ws.js";
 import { decodeTerminalFrame, type TerminalGoneReason } from "./terminalFrames.js";
@@ -16,6 +17,16 @@ export const FATAL_CLOSE_CODES = new Set<number>([
 	1009,
 	CloseCode.SERVER_ERROR,
 ]);
+
+/**
+ * Input typed while the socket connects is sent as one frame when it opens,
+ * and that frame is kept to this many UTF-8 bytes of JSON; the input that
+ * would pass it, and all after it, is dropped (SPEC.md §9.6). The API holds
+ * at most 64 KiB and 256 frames of input until it reaches the agent, and
+ * closes the terminal past that (SPEC.md §24.1), so half of it is left for
+ * what is typed after this socket opens.
+ */
+export const QUEUED_INPUT_MAX_FRAME_BYTES = 32 * 1024;
 
 type TerminalGoneFrame = { reason: TerminalGoneReason; at?: string };
 
@@ -55,6 +66,7 @@ export interface TerminalSocketEvents {
 }
 
 export interface TerminalSocket {
+	/** Send a frame now. While the socket connects, input is queued and other frames dropped. */
 	send: (message: unknown) => void;
 	/** Close the socket and never reconnect. */
 	stop: () => void;
@@ -63,7 +75,8 @@ export interface TerminalSocket {
 /**
  * Connects one terminal's socket at `path`, with the size added as its query,
  * and reconnects it with a doubling backoff, up to five attempts in a row. A
- * 4401 close hands over to `sessionEnded()`.
+ * 4401 close hands over to `sessionEnded()`. Input sent while it connects
+ * or waits to retry goes out when it opens, and is dropped if it stops.
  */
 export function openTerminalSocket(
 	path: string,
@@ -72,11 +85,37 @@ export function openTerminalSocket(
 	let stopped = false;
 	let socket: WebSocket | null = null;
 	let retry: ReturnType<typeof setTimeout> | undefined;
-	let backoffMs = RECONNECT_MS;
+	const wait = backoff(RECONNECT_MS, MAX_RECONNECT_MS);
 	let attempts = 0;
+	let queued = "";
+	let queueFull = false;
+	const encoder = new TextEncoder();
+	const frameBytes = (data: string) => encoder.encode(inputFrame(data)).length;
+
+	function queueInput(data: string) {
+		if (queueFull) return;
+		const next = queued + data;
+		if (frameBytes(next) > QUEUED_INPUT_MAX_FRAME_BYTES) {
+			// Later, shorter input must not land after a gap in what was typed.
+			queueFull = true;
+			return;
+		}
+		queued = next;
+	}
+
+	function dropQueue() {
+		queued = "";
+		queueFull = false;
+	}
+
+	/** Stop for good: nothing queued can be sent any more. */
+	function halt() {
+		stopped = true;
+		dropQueue();
+	}
 
 	function giveUp() {
-		stopped = true;
+		halt();
 		events.onLost();
 	}
 
@@ -89,8 +128,10 @@ export function openTerminalSocket(
 		socket = next;
 
 		next.onopen = () => {
-			backoffMs = RECONNECT_MS;
+			wait.reset();
 			attempts = 0;
+			if (queued !== "") next.send(inputFrame(queued));
+			dropQueue();
 			events.onOpen();
 		};
 
@@ -105,7 +146,7 @@ export function openTerminalSocket(
 					}
 					return;
 				case "exit":
-					stopped = true;
+					halt();
 					events.onExit();
 					next.close();
 					return;
@@ -114,7 +155,7 @@ export function openTerminalSocket(
 						events.onError(frame.code);
 						return;
 					}
-					stopped = true;
+					halt();
 					events.onGone({ reason: frame.reason, at: frame.at });
 					next.close();
 					return;
@@ -140,17 +181,17 @@ export function openTerminalSocket(
 			events.onClose();
 			if (stopped) return;
 			if (event.code === CloseCode.SESSION_ENDED) {
-				stopped = true;
+				halt();
 				sessionEnded();
 				return;
 			}
 			if (events.onCloseCode?.(event.code)) {
-				stopped = true;
+				halt();
 				return;
 			}
 			if (event.code === CloseCode.TOO_MANY_SOCKETS) {
 				// Retrying would only be refused again until another socket closes.
-				stopped = true;
+				halt();
 				events.onTooMany();
 				return;
 			}
@@ -164,9 +205,7 @@ export function openTerminalSocket(
 				return;
 			}
 			events.onReconnecting();
-			const wait = backoffMs;
-			backoffMs = Math.min(backoffMs * 2, MAX_RECONNECT_MS);
-			retry = setTimeout(connect, wait);
+			retry = setTimeout(connect, wait.next());
 		};
 	}
 
@@ -176,12 +215,24 @@ export function openTerminalSocket(
 		send(message) {
 			if (socket && socket.readyState === WebSocket.OPEN) {
 				socket.send(JSON.stringify(message));
+			} else if (!stopped && isInput(message)) {
+				queueInput(message.data);
 			}
 		},
 		stop() {
-			stopped = true;
+			halt();
 			if (retry !== undefined) clearTimeout(retry);
 			socket?.close();
 		},
 	};
+}
+
+function inputFrame(data: string): string {
+	return JSON.stringify({ type: "input", data });
+}
+
+function isInput(message: unknown): message is { type: "input"; data: string } {
+	if (typeof message !== "object" || message === null) return false;
+	const frame = message as { type?: unknown; data?: unknown };
+	return frame.type === "input" && typeof frame.data === "string";
 }

@@ -22,6 +22,7 @@ import {
 import { sha256Hex } from "./hash.js";
 import { isCourseIssuer } from "./links.js";
 import { accountNeedsSecondFactor } from "./second-factor.js";
+import { teachesAnyCourse } from "./teaches.js";
 import { type AuthUser, isStaff, STAFF_ROLES } from "./types.js";
 
 /**
@@ -106,20 +107,6 @@ function expiryFrom(now: Date, periodDays: number | null): Date | null {
 	return periodDays === null ? null : new Date(now.getTime() + periodDays * DAY_MS);
 }
 
-/** Whether the user holds an instructor membership in any course, closed ones included. */
-function teachesAnyCourse(eb: ExpressionBuilder<Database, "users">) {
-	return eb
-		.exists(
-			eb
-				.selectFrom("lti_memberships")
-				.select("lti_memberships.user_id")
-				.whereRef("lti_memberships.user_id", "=", "users.id")
-				.where("lti_memberships.role", "=", "instructor"),
-		)
-		.$castTo<boolean>()
-		.as("teaches");
-}
-
 /**
  * A course account's staff role comes from the LMS, so it holds only while a
  * current instructor membership does (SPEC.md section 5.2).
@@ -156,7 +143,7 @@ export async function resolveApiKey(
 			"settings.acceptable_use_version as current_use_version",
 			"users.oidc_issuer",
 		])
-		.select(teachesAnyCourse)
+		.select((eb) => teachesAnyCourse(eb).as("teaches"))
 		.where("api_keys.token_hash", "=", hashApiKey(secret))
 		.where("api_keys.revoked_at", "is", null)
 		.where((eb) =>
@@ -236,7 +223,7 @@ export async function createApiKey(
 	const owner = await db
 		.selectFrom("users")
 		.select(["role", "oidc_issuer", "oidc_subject"])
-		.select(teachesAnyCourse)
+		.select((eb) => teachesAnyCourse(eb).as("teaches"))
 		.where("id", "=", userId)
 		.where("disabled_at", "is", null)
 		.executeTakeFirst();
@@ -287,7 +274,7 @@ export async function renewApiKey(
 	const owner = await db
 		.selectFrom("users")
 		.select("oidc_issuer")
-		.select(teachesAnyCourse)
+		.select((eb) => teachesAnyCourse(eb).as("teaches"))
 		.where("id", "=", userId)
 		.executeTakeFirst();
 	if (owner && !staffRoleCurrent(owner)) return { ok: false, reason: "not_staff" };

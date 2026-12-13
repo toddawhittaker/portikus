@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { NameDialog } from "./NameDialog.js";
 
 describe("the name dialog", () => {
@@ -26,5 +26,20 @@ describe("the name dialog", () => {
 		await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 
 		expect([field.selectionStart, field.selectionEnd]).toEqual([7, 7]);
+	});
+
+	it("the Close button dismisses it once, through the dialog root", () => {
+		const onClose = vi.fn();
+		render(
+			<NameDialog
+				title="New file"
+				label="Name"
+				confirmLabel="Create"
+				onSubmit={() => {}}
+				onClose={onClose}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Close" }));
+		expect(onClose).toHaveBeenCalledTimes(1);
 	});
 });

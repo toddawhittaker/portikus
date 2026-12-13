@@ -172,13 +172,13 @@
 	height: 36px;
 	padding-block: var(--space-1);
 	vertical-align: middle;
-	line-height: 18px;
+	line-height: var(--leading-sm);
 }
 .pk-log-table .pk-log-row > td:first-child {
 	padding-inline-end: 0;
 }
 .pk-log-table .pk-log-row .pk-mono-small {
-	line-height: 18px;
+	line-height: var(--leading-sm);
 }
 .pk-log-table .pk-log-row[data-level="warn"] > td:first-child {
 	box-shadow: inset 3px 0 0 var(--status-warning);
@@ -248,7 +248,7 @@
 	margin-block-start: 2px;
 	font-family: var(--font-mono);
 	font-size: var(--text-xs);
-	line-height: 16px;
+	line-height: var(--leading-xs);
 	color: var(--ink-muted);
 }
 .pk-log-code {

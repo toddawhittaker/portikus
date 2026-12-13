@@ -1,6 +1,6 @@
 import type { EntraRoleSource, SigninProvider, SigninView } from "@portikus/contracts";
 import { TextField } from "@portikus/ui";
-import { Choice } from "../certificate/Choice.js";
+import { Choice } from "../../common/Choice.js";
 import { TextAreaField } from "../TextAreaField.js";
 import {
 	FIELD_ID,

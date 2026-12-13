@@ -266,11 +266,21 @@ test.describe("the pick button", () => {
 		await page.getByTestId("preview-back").focus();
 		await page.keyboard.press("Shift+Tab");
 		await expect(button).toBeFocused();
+		// Hovering it adds no fill, since it cannot act.
+		await button.hover();
+		await expect(button).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 		// The tooltip is for sight only; the description above is what is read.
 		await expect(page.locator(".pk-tooltip")).toContainText(NO_AGENT_TEXT);
 		await page.keyboard.press("Enter");
 		await expect(button).toHaveAttribute("aria-pressed", "false");
 		await expect(layer(page)).toHaveCount(0);
+		// A click does nothing either, and it lands focus on the button. Forced, because Playwright waits forever for an aria-disabled button to enable.
+		await page.getByTestId("preview-back").focus();
+		await expect(button).not.toBeFocused();
+		await button.click({ force: true });
+		await expect(button).toHaveAttribute("aria-pressed", "false");
+		await expect(layer(page)).toHaveCount(0);
+		await expect(button).toBeFocused();
 	});
 
 	test("is hidden in a Traditional course", async ({ page, context }) => {

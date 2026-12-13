@@ -30,7 +30,8 @@ import { type Hold, holdWhileBackedUp } from "./backpressure.js";
 import { type BoundedRead, readBounded } from "./bounded-read.js";
 import { AgentFailure, isMissing, sendError } from "./errors.js";
 import { killProcessTree, readStartTime } from "./process-tree.js";
-import { resolveProject } from "./projects.js";
+import { projectPath } from "./projects.js";
+import { confinedCommand } from "./resource-limits.js";
 import { studentEnv } from "./student-env.js";
 
 /** Close code for a socket asking about a run that does not exist. */
@@ -46,13 +47,6 @@ const MAX_REMEMBERED_RUNS = 50;
 /** The size a check's PTY reports. Wide enough that test output is not wrapped. */
 const CHECK_COLS = 120;
 const CHECK_ROWS = 30;
-// Well above the agent's 0, so the kernel picks a check first when the
-// container runs out of memory; an unprivileged process may raise its own.
-const CHECK_OOM_SCORE_ADJ = "500";
-// Same cap as the terminals unit's TasksMax=1700 in
-// infra/workspace-image/portikus.yaml (SPEC.md §19.3): a fork bomb in a
-// check runs out of processes before the agent cannot fork.
-const CHECK_MAX_PROCESSES = 1700;
 
 /** How a finished or failed run is remembered, and who is watching it. */
 interface LiveRun {
@@ -97,7 +91,7 @@ export class CheckRunner {
 		/** Overridden by tests so they can drive a fake PTY. */
 		private readonly spawnPty: typeof spawn = spawn,
 		/** Overridden by tests, since the limit counts every task the user owns. */
-		private readonly maxProcesses: number = CHECK_MAX_PROCESSES,
+		private readonly maxProcesses?: number,
 	) {}
 
 	/** The last run of each check of one project, live or finished. */
@@ -160,30 +154,20 @@ export class CheckRunner {
 		try {
 			// A login shell is what the student would type the command in, so
 			// their own PATH and version managers apply (SPEC.md §18.1).
-			// choom raises the OOM score, then execs bash, so a check that
-			// exhausts memory is killed before the agent (ADR 0035). prlimit
-			// execs in turn, so the pty's pid is still the check's shell.
-			pty = this.spawnPty(
-				"prlimit",
-				[
-					`--nproc=${this.maxProcesses}:${this.maxProcesses}`,
-					"--",
-					"choom",
-					"-n",
-					CHECK_OOM_SCORE_ADJ,
-					"--",
-					"bash",
-					"-lc",
-					options.check.command,
-				],
-				{
-					name: "xterm-256color",
-					cols: CHECK_COLS,
-					rows: CHECK_ROWS,
-					cwd: options.cwd,
-					env: studentEnv(),
-				},
+			// Confined so a check that exhausts memory or processes fails
+			// before the agent does; the pty's pid is still the check's shell.
+			const confined = confinedCommand(
+				"bash",
+				["-lc", options.check.command],
+				this.maxProcesses,
 			);
+			pty = this.spawnPty(confined.file, confined.args, {
+				name: "xterm-256color",
+				cols: CHECK_COLS,
+				rows: CHECK_ROWS,
+				cwd: options.cwd,
+				env: studentEnv(),
+			});
 		} catch (error) {
 			this.log.error({ error: errorMessage(error) }, "check failed to start");
 			this.finish(options.slug, run, { type: "error", code: "SPAWN_FAILED" }, "error");
@@ -378,16 +362,10 @@ export async function readChecksFile(
 	homeDir: string,
 	slug: string,
 ): Promise<{ checks: CheckDefinition[]; error: string | null }> {
-	const project = await resolveProject(slug, homeDir);
-	if (!project.exists) {
-		throw new AgentFailure("PROJECT_NOT_FOUND", "no such project");
-	}
+	const path = await projectPath(slug, homeDir);
 	let read: BoundedRead;
 	try {
-		read = await readBounded(
-			join(project.path, CHECKS_FILE_PATH),
-			MAX_CHECKS_FILE_BYTES,
-		);
+		read = await readBounded(join(path, CHECKS_FILE_PATH), MAX_CHECKS_FILE_BYTES);
 	} catch (error) {
 		if (isMissing(error)) return { checks: [], error: null };
 		return { checks: [], error: `${CHECKS_FILE_PATH} could not be read.` };
@@ -495,14 +473,11 @@ export async function checksRoute(
 	instance.post("/projects/:slug/checks/:id/runs", async (request, reply) => {
 		const { slug, id } = request.params as { slug: string; id: string };
 		try {
-			const project = await resolveProject(slug, options.homeDir);
-			if (!project.exists) {
-				throw new AgentFailure("PROJECT_NOT_FOUND", "no such project");
-			}
+			const path = await projectPath(slug, options.homeDir);
 			const file = await readChecksFile(options.homeDir, slug);
 			const check = file.checks.find((candidate) => candidate.id === id);
 			if (!check) throw new AgentFailure("CHECK_NOT_FOUND", "no such check");
-			const run = runner.start({ slug, check, cwd: project.path });
+			const run = runner.start({ slug, check, cwd: path });
 			return reply.code(201).send(run);
 		} catch (error) {
 			return sendError(request, reply, error, "INTERNAL");

@@ -285,7 +285,7 @@ export function MediaView({
 	// from a region that was already on the page.
 	return (
 		<>
-			<p className="pk-visually-hidden" role="status" aria-live="polite">
+			<p className="sr-only" role="status" aria-live="polite">
 				{failedHere ? `This ${noun} could not be played` : ""}
 			</p>
 			{body}

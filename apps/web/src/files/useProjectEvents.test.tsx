@@ -201,6 +201,30 @@ test("a socket that worked for a while is retried straight away again", () => {
 	expect(FakeWebSocket.all).toHaveLength(3);
 });
 
+test("young drops wait 1, 2, 4, 8, then 15 s at most; after one that lived 5 s, the next wait starts over", () => {
+	mountSocket();
+	const dropAndWait = (ms: number) => {
+		const count = FakeWebSocket.all.length;
+		act(() => {
+			FakeWebSocket.last?.onclose?.({ code: 1006 });
+		});
+		act(() => {
+			vi.advanceTimersByTime(ms - 1);
+		});
+		expect(FakeWebSocket.all).toHaveLength(count);
+		act(() => {
+			vi.advanceTimersByTime(1);
+		});
+		expect(FakeWebSocket.all).toHaveLength(count + 1);
+	};
+	for (const ms of [1_000, 2_000, 4_000, 8_000, 15_000, 15_000]) dropAndWait(ms);
+	act(() => {
+		vi.advanceTimersByTime(5_000);
+	});
+	dropAndWait(15_000);
+	dropAndWait(1_000);
+});
+
 test("a reconnected socket refetches everything, because frames were missed", () => {
 	const { invalidate } = mountSocket();
 	act(() => {

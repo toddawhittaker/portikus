@@ -41,14 +41,10 @@ export function closeAction(code: number): CloseAction {
 	}
 }
 
-/** The backoff of useProjectEvents: 1 s doubling to 15 s, reset by a healthy socket. */
+/** The backoff of useProjectEvents: 1 s doubling to 15 s, started over by a socket that lived this long. */
 export const FIRST_RETRY_MS = 1000;
 export const MAX_RETRY_MS = 15_000;
-const HEALTHY_MS = 5_000;
-
-export function nextBackoff(current: number, livedMs: number): number {
-	return livedMs < HEALTHY_MS ? Math.min(current * 2, MAX_RETRY_MS) : FIRST_RETRY_MS;
-}
+export const HEALTHY_MS = 5_000;
 
 interface Message {
 	jsonrpc: "2.0";

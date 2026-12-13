@@ -13,6 +13,7 @@ import { toolName } from "../mcp/server.js";
 import { ROUTE_POLICY, stepUpNeedOf } from "../route-policy.js";
 import { type StepUpState, stepUpState } from "../sessions/step-up.js";
 import { BATCH_TOOL } from "./batch.js";
+import { plainJson } from "./plain-json.js";
 import type { StoredEvent } from "./store.js";
 
 /**
@@ -43,7 +44,7 @@ export function approvalCard(
 		id: toolCallId,
 		toolName: toolName(operation),
 		title: operation.description,
-		input: JSON.parse(JSON.stringify(input)),
+		input: plainJson(input),
 		options: [
 			{ id: APPROVE, label: "Approve", decision: "allowed" },
 			{ id: DENY, label: "Deny", decision: "denied" },
@@ -69,7 +70,7 @@ export function batchCard(
 	return {
 		...approvalCard(toolCallId, operation, {}, stepUp),
 		toolName: BATCH_TOOL,
-		input: JSON.parse(JSON.stringify(batch)),
+		input: plainJson(batch),
 		confirmText: batchConfirmText(batch, operation.risk),
 	};
 }

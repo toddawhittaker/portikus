@@ -14,6 +14,7 @@ import {
 } from "@portikus/contracts";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { backoff } from "../api/backoff.js";
 import { wsUrl } from "../api/ws.js";
 import { parentOf } from "./paths.js";
 import { fileKeys } from "./queries.js";
@@ -172,7 +173,7 @@ export function useProjectEvents(
 		let socket: WebSocket | null = null;
 		let retry: ReturnType<typeof setTimeout> | undefined;
 		let debounce: ReturnType<typeof setTimeout> | undefined;
-		let backoffMs = FIRST_RETRY_MS;
+		const wait = backoff(FIRST_RETRY_MS, MAX_RETRY_MS);
 		let pending: FsEvent[] = [];
 		let everOpened = false;
 
@@ -251,15 +252,10 @@ export function useProjectEvents(
 			next.onclose = (event: CloseEvent) => {
 				if (stopped) return;
 				if (limitedHere || REFUSED_CODES.has(event.code)) return;
-				const wait = backoffMs;
 				// A socket that died young is a failing connection, so wait longer
 				// next time; one that worked for a while starts over from the top.
-				if (Date.now() - startedAt < HEALTHY_MS) {
-					backoffMs = Math.min(backoffMs * 2, MAX_RETRY_MS);
-				} else {
-					backoffMs = FIRST_RETRY_MS;
-				}
-				retry = setTimeout(connect, wait);
+				retry = setTimeout(connect, wait.next());
+				if (Date.now() - startedAt >= HEALTHY_MS) wait.reset();
 			};
 
 			// A failed connection also closes, so the retry lives in onclose alone.

@@ -49,6 +49,7 @@ import {
 	socketStepUp,
 } from "./cards.js";
 import type { AssistantHub } from "./hub.js";
+import { plainJson } from "./plain-json.js";
 import { expireApprovals } from "./retention.js";
 import {
 	APPROVAL_MS,
@@ -91,7 +92,7 @@ const MAX_OUTPUT_TOKENS = 4096;
 const BUSY_TEXT =
 	"The assistant is still working on the last message. Wait for it, or stop it, before sending another.";
 const ANSWER_FIRST_TEXT = "Answer the approval card first, then send your message.";
-const FAILED_TEXT = "Something went wrong, and the assistant stopped.";
+export const FAILED_TEXT = "Something went wrong, and the assistant stopped.";
 export const SECRET_TEXT =
 	"That looks like a secret. Type it into the form on the page; it was not sent.";
 const NOT_FINISHED_TEXT = JSON.stringify({
@@ -252,7 +253,7 @@ type JsonInput = Extract<StoredEvent, { type: "tool.started" }>["input"];
 
 function asJson(value: unknown): JsonInput {
 	try {
-		return JSON.parse(JSON.stringify(value ?? {}));
+		return plainJson(value ?? {});
 	} catch {
 		return {};
 	}

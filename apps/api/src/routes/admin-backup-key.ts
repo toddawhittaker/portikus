@@ -11,7 +11,7 @@ import { recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { ServerDeps } from "../deps.js";
-import { sendError } from "../http.js";
+import { requireDirOr404, sendError } from "../http.js";
 import { requireStepUp } from "../sessions/step-up.js";
 
 const adminOnly = { preHandler: requireRole("administrator") };
@@ -123,12 +123,6 @@ export function registerAdminBackupKeyRoutes(
 	// asks right after a download sees it.
 	let marking: Promise<void> = Promise.resolve();
 
-	function off(reply: FastifyReply): boolean {
-		if (socketPath) return false;
-		sendError(reply, 404, "NOT_FOUND", "Not found.");
-		return true;
-	}
-
 	function unavailable(reply: FastifyReply, error: unknown) {
 		// The message names the socket's failure only; no answer text is in it.
 		app.log.warn(
@@ -169,7 +163,7 @@ export function registerAdminBackupKeyRoutes(
 	}
 
 	app.get("/admin/backups/key", adminOnly, async (_request, reply) => {
-		if (off(reply) || !socketPath) return;
+		if (!requireDirOr404(socketPath, reply)) return;
 		try {
 			return await readStatus(socketPath);
 		} catch (error) {
@@ -178,7 +172,7 @@ export function registerAdminBackupKeyRoutes(
 	});
 
 	app.post("/admin/backups/key/download", adminOnly, async (request, reply) => {
-		if (off(reply) || !socketPath) return;
+		if (!requireDirOr404(socketPath, reply)) return;
 		const admin = requireUser(request);
 		let words: string[];
 		let key: string;
@@ -258,7 +252,7 @@ export function registerAdminBackupKeyRoutes(
 	}
 
 	app.post("/admin/backups/key", adminOnly, async (request, reply) => {
-		if (off(reply) || !socketPath) return;
+		if (!requireDirOr404(socketPath, reply)) return;
 		const admin = requireUser(request);
 		const body = BackupKeyUpload.safeParse(request.body ?? {});
 		if (!body.success) {

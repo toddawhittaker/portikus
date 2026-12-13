@@ -151,7 +151,7 @@ export function CsvView({ path, text, onShowText }: CsvViewProps) {
 					</table>
 				</section>
 			</div>
-			<p className="pk-visually-hidden" role="status" aria-live="polite">
+			<p className="sr-only" role="status" aria-live="polite">
 				{announcement}
 			</p>
 			{table.totalColumns > CSV_COLUMN_LIMIT ? (
