@@ -6,15 +6,7 @@
  * it is disabled and says why. While picking it reads as pressed, and a
  * second press stops.
  */
-import {
-	Icon,
-	IconButton,
-	Menu,
-	MenuItem,
-	MenuRoot,
-	MenuTrigger,
-	Tooltip,
-} from "@portikus/ui";
+import { IconButton, Menu, MenuItem, MenuRoot, MenuTrigger } from "@portikus/ui";
 import { useId, useRef, useState } from "react";
 import {
 	type AgentDropTarget,
@@ -102,26 +94,22 @@ export function PickControl({ pick, ready }: PickControlProps) {
 	// Kept reachable by Tab and named with its reason, which the tooltip shows
 	// on focus as well as hover (SPEC.md §25.8); a press does nothing.
 	const button = disabled ? (
-		<Tooltip
-			decorative
-			content={
+		<IconButton
+			icon="map-pin"
+			label={LABEL}
+			tooltip={
 				<>
 					{LABEL}: {reason}
 				</>
 			}
-		>
-			<button
-				type="button"
-				className="pk-iconbtn pk-preview-pick-off pk-focus-ring relative inline-grid size-[var(--size-control-sm)] place-items-center rounded-sm border border-transparent bg-transparent p-0 text-ink-muted"
-				aria-label={LABEL}
-				aria-disabled="true"
-				aria-pressed={false}
-				aria-describedby={reasonId}
-				data-testid="preview-pick"
-			>
-				<Icon name="map-pin" size="sm" />
-			</button>
-		</Tooltip>
+			decorative
+			size="sm"
+			className="pk-preview-pick-off"
+			aria-disabled="true"
+			aria-pressed={false}
+			aria-describedby={reasonId}
+			data-testid="preview-pick"
+		/>
 	) : (
 		<IconButton
 			icon="map-pin"

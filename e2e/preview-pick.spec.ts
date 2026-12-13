@@ -271,6 +271,11 @@ test.describe("the pick button", () => {
 		await page.keyboard.press("Enter");
 		await expect(button).toHaveAttribute("aria-pressed", "false");
 		await expect(layer(page)).toHaveCount(0);
+		// A click does nothing either, and it keeps focus.
+		await button.click();
+		await expect(button).toHaveAttribute("aria-pressed", "false");
+		await expect(layer(page)).toHaveCount(0);
+		await expect(button).toBeFocused();
 	});
 
 	test("is hidden in a Traditional course", async ({ page, context }) => {

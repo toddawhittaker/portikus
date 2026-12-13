@@ -9,6 +9,10 @@ export interface IconButtonProps
 	icon: IconName;
 	/** Required. Becomes aria-label and the tooltip text. */
 	label: string;
+	/** Replaces the label text in the tooltip, for a tooltip that says more than the name. */
+	tooltip?: React.ReactNode;
+	/** The tooltip repeats the name or description, so a screen reader hears it once. */
+	decorative?: boolean;
 	shortcut?: Key[];
 	variant?: "quiet" | "secondary";
 	size?: "sm" | "md";
@@ -19,6 +23,8 @@ export interface IconButtonProps
 export function IconButton({
 	icon,
 	label,
+	tooltip,
+	decorative,
 	shortcut,
 	variant = "quiet",
 	size = "md",
@@ -29,9 +35,10 @@ export function IconButton({
 	return (
 		<Tooltip
 			open={tooltipOpen || undefined}
+			decorative={decorative}
 			content={
 				<>
-					{label}
+					{tooltip ?? label}
 					{shortcut ? <ShortcutHint keys={shortcut} plain={true} /> : null}
 				</>
 			}

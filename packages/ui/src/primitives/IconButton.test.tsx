@@ -36,4 +36,50 @@ describe("IconButton", () => {
 		act(() => screen.getByRole("button", { name: "Project actions" }).focus());
 		expect(await screen.findByRole("tooltip")).toBeDefined();
 	});
+
+	it("shows the tooltip text in place of the label, keeping the label as the name", () => {
+		render(
+			<IconButton
+				icon="more"
+				label="Pick an element"
+				tooltip="Pick an element: open an agent first"
+				tooltipOpen={true}
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "Pick an element" })).toBeDefined();
+		expect(
+			screen.getAllByText("Pick an element: open an agent first").length,
+		).toBeGreaterThan(0);
+		expect(screen.queryByText("Pick an element")).toBeNull();
+	});
+
+	it("with no tooltip prop the tooltip is the label, described to assistive technology", async () => {
+		render(<IconButton icon="more" label="Project actions" />);
+		const button = screen.getByRole("button", { name: "Project actions" });
+		act(() => button.focus());
+		const tooltip = await screen.findByRole("tooltip");
+		expect(tooltip.textContent).toContain("Project actions");
+		expect(button.getAttribute("aria-describedby")).not.toBeNull();
+	});
+
+	it("a decorative tooltip leaves the description blank", async () => {
+		render(
+			<IconButton
+				icon="more"
+				label="Pick an element"
+				tooltip="Pick an element: why not"
+				decorative={true}
+			/>,
+		);
+		const button = screen.getByRole("button", { name: "Pick an element" });
+		act(() => button.focus());
+		expect(
+			(await screen.findAllByText("Pick an element: why not")).length,
+		).toBeGreaterThan(0);
+		// Radix still links the tooltip, but its description is blank.
+		const described = document.getElementById(
+			button.getAttribute("aria-describedby") ?? "",
+		);
+		expect(described?.textContent?.trim()).toBe("");
+	});
 });
