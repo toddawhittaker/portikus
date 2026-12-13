@@ -148,6 +148,12 @@ test("a browser that lists a terminal before its split is placed does not save i
 	const b = await secondPage(browser, student);
 	// B's terminal list poll comes every 15 seconds; B's clock is run past it below.
 	await b.clock.install();
+	const bSaves: string[] = [];
+	b.on("request", (request) => {
+		if (request.method() === "PUT" && request.url().endsWith("/layout")) {
+			bSaves.push(request.url());
+		}
+	});
 	try {
 		await b.goto(workspacePath(student.workspaceId, project.id));
 		await expect(pane(b, first)).toBeVisible({ timeout: 15_000 });
@@ -175,6 +181,10 @@ test("a browser that lists a terminal before its split is placed does not save i
 		// B shows the terminal in a tab of its own but saves nothing: run its
 		// clock past the delayed save and the layout version must not move.
 		await b.clock.runFor(2_000);
+		// Real time on purpose: a save the timer started needs a moment to
+		// leave the browser, and B's faked clock does not move this wait.
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		expect(bSaves).toEqual([]);
 		expect(await version()).toBe(1);
 
 		answer();

@@ -3,6 +3,7 @@ import {
 	createProject,
 	createStudent,
 	readSeededFile,
+	recordPasteUploads,
 	type TestProject,
 	terminalIds,
 	waitForTerminalEcho,
@@ -193,6 +194,7 @@ test.describe("image paste", () => {
 	test("text beside a picture is typed as text, once", async ({ page, context }) => {
 		const student = await createStudent(context);
 		const { terminalId } = await openTerminal(page, student.workspaceId);
+		const uploads = recordPasteUploads(page);
 
 		await firePaste(page, terminalId, {
 			text: "text-beside-picture",
@@ -203,6 +205,7 @@ test.describe("image paste", () => {
 			timeout: 15_000,
 		});
 		await waitForTerminalEcho(page, terminalId);
+		expect(uploads).toEqual([]);
 		const seen = (await rowsOf(page, terminalId).textContent()) ?? "";
 		expect(seen.split("text-beside-picture").length - 1).toBe(1);
 		expect(seen).not.toContain(".portikus/pastes");

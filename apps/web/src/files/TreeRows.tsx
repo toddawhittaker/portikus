@@ -435,7 +435,16 @@ const Row = memo(function Row({
 							/>
 						</span>
 					</ContextMenuTrigger>
-					<Menu label={`Actions for ${shown}`}>
+					<Menu
+						label={`Actions for ${shown}`}
+						onCloseAutoFocus={(event) => {
+							event.preventDefault();
+							// As in the ⋯ menu below: a late focus would pull focus out of a
+							// dialog an item opened, and its trap would reselect the field.
+							if (document.activeElement?.closest('[role="dialog"]')) return;
+							rowRef.current?.focus();
+						}}
+					>
 						<RowMenuItems node={node} />
 					</Menu>
 				</ContextMenu>

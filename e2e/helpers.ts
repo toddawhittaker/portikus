@@ -965,6 +965,29 @@ export async function waitForTerminalEcho(
 	await expect(pane.locator(".xterm-rows")).toContainText(marker);
 }
 
+/**
+ * Record each request that starts saving a pasted or dropped file: the
+ * `.portikus` folders made first, then the file written under
+ * `.portikus/pastes`. A check that nothing was typed after a refusal also
+ * needs this list empty, since the terminal echo only orders what was
+ * typed before it.
+ */
+export function recordPasteUploads(page: Page): string[] {
+	const uploads: string[] = [];
+	page.on("request", (request) => {
+		const url = new URL(request.url());
+		if (request.method() === "PUT" && url.pathname.endsWith("/file")) {
+			const path = url.searchParams.get("path") ?? "";
+			if (path.startsWith(".portikus/")) uploads.push(path);
+		}
+		if (request.method() === "POST" && url.pathname.endsWith("/mkdir")) {
+			const path = String(request.postDataJSON()?.path ?? "");
+			if (path.startsWith(".portikus")) uploads.push(path);
+		}
+	});
+	return uploads;
+}
+
 /** Put lines on a fake-agent terminal's screen without typing for them. */
 export async function printLines(terminalId: string, lines: string[]): Promise<void> {
 	const response = await fetch(
