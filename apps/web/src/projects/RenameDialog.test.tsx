@@ -24,3 +24,18 @@ test("shows the folder the project will move to and says so", () => {
 	});
 	expect(screen.getByTestId("slug-preview").textContent).toBe("~/projects/todo-api-v2");
 });
+
+test("the Close button dismisses the dialog once, through the dialog root", () => {
+	stubFetch(() => json(200, {}));
+	const onClose = vi.fn();
+	renderWithQuery(
+		<RenameDialog
+			workspaceId={WORKSPACE.id}
+			project={project()}
+			onClose={onClose}
+			onRenamed={vi.fn()}
+		/>,
+	);
+	fireEvent.click(screen.getByRole("button", { name: "Close" }));
+	expect(onClose).toHaveBeenCalledTimes(1);
+});

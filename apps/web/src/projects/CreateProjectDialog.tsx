@@ -111,7 +111,6 @@ export function CreateProjectDialog({
 				testId="dialog-create-project"
 				title={TITLE[mode]}
 				description="Projects live in ~/projects in your workspace."
-				onClose={onClose}
 				footer={
 					<>
 						<Button variant="secondary" onClick={onClose}>

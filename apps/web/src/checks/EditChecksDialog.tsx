@@ -99,7 +99,6 @@ export function EditChecksDialog({
 				size="lg"
 				title="Edit checks"
 				description={`Saved in the project, as ${CHECKS_FILE_PATH}.`}
-				onClose={onClose}
 				footer={
 					<>
 						<Button variant="secondary" onClick={onClose}>

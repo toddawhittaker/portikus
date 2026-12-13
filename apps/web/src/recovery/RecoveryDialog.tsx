@@ -55,7 +55,6 @@ export function RecoveryDialog({
 				size="lg"
 				title={`Recovery points for ${project.name}`}
 				description="Copies of this project that Portikus keeps outside the folder. Portikus never makes Git commits for you."
-				onClose={onClose}
 			>
 				<div className="flex flex-wrap items-center gap-3">
 					<Button

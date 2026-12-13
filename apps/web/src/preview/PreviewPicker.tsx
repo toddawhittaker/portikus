@@ -61,7 +61,6 @@ export function PreviewPicker({
 				testId="dialog-preview-port"
 				title="Open a preview"
 				description="Pick a running port below, or type one."
-				onClose={onClose}
 				footer={
 					<Button variant="primary" onClick={submit} data-testid="preview-open-port">
 						Open preview

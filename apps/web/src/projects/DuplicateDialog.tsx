@@ -43,7 +43,6 @@ export function DuplicateDialog({
 				testId="dialog-duplicate-project"
 				title="Duplicate project"
 				description={`A copy of ${project.name}, with its own folder.`}
-				onClose={onClose}
 				footer={
 					<>
 						<Button variant="secondary" onClick={onClose}>

@@ -34,7 +34,6 @@ export function RenameDialog({
 				testId="dialog-rename-project"
 				title="Rename project"
 				description="The folder is renamed too."
-				onClose={onClose}
 				footer={
 					<>
 						<Button variant="secondary" onClick={onClose}>

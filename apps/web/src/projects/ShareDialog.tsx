@@ -197,7 +197,6 @@ export function ShareDialog({
 				testId="dialog-share-project"
 				title={`Share ${project.name} with my instructors`}
 				description="Instructors can look at this project, read-only, only while you share it."
-				onClose={onClose}
 				footer={
 					<>
 						<Button variant="secondary" onClick={onClose}>

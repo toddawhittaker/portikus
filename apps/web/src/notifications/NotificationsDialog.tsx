@@ -167,7 +167,6 @@ export function NotificationsDialog({
 						? "Everything is read."
 						: `${unread} unread notification${unread === 1 ? "" : "s"}.`
 				}
-				onClose={onClose}
 				footer={
 					<>
 						<Button
