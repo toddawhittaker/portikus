@@ -202,7 +202,7 @@ test("a refresh that adds an account is announced, and one that adds none is not
 		 from generate_series(1, 2) as n`,
 		[DEX_ACCOUNT_ISSUER, tag],
 	);
-	await expect(region).toHaveText("2 new rows", { timeout: 15_000 });
+	await expect(region).toHaveText("2 new accounts", { timeout: 15_000 });
 	const spoken = await region.textContent();
 
 	await nextRefresh();

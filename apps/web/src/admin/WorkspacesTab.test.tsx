@@ -275,10 +275,45 @@ test("a refresh that adds accounts announces them, and one that adds none does n
 
 		rows = [...ROWS, listed(7, "Zed New"), listed(8, "Zoe New")];
 		await vi.advanceTimersByTimeAsync(ADMIN_REFRESH_MS + 100);
-		await waitFor(() => expect(region.textContent).toBe("2 new rows"));
+		await waitFor(() => expect(region.textContent).toBe("2 new accounts"));
 
 		await vi.advanceTimersByTimeAsync(ADMIN_REFRESH_MS + 100);
-		expect(region.textContent).toBe("2 new rows");
+		expect(region.textContent).toBe("2 new accounts");
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+/** SPEC.md section 25.8: on a later page, a row pushed over from the page before is not a new account. */
+test("a refresh on page two does not announce rows pushed over from page one", async () => {
+	vi.useFakeTimers({ shouldAdvanceTime: true });
+	try {
+		let many = Array.from({ length: 120 }, (_, n) =>
+			listed(n + 1, `Student ${String(n + 1).padStart(3, "0")}`, { id: manyId(n + 1) }),
+		);
+		stubFetch((url) => {
+			if (url === "/auth/me") return json(200, ADMIN_ME);
+			if (isUsersList(url)) return usersBody(url, many);
+			if (url === "/admin/settings") {
+				return json(200, {
+					shutdownGraceSeconds: 600,
+					logLevel: null,
+					updatedAt: null,
+				});
+			}
+			throw new Error(`unexpected request: ${url}`);
+		});
+		renderApp("/admin");
+		await screen.findByTestId(`account-row-${manyId(1)}`);
+		fireEvent.click(screen.getByTestId("admin-page-next"));
+		await screen.findByTestId(`account-row-${manyId(51)}`);
+		const region = screen.getByTestId("admin-new-rows");
+
+		// A new account sorts onto page one, so the last row of page one moves to page two.
+		many = [listed(0, "Student 000", { id: manyId(0) }), ...many];
+		await vi.advanceTimersByTimeAsync(ADMIN_REFRESH_MS + 100);
+		await screen.findByTestId(`account-row-${manyId(50)}`);
+		expect(region.textContent).toBe("");
 	} finally {
 		vi.useRealTimers();
 	}

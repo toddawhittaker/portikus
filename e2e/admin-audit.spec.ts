@@ -312,7 +312,7 @@ test.describe("admin audit", () => {
 		expect(await region.textContent()).toBe("");
 
 		await setMemoryLimit(page, student.workspaceId, 4096);
-		await expect(region).toHaveText("1 new row", { timeout: 15_000 });
+		await expect(region).toHaveText("1 new event", { timeout: 15_000 });
 		const spoken = await region.textContent();
 
 		// Another refresh with nothing new leaves the words as they were.
@@ -324,7 +324,7 @@ test.describe("admin audit", () => {
 		await expect
 			.poll(async () => region.textContent(), { timeout: 15_000 })
 			.not.toBe(spoken);
-		await expect(region).toHaveText("1 new row");
+		await expect(region).toHaveText("1 new event");
 	});
 
 	test("a refresh keeps an open details row and the typed filter", async ({

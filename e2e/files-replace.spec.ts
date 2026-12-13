@@ -180,7 +180,7 @@ test.describe("focus after the upload Replace toast", () => {
 	}) => {
 		const { student, project } = await openClash(page, context, "Replace Drop");
 
-		// A drop from the desktop has no control to return to.
+		// Nothing had focus before the drop, so the replaced file's row is the fallback.
 		await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 		const data = await page.evaluateHandle(() => {
 			const transfer = new DataTransfer();
@@ -200,5 +200,68 @@ test.describe("focus after the upload Replace toast", () => {
 			.poll(async () => readSeededFile(student.workspaceId, project.slug, "notes.md"))
 			.toBe("new\n");
 		await expect(page.getByTestId("file-row-notes.md")).toBeFocused();
+	});
+
+	/** Opens the upload picker from the menu button and picks the clashing file, keyboard only. */
+	async function clashFromMenu(page: import("@playwright/test").Page) {
+		const more = page.getByTestId("files-more");
+		await more.focus();
+		await page.keyboard.press("Enter");
+		const chooser = page.waitForEvent("filechooser");
+		await page.getByRole("menuitem", { name: "Upload files…" }).focus();
+		await page.keyboard.press("Enter");
+		await (await chooser).setFiles(clash);
+		await expect(
+			toast(page, "Something with that name already exists here"),
+		).toBeVisible();
+		return more;
+	}
+
+	test("Escape on the toast goes back to the control that opened the upload", async ({
+		page,
+		context,
+	}) => {
+		await openClash(page, context, "Replace Escape");
+		const more = await clashFromMenu(page);
+
+		// F8 reaches the toast stack and the first Tab lands on the toast itself.
+		await page.keyboard.press("F8");
+		await page.keyboard.press("Tab");
+		await expect(
+			toast(page, "Something with that name already exists here"),
+		).toBeFocused();
+		await page.keyboard.press("Escape");
+		await expect(page.getByTestId("upload-replace")).toHaveCount(0);
+		await expect(more).toBeFocused();
+	});
+
+	test("the toast's close button goes back to the control that opened the upload", async ({
+		page,
+		context,
+	}) => {
+		await openClash(page, context, "Replace Close");
+		const more = await clashFromMenu(page);
+
+		const clashToast = toast(page, "Something with that name already exists here");
+		await clashToast.getByRole("button", { name: "Dismiss" }).focus();
+		await page.keyboard.press("Enter");
+		await expect(page.getByTestId("upload-replace")).toHaveCount(0);
+		await expect(more).toBeFocused();
+	});
+
+	test("a mouse dismissal leaves focus where the person put it", async ({
+		page,
+		context,
+	}) => {
+		await openClash(page, context, "Replace Mouse");
+		await clashFromMenu(page);
+
+		const clashToast = toast(page, "Something with that name already exists here");
+		// Focus moves to a control elsewhere before the toast is closed.
+		const tree = page.getByTestId("file-row-notes.md");
+		await tree.focus();
+		await clashToast.getByRole("button", { name: "Dismiss" }).dispatchEvent("click");
+		await expect(page.getByTestId("upload-replace")).toHaveCount(0);
+		await expect(tree).toBeFocused();
 	});
 });
