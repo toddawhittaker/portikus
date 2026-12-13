@@ -81,3 +81,11 @@ describe("the admin pages' levels are tokens beside the scale (docs/DESIGN.md se
 		},
 	);
 });
+
+describe("leading utilities are the scale's line heights", () => {
+	it("leading-sm is the 18px step", async () => {
+		const css = await generate(["leading-sm"]);
+		expect(rule(css, "leading-sm")).toContain("line-height: var(--leading-sm)");
+		expect(variable(css, "--leading-sm")).toBe("18px");
+	});
+});

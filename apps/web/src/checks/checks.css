@@ -91,7 +91,7 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	font-size: var(--text-md);
-	line-height: 20px;
+	line-height: var(--leading-md);
 }
 .pk-check-command {
 	display: block;
@@ -101,7 +101,7 @@
 	font-family: var(--font-mono);
 	font-variant-ligatures: none;
 	font-size: var(--text-xs);
-	line-height: 16px;
+	line-height: var(--leading-xs);
 	color: var(--ink-muted);
 }
 
