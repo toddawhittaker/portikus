@@ -3,19 +3,17 @@ import {
 	CookieJar,
 	csrfHeaders,
 	loginAs,
-	type MockOidcProvider,
 	type OpenSocket,
 	openWorkspaceSocket,
-	startMockOidcProvider,
 } from "@portikus/auth/testing";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
+import { dbTest } from "@portikus/db/testing";
 import { silentLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
 import type { KyselyPlugin } from "kysely";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from "vitest";
+import { afterEach, beforeEach, expect, vi } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
-import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import { PUBLIC_URL, testConfig, useApiWorld } from "../testing/test-support.js";
 import { MAX_MESSAGES_PER_SECOND } from "./ws.js";
 
 /**
@@ -103,35 +101,22 @@ async function eventually(check: () => unknown | Promise<unknown>): Promise<void
 	}
 }
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let app: FastifyInstance;
 let alice: CookieJar;
 let workspaceId: string;
 let socket: OpenSocket | null = null;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-});
-
-afterAll(async () => {
-	await testDb?.close();
-	await mock?.close();
-});
+const world = useApiWorld({ server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	Object.assign(probe, { on: false, queries: 0, active: 0, maxActive: 0, gate: null });
 	probed.clear();
 	parses.count = 0;
 	// The watcher polls on an interval; the tests move it by hand.
 	vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-	const config = testConfig(mock.issuer);
+	const config = testConfig(world.mock.issuer);
 	app = buildServer({
-		db: testDb.db.withPlugin(allQueriesProbe),
+		db: world.db.withPlugin(allQueriesProbe),
 		config,
 		logger: silentLogger(),
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -161,7 +146,7 @@ afterEach(async () => {
 });
 
 async function lastActivityAt(): Promise<Date | null> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("workspaces")
 		.select("last_activity_at")
 		.where("id", "=", workspaceId)

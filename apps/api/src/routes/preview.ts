@@ -21,6 +21,7 @@ import {
 	issuePreviewGrant,
 	type PreviewRequestLimit,
 	sendPreviewGrant,
+	sendPreviewRateLimited,
 } from "../preview/grants.js";
 import { portAllowed } from "../preview/policy.js";
 import type { ListeningRegistry } from "../preview/registry.js";
@@ -171,12 +172,7 @@ export function registerPreviewRoutes(
 				{ workspaceId: params.data.id },
 				"stop listener rate limit reached",
 			);
-			return sendError(
-				reply,
-				429,
-				"PREVIEW_RATE_LIMITED",
-				"Too many previews were opened just now. Wait a moment.",
-			);
+			return sendPreviewRateLimited(reply, "stop");
 		}
 		if (stopping.has(params.data.id)) {
 			return sendError(
@@ -266,12 +262,7 @@ export function registerPreviewRoutes(
 				{ workspaceId: params.data.id },
 				"preview probe rate limit reached",
 			);
-			return sendError(
-				reply,
-				429,
-				"PREVIEW_RATE_LIMITED",
-				"Too many previews were opened just now. Wait a moment.",
-			);
+			return sendPreviewRateLimited(reply, "open");
 		}
 
 		const unreachable: PreviewEmbeddableResponse = {

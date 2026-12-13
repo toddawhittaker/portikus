@@ -35,6 +35,8 @@ export function BlockedSiteDialog({
 	const labelError = checked ? entryLabelError(label) : null;
 
 	function save() {
+		// Enter in a field calls this directly, past the busy button.
+		if (write.isPending) return;
 		setChecked(true);
 		if (entryValueError("host", value) || entryLabelError(label)) return;
 		const site = { version, value, label };
@@ -81,7 +83,13 @@ export function BlockedSiteDialog({
 							loading={write.isPending}
 							onClick={save}
 						>
-							{editing ? "Save" : "Block"}
+							{write.isPending
+								? editing
+									? "Saving…"
+									: "Blocking…"
+								: editing
+									? "Save"
+									: "Block"}
 						</Button>
 					</>
 				}

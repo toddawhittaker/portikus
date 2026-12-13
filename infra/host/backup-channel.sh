@@ -476,8 +476,13 @@ newest_nightly_sets() {
 # the cap (ADR 0039).  Older lines are dropped.
 recent_requested_runs() {
   local cutoff=$(( $(date +%s) - MIN_AGE_DAYS * 86400 ))
-  awk -v c="$cutoff" '$1 ~ /^[0-9]+$/ && $1 > c' "$REQUESTED_LOG" 2>/dev/null >"${REQUESTED_LOG}.new" || true
-  mv -f "${REQUESTED_LOG}.new" "$REQUESTED_LOG"
+  [ -e "$REQUESTED_LOG" ] || { echo 0; return 0; }
+  # A failed rewrite (a full disk) must not empty the log and so reset the cap.
+  if ! awk -v c="$cutoff" '$1 ~ /^[0-9]+$/ && $1 > c' "$REQUESTED_LOG" >"${REQUESTED_LOG}.new" \
+    || ! mv -f "${REQUESTED_LOG}.new" "$REQUESTED_LOG"; then
+    rm -f "${REQUESTED_LOG}.new"
+    return 1
+  fi
   wc -l <"$REQUESTED_LOG"
 }
 
@@ -498,7 +503,7 @@ run_backup() {
   local id=$1 before after start end err="${scratch}/backup.err"
   local env=(PORTIKUS_BACKUP_REQUESTED=1 PORTIKUS_BACKUP_DIR="$BACKUP_DIR" PORTIKUS_BACKUP_MIN_AGE_DAYS="$MIN_AGE_DAYS" PORTIKUS_BACKUP_KEEP_COMPLETE="$KEEP_COMPLETE" PORTIKUS_BACKUP_MIN_FREE_MB="$MIN_FREE_MB")
   [ -z "${PORTIKUS_BACKUP_MAX_INDEX_ENTRIES:-}" ] || env+=(PORTIKUS_BACKUP_MAX_INDEX_ENTRIES="$PORTIKUS_BACKUP_MAX_INDEX_ENTRIES")
-  local last_end ago
+  local last_end ago recent
   [ -z "$RECIPIENTS" ] || env+=(PORTIKUS_BACKUP_RECIPIENTS="$RECIPIENTS")
   [ -z "$MAC_KEY" ] || env+=(PORTIKUS_BACKUP_MAC_KEY="$MAC_KEY")
   if nightly_active; then job_fail "A backup is already running."; return; fi
@@ -512,7 +517,11 @@ run_backup() {
     fi
   fi
   # Each requested run holds the host-wide backup lock, so cap how often a VM can ask.
-  if [ "$(recent_requested_runs)" -ge "$MAX_REQUESTED" ]; then
+  if ! recent=$(recent_requested_runs); then
+    job_fail "refused by the host: the requested-backup log could not be updated"
+    return
+  fi
+  if [ "$recent" -ge "$MAX_REQUESTED" ]; then
     job_fail "refused by the host: ${MAX_REQUESTED} requested backups in the last ${MIN_AGE_DAYS} days"
     return
   fi
@@ -522,7 +531,11 @@ run_backup() {
   fi
   before=$(list_sets)
   start=$(date +%s)
-  echo "$start" >>"$REQUESTED_LOG"
+  # A run the log does not hold would escape the cap, so it does not start.
+  if ! echo "$start" >>"$REQUESTED_LOG"; then
+    job_fail "refused by the host: the requested-backup log could not be updated"
+    return
+  fi
   info "request ${id}: backup of ${VM_NAME}"
   local target=(--vm-name "$VM_NAME" "$VM")
   [ "$LOCAL" = no ] || target=(--local)

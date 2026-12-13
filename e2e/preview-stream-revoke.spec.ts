@@ -291,6 +291,8 @@ test.describe("a student's own preview streams", () => {
 		await openSocket(preview.tab);
 		const events = await holdEvents(preview);
 		try {
+			// Real time on purpose: that nothing closes across many re-checks (one a
+			// second) is what is under test, so there is no event to wait for.
 			await page.waitForTimeout(10_000);
 			expect(await socketClosedAt(preview.tab)).toBeNull();
 			expect(events.closedAt()).toBeNull();

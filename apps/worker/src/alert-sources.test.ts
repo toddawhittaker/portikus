@@ -2,14 +2,9 @@ import { rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordAudit } from "@portikus/db";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { hasTestDb, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeEach, expect, test } from "vitest";
 import {
 	countSignInFailures,
 	createAlertSources,
@@ -18,28 +13,22 @@ import {
 	SIGNIN_FAILURE_THRESHOLD,
 	SIGNIN_WINDOW_MINUTES,
 } from "./alert-sources.js";
+import { useTestDb } from "./test-db.js";
 
 const skip = !hasTestDb();
-let tdb: TestDb;
+const tdb = useTestDb();
 let admin: string;
 const flag = join(tmpdir(), `portikus-reboot-required-${process.pid}`);
 const incusFile = join(tmpdir(), `portikus-incus-status-${process.pid}.json`);
-
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
 
 afterAll(async () => {
 	if (skip) return;
 	await rm(flag, { force: true });
 	await rm(incusFile, { force: true });
-	await tdb.close();
 });
 
 beforeEach(async () => {
 	if (skip) return;
-	await tdb.truncate();
 	await rm(flag, { force: true });
 	await rm(incusFile, { force: true });
 	admin = await insertTestUser(tdb.db, { role: "administrator" });

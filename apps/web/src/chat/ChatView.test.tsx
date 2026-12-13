@@ -13,6 +13,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { sessionEnded } from "../api/sessionEnded.js";
 import { type LayoutStore, LayoutStoreContext } from "../layout/store.js";
 import { MAX_RECONNECT_ATTEMPTS, RECONNECT_MS } from "../terminal/terminalSocket.js";
+import { FakeWebSocket } from "../test-utils.js";
 import { speakingId } from "../voice/speak.js";
 import { ChatView } from "./ChatView";
 import { boxText, setText } from "./test-composer.js";
@@ -37,30 +38,10 @@ const WORKSPACE = "22222222-2222-4222-8222-222222222222";
 const PROJECT = "33333333-3333-4333-8333-333333333333";
 const TERMINAL = "11111111-1111-4111-8111-111111111111";
 
-class FakeSocket {
-	static all: FakeSocket[] = [];
-	static OPEN = 1;
-	readyState = 0;
-	sent: unknown[] = [];
-	closed = false;
-	onopen: (() => void) | null = null;
-	onmessage: ((event: { data: unknown }) => void) | null = null;
-	onclose: ((event: { code: number }) => void) | null = null;
-	constructor(public url: string) {
-		FakeSocket.all.push(this);
-	}
-	send(data: string) {
-		this.sent.push(JSON.parse(data));
-	}
-	close() {
-		this.closed = true;
-	}
-}
-
 let seq = 0;
 
-function latest(): FakeSocket {
-	const socket = FakeSocket.all.at(-1);
+function latest(): FakeWebSocket {
+	const socket = FakeWebSocket.all.at(-1);
 	if (!socket) throw new Error("no socket");
 	return socket;
 }
@@ -91,8 +72,8 @@ function snapshot(body: Record<string, unknown> = {}) {
 
 beforeEach(() => {
 	seq = 0;
-	FakeSocket.all = [];
-	vi.stubGlobal("WebSocket", FakeSocket);
+	FakeWebSocket.reset();
+	vi.stubGlobal("WebSocket", FakeWebSocket);
 	vi.useFakeTimers({
 		toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
 	});
@@ -156,7 +137,7 @@ test("a starter prompt fills an empty message box to edit, keeps a draft, and se
 		"Write tests for the main file",
 	]);
 	const box = screen.getByTestId("chat-composer-input");
-	const sent = latest().sent.length;
+	const sent = latest().sentJson().length;
 	const writeTests = within(empty).getByRole("button", {
 		name: "Write tests for the main file",
 	});
@@ -169,7 +150,7 @@ test("a starter prompt fills an empty message box to edit, keeps a draft, and se
 	fireEvent.click(within(empty).getByRole("button", { name: /^Explain how/ }));
 	expect(boxText(box)).toBe("my own words");
 	expect(document.activeElement).toBe(box);
-	expect(latest().sent).toHaveLength(sent);
+	expect(latest().sentJson()).toHaveLength(sent);
 	// Once a conversation exists the starters go.
 	emit("message", { id: "u1", role: "user", markdown: "hi" });
 	expect(screen.queryByTestId("chat-empty")).toBeNull();
@@ -368,7 +349,7 @@ test("a question card is pinned, announced, answered, and cleared on card.resolv
 	const radio = screen.getByRole("radio", { name: "B" });
 	fireEvent.click(radio);
 	fireEvent.click(screen.getByRole("button", { name: "Submit" }));
-	expect(latest().sent).toEqual([
+	expect(latest().sentJson()).toEqual([
 		{ type: "question.answer", id: "q1", answers: { "Which?": "B" } },
 	]);
 	emit("card.resolved", { id: "q1" });
@@ -398,7 +379,7 @@ test("a card resolved elsewhere goes, and the next waiting card shows", () => {
 	expect(screen.getAllByTestId("chat-permission-card")).toHaveLength(1);
 	expect(screen.queryByTestId("chat-cards-waiting")).toBeNull();
 	fireEvent.click(screen.getByRole("button", { name: "Allow" }));
-	expect(latest().sent).toEqual([
+	expect(latest().sentJson()).toEqual([
 		{ type: "permission.answer", id: "p2", optionId: "allow" },
 	]);
 });
@@ -409,13 +390,13 @@ test("the composer sends what was typed, and clears it when the host echoes it",
 	const box = screen.getByTestId("chat-composer-input");
 	setText(box, "Add a test");
 	fireEvent.keyDown(box, { key: "Enter" });
-	expect(latest().sent).toEqual([
+	expect(latest().sentJson()).toEqual([
 		{ type: "send", text: "Add a test", attachments: [] },
 	]);
 	// Not yet echoed: the draft stays, and a second Enter does not send it again.
 	expect(boxText(box)).toBe("Add a test");
 	fireEvent.keyDown(box, { key: "Enter" });
-	expect(latest().sent).toHaveLength(1);
+	expect(latest().sentJson()).toHaveLength(1);
 	emit("message", { id: "u1", role: "user", markdown: "Add a test" });
 	expect(boxText(box)).toBe("");
 });
@@ -430,7 +411,7 @@ test("a send the host refuses keeps the draft to try again", () => {
 	expect(screen.getByTestId("chat-error").textContent).toContain("not a PNG");
 	expect(boxText(box)).toBe("Look at this");
 	fireEvent.keyDown(box, { key: "Enter" });
-	expect(latest().sent).toHaveLength(2);
+	expect(latest().sentJson()).toHaveLength(2);
 });
 
 test("typing in the composer keeps the keyboard when a card arrives", () => {
@@ -449,7 +430,9 @@ test("typing in the composer keeps the keyboard when a card arrives", () => {
 	expect(document.activeElement).toBe(box);
 	// Enter sends the message; it never answers the card.
 	fireEvent.keyDown(box, { key: "Enter" });
-	expect(latest().sent).toEqual([{ type: "send", text: "and also", attachments: [] }]);
+	expect(latest().sentJson()).toEqual([
+		{ type: "send", text: "and also", attachments: [] },
+	]);
 	expect(screen.getByTestId("chat-announcer").textContent).toBe(
 		"Claude wants to run a command.",
 	);
@@ -495,7 +478,7 @@ test("a card shown again by a new snapshot can be answered again", () => {
 	const allow = screen.getByRole("button", { name: "Allow" });
 	expect(allow.getAttribute("aria-busy")).toBeNull();
 	fireEvent.click(allow);
-	expect(latest().sent).toEqual([
+	expect(latest().sentJson()).toEqual([
 		{ type: "permission.answer", id: "p1", optionId: "allow" },
 	]);
 });
@@ -509,7 +492,7 @@ test("a dropped socket reconnects and takes a fresh snapshot", () => {
 	// The conversation stays on screen while reconnecting.
 	expect(screen.getByText("before")).toBeTruthy();
 	act(() => vi.advanceTimersByTime(RECONNECT_MS));
-	expect(FakeSocket.all).toHaveLength(2);
+	expect(FakeWebSocket.all).toHaveLength(2);
 	open();
 	seq = 0;
 	snapshot();
@@ -576,7 +559,7 @@ test("too many open sockets stops retrying and says what to do", () => {
 	draw();
 	act(() => latest().onclose?.({ code: CloseCode.TOO_MANY_SOCKETS }));
 	act(() => vi.advanceTimersByTime(60_000));
-	expect(FakeSocket.all).toHaveLength(1);
+	expect(FakeWebSocket.all).toHaveLength(1);
 	expect(screen.getByTestId("chat-connection").textContent).toContain("too many chats");
 });
 
@@ -957,7 +940,7 @@ test("choosing Codex in an empty chat makes a Codex chat in its place and closes
 		"44444444-4444-4444-8444-444444444444",
 	);
 	// Nothing went to the agent: the swap is the work area's, not the host's.
-	expect(latest().sent).toEqual([]);
+	expect(latest().sentJson()).toEqual([]);
 });
 
 test("a failed create in an empty chat is told once, by the toast, and the chat stays", async () => {
@@ -1120,7 +1103,7 @@ test("a signed-out chat warns above the message box, and Check again asks the ho
 
 	const check = within(banner).getByRole("button", { name: "Check again" });
 	fireEvent.click(check);
-	expect(latest().sent.at(-1)).toEqual({ type: "signIn.check" });
+	expect(latest().sentJson().at(-1)).toEqual({ type: "signIn.check" });
 	expect(check.getAttribute("aria-busy")).toBe("true");
 	emit("signIn", { state: "signedOut" });
 	expect(check.getAttribute("aria-busy")).toBeNull();

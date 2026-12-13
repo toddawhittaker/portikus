@@ -2,19 +2,15 @@ import type {
 	AgentCreateRecoveryPointRequest,
 	AgentCreateRecoveryPointResponse,
 } from "@portikus/contracts";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { hasTestDb, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import { AgentCallError, type RecoveryAgent } from "./agent-client.js";
 import { type RecoveryConfig, rebuildPointsDone, recoverySweep } from "./recovery.js";
+import { useTestDb } from "./test-db.js";
 
 const skip = !hasTestDb();
-let tdb: TestDb;
+const tdb = useTestDb();
 
 const cfg: RecoveryConfig = {
 	WORKSPACE_RECOVERY_SIZE_GIB: 1,
@@ -69,19 +65,8 @@ class FakeAgent implements RecoveryAgent {
 let agent: FakeAgent;
 const agentFor = () => agent;
 
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await tdb.close();
-});
-
 beforeEach(async () => {
 	if (skip) return;
-	await tdb.truncate();
 	agent = new FakeAgent();
 });
 
@@ -488,6 +473,27 @@ test.skipIf(skip)(
 		const rows = await points(pid);
 		expect(rows.map((r) => r.reason)).toEqual(["periodic", "before-rebuild"]);
 		expect(await rebuildPointsDone(tdb.db, ws, pendingAt)).toBe(true);
+	},
+);
+
+// SPEC.md §22.3: one point of each project per request, not one per sweep.
+test.skipIf(skip)(
+	"a later sweep while the rebuild waits points only projects not yet tried since the request",
+	async () => {
+		const now = new Date();
+		const pendingAt = minutesAgo(now, 1);
+		const ws = await insertWorkspace({
+			pending_operation: "rebuild",
+			pending_operation_at: pendingAt.toISOString(),
+		});
+		const done = await insertProject(ws);
+		await recoverySweep(tdb.db, agentFor, cfg, now);
+		const fresh = await insertProject(ws);
+
+		await recoverySweep(tdb.db, agentFor, cfg, new Date(now.getTime() + 60_000));
+
+		expect((await points(done)).map((r) => r.reason)).toEqual(["before-rebuild"]);
+		expect((await points(fresh)).map((r) => r.reason)).toEqual(["before-rebuild"]);
 	},
 );
 

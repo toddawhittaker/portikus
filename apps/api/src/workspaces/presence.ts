@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { requireUser } from "@portikus/auth";
 import type { ApiConfig } from "@portikus/config";
+import { PRESENCE_HEARTBEAT_MS } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { preHandlerAsyncHookHandler } from "fastify";
 import type { Kysely } from "kysely";
@@ -14,7 +15,7 @@ import {
 } from "./workspace-view.js";
 
 /** How often an attached terminal or chat refreshes its presence row (SPEC.md §6.4). */
-export const PRESENCE_INTERVAL_MS = 15_000;
+export const PRESENCE_INTERVAL_MS = PRESENCE_HEARTBEAT_MS;
 
 /**
  * Browser presence for a workspace (SPEC.md §6.4). Both the workspace socket

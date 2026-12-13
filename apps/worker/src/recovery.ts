@@ -73,11 +73,20 @@ export async function recoverySweep(
 
 	const running = (await db
 		.selectFrom("workspaces")
-		.select(["id", "agent_address", "agent_token", "pending_operation"])
+		.select([
+			"id",
+			"agent_address",
+			"agent_token",
+			"pending_operation",
+			"pending_operation_at",
+		])
 		.where("state", "=", "running")
 		.where("agent_address", "is not", null)
 		.where("agent_token", "is not", null)
-		.execute()) as (RunningWorkspace & { pending_operation: string | null })[];
+		.execute()) as (RunningWorkspace & {
+		pending_operation: string | null;
+		pending_operation_at: Date | null;
+	})[];
 
 	const sweepOne = async (ws: (typeof running)[number]): Promise<void> => {
 		const agent = agentFor(ws.agent_address, ws.agent_token);
@@ -139,12 +148,16 @@ export async function recoverySweep(
 
 /**
  * The projects this sweep points and why. Rebuilds need every active
- * project tried (SPEC.md §22.3); periodic points only the ones due, and a
- * workspace with another pending operation gets none.
+ * project tried once since the request (SPEC.md §22.3); periodic points
+ * only the ones due, and a workspace with another pending operation gets none.
  */
 async function projectsDue(
 	db: Kysely<Database>,
-	ws: { id: string; pending_operation: string | null },
+	ws: {
+		id: string;
+		pending_operation: string | null;
+		pending_operation_at: Date | null;
+	},
 	beforeReason: RecoveryReason | undefined,
 	config: RecoveryConfig,
 	now: Date,
@@ -155,7 +168,12 @@ async function projectsDue(
 	if (beforeReason !== undefined) {
 		return {
 			reason: beforeReason,
-			projects: await activeProjects(db, ws.id, undefined, true),
+			projects: await activeProjects(
+				db,
+				ws.id,
+				ws.pending_operation_at ?? undefined,
+				true,
+			),
 		};
 	}
 	if (ws.pending_operation !== null) return { reason: null, projects: [] };

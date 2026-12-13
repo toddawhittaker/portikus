@@ -131,6 +131,9 @@ case "$*" in
     echo "held=${REHEARSAL_LOCK_HELD:-}" >"${FAKE}/calls/oidc-env"
     [ ! -e "${FAKE}/fail-oidc" ] || { echo "placing the mock failed"; exit 1; } ;;
   *rehearsal-address*) echo 10.0.0.9 ;;
+  *rehearsal-rollback*)
+    # The second rollback is the final one.
+    [ ! -e "${FAKE}/fail-final-rollback" ] || [ "$(grep -c rehearsal-rollback "${FAKE}/calls/make")" -lt 2 ] ;;
 esac
 EOF
 cat >"${fakes}/git" <<'EOF'
@@ -138,7 +141,10 @@ cat >"${fakes}/git" <<'EOF'
 echo "git $*" >>"${FAKE}/calls/git"
 [ ! -e "${FAKE}/fail-git" ] || exit 1
 # Only the fetch fails: every command after it in the step succeeds.
-case "$*" in *" fetch "*) [ ! -e "${FAKE}/fail-git-fetch" ] ;; esac
+case "$*" in
+  *" fetch "*) [ ! -e "${FAKE}/fail-git-fetch" ] ;;
+  *" rev-parse "*) [ ! -e "${FAKE}/no-release-commit" ] ;;
+esac
 EOF
 cat >"${fakes}/hostname" <<'EOF'
 #!/usr/bin/env bash
@@ -177,7 +183,7 @@ Filename: pool/main/p/portikus/portikus_0.1.1901+gabcdef12_amd64.deb
 EOF
 
 reset() {
-  rm -rf "$calls" "$PORTIKUS_NIGHTLY_STATE" "${work}/vm-exists" "${work}/vm-snapshot" "${work}/fail-upgrade" "$PORTIKUS_NIGHTLY_SIGNIN" "${work}/open-issue" "${work}/fail-up" "${work}/fail-git" "${work}/fail-git-fetch" "${work}/fail-load" "${work}/fail-oidc" "${work}/vm-version" "$HOLD"
+  rm -rf "$calls" "$PORTIKUS_NIGHTLY_STATE" "${work}/vm-exists" "${work}/vm-snapshot" "${work}/fail-upgrade" "$PORTIKUS_NIGHTLY_SIGNIN" "${work}/open-issue" "${work}/fail-up" "${work}/fail-git" "${work}/fail-git-fetch" "${work}/fail-load" "${work}/fail-oidc" "${work}/vm-version" "$HOLD" "${work}/fail-final-rollback" "${work}/no-release-commit"
   mkdir -p "$calls"
 }
 # HOME is a temporary one, so the kept VM's run never writes the real known_hosts.
@@ -327,6 +333,16 @@ expect "a snapshot newer than the release is never downgraded and runs no suite,
   "[ \"\$(make_targets)\" = 'rehearsal-rollback rehearsal-rollback ' ] && ! grep -q 'apt-get install' '${calls}/ssh' && [ ! -e '${calls}/fetch' ]"
 expect "a snapshot newer than the release reports nothing, records nothing and counts a skip" \
   "[ ! -e '${calls}/gh' ] && [ ! -e '${PORTIKUS_NIGHTLY_STATE}/last-tested' ] && [ \"\$(cat '${PORTIKUS_NIGHTLY_STATE}/skips')\" = 1 ]"
+
+reset
+kept_vm
+echo 0.1.2193+g84fb3051+upgrade >"${work}/vm-version"
+touch "${work}/fail-final-rollback"
+nightly
+rc=$?
+expect "a skipped night whose final rollback fails is reported as a failure, not counted as a skip" \
+  "[ $rc -eq 1 ] && grep -q -- '- roll the kept VM back to ready' '${calls}/gh-body' \
+   && [ ! -e '${PORTIKUS_NIGHTLY_STATE}/skips' ] && [ ! -e '${PORTIKUS_NIGHTLY_STATE}/last-tested' ]"
 
 reset
 kept_vm
@@ -490,8 +506,37 @@ echo 0.1.1999+g6d02cbc3 >"${PORTIKUS_NIGHTLY_STATE}/runs/r/target.version"
   finish
 ) >"${work}/out" 2>&1
 rc=$?
-expect "a passing run destroys the VM and records the version apt installed" \
-  "[ $rc -eq 0 ] && grep -q rehearsal-destroy '${calls}/make' && [ \"\$(cat '${PORTIKUS_NIGHTLY_STATE}/last-tested')\" = 0.1.2000+g11111111 ] && [ ! -e '${calls}/gh' ] && [ ! -e '${calls}/curl-stdin' ]"
+expect "a run that installed another release than the one its checkout is for fails and records nothing" \
+  "[ $rc -eq 1 ] && grep -q -- '- the installed release 0.1.2000+g11111111 is not the release under test 0.1.1999+g6d02cbc3' '${calls}/gh-body' \
+   && [ ! -e '${PORTIKUS_NIGHTLY_STATE}/last-tested' ]"
+
+reset
+mkdir -p "${PORTIKUS_NIGHTLY_STATE}/runs/r"
+echo 0.1.1999+g6d02cbc3 >"${PORTIKUS_NIGHTLY_STATE}/runs/r/installed.version"
+echo 0.1.1999+g6d02cbc3 >"${PORTIKUS_NIGHTLY_STATE}/runs/r/target.version"
+(
+  # shellcheck source=/dev/null
+  . "$script"
+  RUN="${PORTIKUS_NIGHTLY_STATE}/runs/r"
+  VM_MADE=1
+  true # finish reads the last exit status
+  finish
+) >"${work}/out" 2>&1
+rc=$?
+expect "a passing run destroys the VM and records the release" \
+  "[ $rc -eq 0 ] && grep -q rehearsal-destroy '${calls}/make' && [ \"\$(cat '${PORTIKUS_NIGHTLY_STATE}/last-tested')\" = 0.1.1999+g6d02cbc3 ] && [ ! -e '${calls}/gh' ] && [ ! -e '${calls}/curl-stdin' ]"
+
+reset
+(
+  # shellcheck source=/dev/null
+  . "$script"
+  RUN="${work}/pin"
+  IP=10.0.0.9
+  mkdir -p "$RUN"
+  install_package 0.1.1999+g6d02cbc3
+) >"${work}/out" 2>&1
+expect "a new VM installs exactly the release under test, not whatever apt finds newest" \
+  "grep -q 'apt-get install -y portikus=0.1.1999+g6d02cbc3' '${calls}/ssh'"
 
 reset
 mkdir -p "${PORTIKUS_NIGHTLY_STATE}/runs/r"
@@ -563,6 +608,19 @@ real_step=$( (
   echo "rc=${rc} failed=${FAILED[*]}"
 ) 2>/dev/null | tail -n 1)
 expect "the same step passes when every command in it succeeds" "[ '${real_step}' = 'rc=0 failed=' ]"
+touch "${work}/no-release-commit"
+real_step=$( (
+  # shellcheck source=/dev/null
+  . "$script"
+  RUN="${work}/real3"
+  mkdir -p "$RUN"
+  FAILED=()
+  rc=0
+  step "fetch the checkout" prepare_checkout 0.1.1999+g6d02cbc3 || rc=$?
+  echo "rc=${rc} failed=${FAILED[*]}"
+) 2>/dev/null | tail -n 1)
+expect "a release whose commit is not in origin fails the checkout step rather than testing with main" \
+  "[ '${real_step}' = 'rc=1 failed=fetch the checkout' ] && ! grep -q 'reset --hard --quiet origin/main' '${calls}/git'"
 
 # ── The VM is this run's only when its create began from none ───────
 

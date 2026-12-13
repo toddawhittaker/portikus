@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { waitForRequestFile } from "./fake-host-files";
 import { API_PORT } from "./ports";
 
 /**
@@ -57,19 +58,11 @@ export async function writeRegistryStatus(
 
 /** Wait for the API's next request file and take it, as the helper does first. */
 export async function takeRegistryRequest(): Promise<Record<string, unknown>> {
-	for (let tries = 0; tries < 100; tries++) {
-		const name = (await readdir(REGISTRY_JOBS_DIR)).find((n) =>
-			/^request-.*\.json$/.test(n),
-		);
-		if (name) {
-			const path = join(REGISTRY_JOBS_DIR, name);
-			const file = JSON.parse(await readFile(path, "utf8"));
-			await rm(path);
-			return file.request;
-		}
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
-	throw new Error("the API wrote no registry request file");
+	const name = await waitForRequestFile(REGISTRY_JOBS_DIR, "registry request file");
+	const path = join(REGISTRY_JOBS_DIR, name);
+	const file = JSON.parse(await readFile(path, "utf8"));
+	await rm(path);
+	return file.request;
 }
 
 /** Request files the API left and nobody took. */

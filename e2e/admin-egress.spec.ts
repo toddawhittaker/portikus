@@ -277,6 +277,115 @@ test("hosts and ranges are added, edited and removed, with validation", async ({
 	).toBeFocused();
 });
 
+test("each dialog button changes its words while the save runs", async ({ page }) => {
+	await reset("allow-list");
+	await query(
+		"insert into egress_entries (kind, value, label) values ('host', $1, '')",
+		[`saving.${SUFFIX}`],
+	);
+	await query("insert into egress_blocked_entries (value, label) values ($1, '')", [
+		`saving.${SUFFIX}`,
+	]);
+	await open(page);
+	const cases = [
+		{
+			prefix: "egress-entry",
+			path: "/admin/egress/entries",
+			add: page.getByTestId("egress-add"),
+			addWords: ["Add", "Adding…"],
+			edit: page.getByRole("button", { name: `Edit saving.${SUFFIX}` }).first(),
+		},
+		{
+			prefix: "egress-block",
+			path: "/admin/egress/blocked-sites",
+			add: page.getByTestId("egress-block-add"),
+			addWords: ["Block", "Blocking…"],
+			edit: page
+				.getByRole("region", { name: "Blocked sites" })
+				.getByRole("button", { name: `Edit saving.${SUFFIX}` }),
+		},
+	];
+	for (const { prefix, path, add, addWords, edit } of cases) {
+		for (const [index, opener] of [add, edit].entries()) {
+			const [idle, busy] = index === 0 ? addWords : ["Save", "Saving…"];
+			let release: () => void = () => {};
+			const held = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			// Hold the write, so the dialog is read while it is still saving.
+			await page.route(`**${path}**`, async (route) => {
+				if (route.request().method() === "GET") return route.fallback();
+				await held;
+				await route.abort();
+			});
+			await opener.click();
+			const dialog = page.getByTestId(`${prefix}-dialog`);
+			const save = dialog.getByTestId(`${prefix}-save`);
+			await expect(save).toHaveText(idle as string);
+			await dialog.getByTestId(`${prefix}-value`).fill(`words-${index}.${SUFFIX}`);
+			await save.click();
+			await expect(save).toHaveText(busy as string);
+			await expect(save).toHaveAttribute("aria-busy", "true");
+			release();
+			await expect(save).toHaveText(idle as string);
+			await page.unroute(`**${path}**`);
+			await dialog.getByRole("button", { name: "Cancel" }).click();
+			await expect(dialog).toBeHidden();
+		}
+	}
+	await reset();
+});
+
+test("a second Enter while a dialog saves sends nothing more, in both dialogs", async ({
+	page,
+}) => {
+	await reset("open");
+	await open(page);
+	const dialogs = [
+		{ opener: "egress-add", prefix: "egress-entry", path: "/admin/egress/entries" },
+		{
+			opener: "egress-block-add",
+			prefix: "egress-block",
+			path: "/admin/egress/blocked-sites",
+		},
+	];
+	for (const { opener, prefix, path } of dialogs) {
+		// Hold the save, so the second Enter lands while the first is in flight.
+		let posts = 0;
+		let release: () => void = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await page.route(`**${path}`, async (route) => {
+			if (route.request().method() !== "POST") return route.fallback();
+			posts += 1;
+			await held;
+			await route.fallback();
+		});
+		await page.getByTestId(opener).click();
+		const dialog = page.getByTestId(`${prefix}-dialog`);
+		const value = dialog.getByTestId(`${prefix}-value`);
+		await value.fill(`twice-${prefix}.${SUFFIX}`);
+		await value.press("Enter");
+		await expect(dialog.getByTestId(`${prefix}-save`)).toHaveAttribute(
+			"aria-busy",
+			"true",
+		);
+		await value.press("Enter");
+		release();
+		await expect(dialog).toBeHidden();
+		// A second request would have left before the release, so it is counted by now.
+		expect(posts).toBe(1);
+		await page.unroute(`**${path}`);
+	}
+	const [{ count }] = await query<{ count: string }>(
+		`select (select count(*) from egress_entries where value = $1)
+		 + (select count(*) from egress_blocked_entries where value = $2) as count`,
+		[`twice-egress-entry.${SUFFIX}`, `twice-egress-block.${SUFFIX}`],
+	);
+	expect(Number(count)).toBe(2);
+});
+
 test("ports are checked and saved", async ({ page }) => {
 	await reset("allow-list");
 	await open(page);

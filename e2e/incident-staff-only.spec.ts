@@ -1,15 +1,12 @@
-import { randomUUID } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import {
-	addSession,
+	createSignedInUser,
 	createStudent,
-	DEX_ACCOUNT_ISSUER,
 	expectNoViolations,
 	expectReflowAt320,
 	gotoAdmin,
 	loginAs,
 	proveStepUp,
-	query,
 	stepUpDialog,
 } from "./helpers";
 import {
@@ -176,14 +173,7 @@ test("a student on an open page is moved to the staff-only page, which offers Si
 	await expect(adminPage).not.toHaveURL(/staff-only/);
 	const instructorContext = await browser.newContext();
 	const instructorPage = await instructorContext.newPage();
-	const subject = `e2e-${randomUUID()}`;
-	const [instructor] = await query<{ id: string }>(
-		`insert into users (oidc_issuer, oidc_subject, email, display_name, role)
-		 values ($1, $2, $3, 'E2E Instructor', 'instructor') returning id`,
-		[DEX_ACCOUNT_ISSUER, subject, `${subject}@example.edu`],
-	);
-	if (!instructor) throw new Error("could not create the instructor");
-	await addSession(instructorContext, instructor.id);
+	await createSignedInUser(instructorContext, "instructor");
 	await instructorPage.goto("/");
 	await expect(instructorPage.getByTestId("me")).toBeVisible({ timeout: 15_000 });
 	await expect(instructorPage).not.toHaveURL(/staff-only/);

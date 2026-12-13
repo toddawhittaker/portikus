@@ -2,9 +2,7 @@ import {
 	CookieJar,
 	csrfHeaders,
 	loginAs,
-	type MockOidcProvider,
 	openWorkspaceSocket,
-	startMockOidcProvider,
 } from "@portikus/auth/testing";
 import {
 	type HealthSample,
@@ -12,13 +10,12 @@ import {
 	THROTTLE_LIFTED_TITLE,
 	type WorkspaceState,
 } from "@portikus/contracts";
-import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { dbTest, hasTestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { type KyselyPlugin, sql } from "kysely";
+import { beforeEach, describe, expect, test } from "vitest";
 import { type ImageFacts, toImageVersion } from "../admin/workspace-summary.js";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * The admin workspace detail, archive and storage routes (SPEC.md §20.1,
@@ -28,33 +25,16 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 const skip = !hasTestDb();
 const AGENT_TOKEN = "admin-detail-token";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
 let app: FastifyInstance;
 let alice: CookieJar;
 let carol: CookieJar;
 let workspaceId: string;
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN, server: false });
 
 async function start(overrides: { AGENT_PORT?: number } = {}): Promise<void> {
-	app = buildTestServer(testDb.db, mock.issuer, {
-		AGENT_PORT: agent.port,
+	app = buildTestServer(world.db, world.mock.issuer, {
+		AGENT_PORT: world.agent.port,
 		...overrides,
 	});
 	await app.listen({ port: 0, host: "127.0.0.1" });
@@ -73,20 +53,18 @@ async function start(overrides: { AGENT_PORT?: number } = {}): Promise<void> {
 
 beforeEach(async () => {
 	if (skip) return;
-	await testDb.truncate();
 	// The worker seeds this row; the detail reads the platform guard values from it.
-	await testDb.db
+	await world.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 600 })
 		.execute();
-	agent.listening.clear();
 	return async () => {
 		await app?.close();
 	};
 });
 
 async function markRunning(): Promise<void> {
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -121,7 +99,7 @@ function putQuota(payload: unknown) {
 async function auditActions(): Promise<
 	{ action: string; actor: string; metadata: unknown }[]
 > {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.select(["action", "actor", "metadata"])
 		.where("target", "=", workspaceId)
@@ -130,7 +108,7 @@ async function auditActions(): Promise<
 }
 
 async function carolId(): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("users")
 		.select("id")
 		.where("display_name", "like", "Carol%")
@@ -210,7 +188,7 @@ dbTest("the detail fills storage from the agent's per-class figures", async () =
 	await start();
 	await markRunning();
 	const gib = 1024 ** 3;
-	agent.storage.set(workspaceId, {
+	world.agent.storage.set(workspaceId, {
 		home: { usedBytes: 5 * gib, totalBytes: 25 * gib },
 		docker: { usedBytes: 2 * gib, totalBytes: 20 * gib },
 		recovery: { usedBytes: gib, totalBytes: 3 * gib },
@@ -224,14 +202,14 @@ dbTest("the detail fills storage from the agent's per-class figures", async () =
 		});
 
 		// A class the agent could not measure leaves the whole figure null.
-		agent.storage.set(workspaceId, {
+		world.agent.storage.set(workspaceId, {
 			home: { usedBytes: 5 * gib, totalBytes: 25 * gib },
 			docker: null,
 			recovery: { usedBytes: gib, totalBytes: 3 * gib },
 		});
 		expect((await detail()).json().storage).toBeNull();
 	} finally {
-		agent.storage.delete(workspaceId);
+		world.agent.storage.delete(workspaceId);
 	}
 });
 
@@ -255,7 +233,7 @@ dbTest(
 
 dbTest("the detail is 404, not 500, before platform settings exist", async () => {
 	await start();
-	await testDb.db.deleteFrom("settings").execute();
+	await world.db.deleteFrom("settings").execute();
 	const res = await detail();
 	expect(res.statusCode).toBe(404);
 	expect(res.json()).toMatchObject({
@@ -280,7 +258,7 @@ dbTest(
 	async () => {
 		await start();
 		await markRunning();
-		agent.listening.set(workspaceId, [
+		world.agent.listening.set(workspaceId, [
 			{
 				port: 3000,
 				addresses: ["0.0.0.0"],
@@ -295,13 +273,13 @@ dbTest(
 				observedAt: new Date().toISOString(),
 			},
 		]);
-		const session = await testDb.db
+		const session = await world.db
 			.selectFrom("sessions")
 			.innerJoin("users", "users.id", "sessions.user_id")
 			.select(["sessions.id", "sessions.user_id"])
 			.where("users.display_name", "like", "Alice%")
 			.executeTakeFirstOrThrow();
-		await testDb.db
+		await world.db
 			.insertInto("preview_sessions")
 			.values({
 				token_hash: "hash-1",
@@ -350,7 +328,7 @@ dbTest(
 	async () => {
 		await start();
 		await markRunning();
-		agent.listening.set(workspaceId, [
+		world.agent.listening.set(workspaceId, [
 			{
 				port: 3000,
 				addresses: ["0.0.0.0"],
@@ -391,7 +369,7 @@ dbTest(
 	"a layout save is announced to the owner's sockets and never an administrator's",
 	async () => {
 		await start();
-		const project = await testDb.db
+		const project = await world.db
 			.insertInto("projects")
 			.values({
 				workspace_id: workspaceId,
@@ -449,21 +427,21 @@ dbTest("a running workspace whose agent is down says so", async () => {
 dbTest("the detail asks the agent once, through /usage only", async () => {
 	await start();
 	await markRunning();
-	const before = agent.healthHits;
+	const before = world.agent.healthHits;
 	const body = (await detail()).json();
 	expect(body.agent).toBe("answering");
 	expect(body.usage).not.toBeNull();
-	expect(agent.healthHits).toBe(before);
+	expect(world.agent.healthHits).toBe(before);
 });
 
 dbTest("the image version comes from the newest health sample", async () => {
 	await start();
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("workspaces")
 		.select("incus_instance_name")
 		.where("id", "=", workspaceId)
 		.executeTakeFirstOrThrow();
-	await testDb.db
+	await world.db
 		.insertInto("health_samples")
 		.values({
 			sample: JSON.stringify(
@@ -510,12 +488,12 @@ dbTest(
 	"the recent audit leaves out API key use, which the Audit list still shows",
 	async () => {
 		await start();
-		const owner = await testDb.db
+		const owner = await world.db
 			.selectFrom("users")
 			.select("id")
 			.where("display_name", "like", "Alice%")
 			.executeTakeFirstOrThrow();
-		await testDb.db
+		await world.db
 			.insertInto("audit_events")
 			.values([
 				{
@@ -552,7 +530,7 @@ dbTest(
 
 dbTest("archive stops the workspace and refuses start and restart", async () => {
 	await start();
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ desired_state: "running" })
 		.where("id", "=", workspaceId)
@@ -592,6 +570,101 @@ dbTest("archive stops the workspace and refuses start and restart", async () => 
 	expect(archiveRow?.actor).toBe(`user:${await carolId()}`);
 });
 
+dbTest(
+	"a start that read the workspace before an archive does not undo it",
+	async () => {
+		await start();
+		// The start's read of the workspace is held while an administrator archives it.
+		let held = false;
+		const archiveDuringRead: KyselyPlugin = {
+			transformQuery: (args) => args.node,
+			transformResult: async (args) => {
+				const row = args.result.rows[0] as
+					| { id?: unknown; archived_at?: unknown }
+					| undefined;
+				if (!held && row?.id === workspaceId && row?.archived_at === null) {
+					held = true;
+					const archived = await post(
+						carol,
+						`/admin/workspaces/${workspaceId}/archive`,
+					);
+					expect(archived.statusCode).toBe(200);
+				}
+				return args.result;
+			},
+		};
+		const racing = buildTestServer(
+			world.db.withPlugin(archiveDuringRead),
+			world.mock.issuer,
+			{
+				AGENT_PORT: world.agent.port,
+			},
+		);
+		await racing.ready();
+		try {
+			const res = await racing.inject({
+				method: "POST",
+				url: `/workspaces/${workspaceId}/start`,
+				headers: csrfHeaders(alice, PUBLIC_URL),
+			});
+			expect(held).toBe(true);
+			expect(res.statusCode).toBe(409);
+			expect(res.json().code).toBe("WORKSPACE_ARCHIVED");
+		} finally {
+			await racing.close();
+		}
+		const row = await world.db
+			.selectFrom("workspaces")
+			.select("desired_state")
+			.where("id", "=", workspaceId)
+			.executeTakeFirstOrThrow();
+		expect(row.desired_state).toBe("stopped");
+		const actions = (await auditActions()).map((r) => r.action);
+		expect(actions).not.toContain("workspace.start_requested");
+	},
+);
+
+for (const action of ["start", "stop"]) {
+	dbTest(`a ${action} whose workspace is deleted after the read is 404`, async () => {
+		await start();
+		let held = false;
+		const deleteDuringRead: KyselyPlugin = {
+			transformQuery: (args) => args.node,
+			transformResult: async (args) => {
+				const row = args.result.rows[0] as
+					| { id?: unknown; archived_at?: unknown }
+					| undefined;
+				if (!held && row?.id === workspaceId && row?.archived_at === null) {
+					held = true;
+					await world.db
+						.deleteFrom("workspaces")
+						.where("id", "=", workspaceId)
+						.execute();
+				}
+				return args.result;
+			},
+		};
+		const racing = buildTestServer(
+			world.db.withPlugin(deleteDuringRead),
+			world.mock.issuer,
+			{ AGENT_PORT: world.agent.port },
+		);
+		await racing.ready();
+		try {
+			const res = await racing.inject({
+				method: "POST",
+				url: `/workspaces/${workspaceId}/${action}`,
+				headers: csrfHeaders(alice, PUBLIC_URL),
+			});
+			expect(held).toBe(true);
+			expect(res.statusCode).toBe(404);
+			expect(res.json().code).toBe("WORKSPACE_NOT_FOUND");
+		} finally {
+			await racing.close();
+		}
+	});
+}
+
 dbTest("archive and unarchive of an unknown workspace are 404", async () => {
 	await start();
 	for (const action of ["archive", "unarchive"]) {
@@ -606,7 +679,7 @@ dbTest("archive and unarchive of an unknown workspace are 404", async () => {
 dbTest("storage grows, is audited, and shows as pending", async () => {
 	await start();
 	// As the worker records it once the volumes exist.
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "stopped",
@@ -651,7 +724,7 @@ dbTest("storage grows, is audited, and shows as pending", async () => {
 
 /** Put the workspace past provisioning with the given stored quota. */
 async function setStoredQuota(quota: Record<string, number>): Promise<void> {
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ state: "stopped", quota_config: JSON.stringify(quota) })
 		.where("id", "=", workspaceId)
@@ -659,7 +732,7 @@ async function setStoredQuota(quota: Record<string, number>): Promise<void> {
 }
 
 async function storedQuota(): Promise<unknown> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("workspaces")
 		.select("quota_config")
 		.where("id", "=", workspaceId)
@@ -688,7 +761,7 @@ dbTest("two administrators changing a quota at once: only one lands", async () =
 	// Hold the row so both requests read the old sizes and queue on the update.
 	let pending: Promise<Awaited<ReturnType<typeof putQuota>>[]> | undefined;
 	let waited = 0;
-	await testDb.db.transaction().execute(async (trx) => {
+	await world.db.transaction().execute(async (trx) => {
 		await sql`select 1 from workspaces where id = ${workspaceId} for update`.execute(
 			trx,
 		);
@@ -700,7 +773,7 @@ dbTest("two administrators changing a quota at once: only one lands", async () =
 			const waiting = await sql<{ n: number }>`
 					select count(*)::int as n from pg_stat_activity
 					where wait_event_type = 'Lock' and datname = current_database()`.execute(
-				testDb.db,
+				world.db,
 			);
 			waited = waiting.rows[0]?.n ?? 0;
 			if (waited === 2) break;
@@ -753,7 +826,7 @@ function putGuard(payload: unknown, jar: CookieJar = carol) {
 }
 
 async function storedGuard(): Promise<unknown> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("workspaces")
 		.select("guard_config")
 		.where("id", "=", workspaceId)
@@ -779,7 +852,7 @@ const MEMORY_FLAG = {
 
 async function addSamples(id: string, count: number): Promise<void> {
 	for (let i = 0; i < count; i++) {
-		await testDb.db
+		await world.db
 			.insertInto("workspace_usage_samples")
 			.values({
 				workspace_id: id,
@@ -794,7 +867,7 @@ async function addSamples(id: string, count: number): Promise<void> {
 }
 
 async function sampleCount(id: string): Promise<number> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("workspace_usage_samples")
 		.select((eb) => eb.fn.countAll<string>().as("n"))
 		.where("workspace_id", "=", id)
@@ -897,7 +970,7 @@ describe("lift throttle and clear memory flag", () => {
 	});
 
 	dbTest("lifting clears the throttle, deletes samples, and audits", async () => {
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({
 				cpu_throttle: JSON.stringify(THROTTLE),
@@ -911,7 +984,7 @@ describe("lift throttle and clear memory flag", () => {
 		const res = await post(carol, `/admin/workspaces/${workspaceId}/lift-throttle`);
 		expect(res.statusCode).toBe(204);
 
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("workspaces")
 			.select(["cpu_throttle", "memory_flag"])
 			.where("id", "=", workspaceId)
@@ -931,12 +1004,12 @@ describe("lift throttle and clear memory flag", () => {
 			},
 		]);
 		// The owner learns of the lift even with no page open (SPEC.md 19.4).
-		const owner = await testDb.db
+		const owner = await world.db
 			.selectFrom("workspaces")
 			.select("owner_user_id")
 			.where("id", "=", workspaceId)
 			.executeTakeFirstOrThrow();
-		const notes = await testDb.db
+		const notes = await world.db
 			.selectFrom("notifications")
 			.select(["user_id", "tone", "title", "body"])
 			.execute();
@@ -958,7 +1031,7 @@ describe("lift throttle and clear memory flag", () => {
 	dbTest(
 		"clearing the memory flag clears it, deletes samples, and audits",
 		async () => {
-			await testDb.db
+			await world.db
 				.updateTable("workspaces")
 				.set({ memory_flag: JSON.stringify(MEMORY_FLAG) })
 				.where("id", "=", workspaceId)
@@ -1014,7 +1087,7 @@ describe("lift throttle and clear memory flag", () => {
 			})
 		).json().id as string;
 		await addSamples(other, 4);
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ cpu_throttle: JSON.stringify(THROTTLE) })
 			.where("id", "=", workspaceId)
@@ -1024,7 +1097,7 @@ describe("lift throttle and clear memory flag", () => {
 	});
 
 	dbTest("a student cannot lift, and an unknown workspace is 404", async () => {
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ cpu_throttle: JSON.stringify(THROTTLE) })
 			.where("id", "=", workspaceId)
@@ -1055,7 +1128,7 @@ function putLimits(payload: unknown, jar: CookieJar = carol, id = workspaceId) {
 }
 
 async function storedLimits() {
-	return testDb.db
+	return world.db
 		.selectFrom("workspaces")
 		.select(["limits_config", "limits_applied", "cpu_throttle"])
 		.where("id", "=", workspaceId)
@@ -1129,7 +1202,7 @@ describe("per-workspace limits", () => {
 	dbTest(
 		"a network cap is stored, kept by a body without it, cleared by null, and shown in effect",
 		async () => {
-			await testDb.db
+			await world.db
 				.insertInto("health_samples")
 				.values({
 					sample: JSON.stringify(
@@ -1174,7 +1247,7 @@ describe("per-workspace limits", () => {
 	);
 
 	dbTest("more CPUs than the host has are refused", async () => {
-		await testDb.db
+		await world.db
 			.insertInto("health_samples")
 			.values({ sample: JSON.stringify(sample({ cpuCount: 4 })) })
 			.execute();
@@ -1187,11 +1260,11 @@ describe("per-workspace limits", () => {
 	dbTest(
 		"a CPU change while throttled rewrites the allowance from its share",
 		async () => {
-			await testDb.db
+			await world.db
 				.insertInto("health_samples")
 				.values({ sample: JSON.stringify(sample({ cpuCount: 8 })) })
 				.execute();
-			await testDb.db
+			await world.db
 				.updateTable("workspaces")
 				.set({ cpu_throttle: JSON.stringify(THROTTLE) })
 				.where("id", "=", workspaceId)
@@ -1221,8 +1294,8 @@ describe("per-workspace limits", () => {
 				[null, "200ms/100ms"],
 				["0-3", "100ms/100ms"],
 			] as const) {
-				await testDb.db.deleteFrom("health_samples").execute();
-				await testDb.db
+				await world.db.deleteFrom("health_samples").execute();
+				await world.db
 					.insertInto("health_samples")
 					.values({
 						sample: JSON.stringify(
@@ -1233,7 +1306,7 @@ describe("per-workspace limits", () => {
 						),
 					})
 					.execute();
-				await testDb.db
+				await world.db
 					.updateTable("workspaces")
 					.set({ cpu_throttle: JSON.stringify(THROTTLE) })
 					.where("id", "=", workspaceId)
@@ -1263,7 +1336,7 @@ describe("re-provision", () => {
 	});
 
 	async function setState(state: WorkspaceState): Promise<void> {
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({
 				state,
@@ -1284,7 +1357,7 @@ describe("re-provision", () => {
 			expect(res.statusCode).toBe(200);
 			expect(res.json().state).toBe("provisioning");
 
-			const row = await testDb.db
+			const row = await world.db
 				.selectFrom("workspaces")
 				.select([
 					"state",
@@ -1333,7 +1406,7 @@ describe("re-provision", () => {
 			const res = await post(carol, `/admin/workspaces/${workspaceId}/reprovision`);
 			expect(res.statusCode).toBe(409);
 			expect(res.json().code).toBe("NOT_IN_ERROR");
-			const row = await testDb.db
+			const row = await world.db
 				.selectFrom("workspaces")
 				.select(["state", "error_code"])
 				.where("id", "=", workspaceId)
@@ -1360,7 +1433,7 @@ describe("re-provision", () => {
 		expect((await post(carol, "/admin/workspaces/nope/reprovision")).statusCode).toBe(
 			400,
 		);
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("workspaces")
 			.select("state")
 			.where("id", "=", workspaceId)

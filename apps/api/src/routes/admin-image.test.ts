@@ -14,26 +14,20 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	IMAGE_JOB_STALE_MS,
 	type ImageHealth,
 	type ImageJobStatusFile,
 	type ImageManifest,
 } from "@portikus/contracts";
-import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { dbDescribe, hasTestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { imageJobLock } from "../image/image-jobs.js";
 import { tailLines } from "../job-files.js";
 import { failAuditFor } from "../testing/fail-audit.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 // A pass-through spy, so a test can see the order the route reads files in.
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -50,8 +44,6 @@ const BROKEN = "2026.09.10-local.202609281600";
 const FP_CURRENT = "a".repeat(64);
 const FP_OLD = "b".repeat(64);
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let app: FastifyInstance;
 let root: string;
 let jobsDir: string;
@@ -134,28 +126,17 @@ async function requestFiles() {
 }
 
 async function audits(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", action)
 		.execute();
 }
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ server: false });
 
 beforeEach(async () => {
 	if (skip) return;
-	await testDb.truncate();
 	root = await mkdtemp(join(tmpdir(), "portikus-image-"));
 	jobsDir = join(root, "image-jobs");
 	imagesDir = join(root, "images");
@@ -181,7 +162,7 @@ beforeEach(async () => {
 		health("passed"),
 	);
 	await putImage(BROKEN, manifest(BROKEN), health("failed"));
-	app = buildTestServer(testDb.db, mock.issuer, { IMAGE_JOBS_DIR: jobsDir });
+	app = buildTestServer(world.db, world.mock.issuer, { IMAGE_JOBS_DIR: jobsDir });
 	await app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	carol = new CookieJar();
@@ -196,7 +177,7 @@ beforeEach(async () => {
 dbDescribe("GET /admin/image", () => {
 	test("lists default, previous and candidates with health and workspace counts", async () => {
 		const ws = (await send(alice, "POST", "/workspaces")).json().id as string;
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ image_version: FP_CURRENT })
 			.where("id", "=", ws)
@@ -247,7 +228,7 @@ dbDescribe("GET /admin/image", () => {
 	});
 
 	test("answers 404 when IMAGE_JOBS_DIR is unset", async () => {
-		const offApp = buildTestServer(testDb.db, mock.issuer);
+		const offApp = buildTestServer(world.db, world.mock.issuer);
 		await offApp.ready();
 		const jar = new CookieJar();
 		await loginAs(offApp, "carol", jar);
@@ -278,6 +259,20 @@ dbDescribe("GET /admin/image", () => {
 			version: CURRENT,
 		});
 	});
+
+	test("page loads that see a finished job at once audit it once", async () => {
+		await putJob(
+			jobStatus({
+				state: "failed",
+				step: "Done",
+				finishedAt: "2026-09-28T10:20:00Z",
+			}),
+		);
+		await Promise.all(
+			Array.from({ length: 8 }, () => send(carol, "GET", "/admin/image")),
+		);
+		expect(await audits("image.job_finished")).toHaveLength(1);
+	});
 });
 
 dbDescribe("GET /admin/image, a newer published image (issue #861)", () => {
@@ -289,7 +284,7 @@ dbDescribe("GET /admin/image, a newer published image (issue #861)", () => {
 	}
 
 	async function adminNotifications() {
-		return testDb.db
+		return world.db
 			.selectFrom("notifications")
 			.innerJoin("users", "users.id", "notifications.user_id")
 			.select(["users.role", "notifications.title", "notifications.tone"])
@@ -459,7 +454,7 @@ dbDescribe("POST /admin/image/jobs", () => {
 	});
 
 	test("a lost audit row leaves no request file for the root job to run", async () => {
-		const undo = await failAuditFor(testDb.db, "image.job_requested");
+		const undo = await failAuditFor(world.db, "image.job_requested");
 		try {
 			const res = await send(carol, "POST", "/admin/image/jobs", { kind: "fetch" });
 			expect(res.statusCode).toBeGreaterThanOrEqual(500);

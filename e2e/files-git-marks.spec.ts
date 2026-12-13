@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
+	contrast,
 	createProject,
 	createStudent,
 	expectNoViolations,
@@ -81,8 +82,8 @@ function mark(page: Page, path: string, selector: string): Locator {
  * background behind it. Colours are read through a canvas so any CSS colour
  * the browser computes, color-mix included, comes back as sRGB bytes.
  */
-async function contrast(locator: Locator): Promise<number> {
-	return locator.evaluate((element) => {
+async function elementContrast(locator: Locator): Promise<number> {
+	const [fg, bg] = await locator.evaluate((element) => {
 		const context = document.createElement("canvas").getContext("2d", {
 			willReadFrequently: true,
 		});
@@ -95,15 +96,6 @@ async function contrast(locator: Locator): Promise<number> {
 			const [r = 0, g = 0, b = 0, a = 0] = context.getImageData(0, 0, 1, 1).data;
 			return [r, g, b, a];
 		}
-		function luminance([r, g, b]: number[]): number {
-			const channel = (value: number) => {
-				const c = value / 255;
-				return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-			};
-			return (
-				0.2126 * channel(r ?? 0) + 0.7152 * channel(g ?? 0) + 0.0722 * channel(b ?? 0)
-			);
-		}
 		const fg = rgba(getComputedStyle(element).color);
 		let node: Element | null = element;
 		let bg = rgba("transparent");
@@ -112,9 +104,9 @@ async function contrast(locator: Locator): Promise<number> {
 			if (bg[3] === 255) break;
 			node = node.parentElement;
 		}
-		const [light, dark] = [luminance(fg), luminance(bg)].sort((a, b) => b - a);
-		return ((light ?? 0) + 0.05) / ((dark ?? 0) + 0.05);
+		return [fg, bg].map(([r, g, b]) => `rgb(${r}, ${g}, ${b})`);
 	});
+	return contrast(fg ?? "", bg ?? "");
 }
 
 for (const colorScheme of ["dark", "light"] as const) {
@@ -205,15 +197,22 @@ for (const colorScheme of ["dark", "light"] as const) {
 			] as const;
 			for (const [path, selector] of letters) {
 				const letter = mark(page, path, selector);
-				expect(await contrast(letter), `${path} plain`).toBeGreaterThanOrEqual(4.5);
+				expect(await elementContrast(letter), `${path} plain`).toBeGreaterThanOrEqual(
+					4.5,
+				);
 				await row(page, path).locator("> .pk-tree-row .pk-tree-name").hover();
-				expect(await contrast(letter), `${path} hovered`).toBeGreaterThanOrEqual(4.5);
+				expect(await elementContrast(letter), `${path} hovered`).toBeGreaterThanOrEqual(
+					4.5,
+				);
 				// Ctrl-click selects the row without opening the file.
 				await row(page, path)
 					.locator("> .pk-tree-row .pk-tree-name")
 					.click({ modifiers: ["Control"] });
 				await expect(row(page, path)).toHaveAttribute("aria-selected", "true");
-				expect(await contrast(letter), `${path} selected`).toBeGreaterThanOrEqual(4.5);
+				expect(
+					await elementContrast(letter),
+					`${path} selected`,
+				).toBeGreaterThanOrEqual(4.5);
 			}
 
 			await page.mouse.move(0, 0);
@@ -230,7 +229,7 @@ for (const colorScheme of ["dark", "light"] as const) {
 			await expect(letter("README.md")).toHaveText("M");
 			await expect(letter("merge/clash.ts")).toHaveText("!");
 			for (const path of ["notes.txt", "old/gone.ts", "README.md"]) {
-				expect(await contrast(letter(path)), path).toBeGreaterThanOrEqual(4.5);
+				expect(await elementContrast(letter(path)), path).toBeGreaterThanOrEqual(4.5);
 			}
 			await expectNoViolations(page, '[data-testid="changes-section"]');
 		});

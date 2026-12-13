@@ -6,6 +6,7 @@ import {
 	createStudent,
 	expectConnected,
 	newTerminal,
+	printLines,
 	projectIds,
 	query,
 	seedFile,
@@ -75,18 +76,6 @@ async function browserHasWebgl(page: Page): Promise<boolean> {
 	return page.evaluate(
 		() => document.createElement("canvas").getContext("webgl2") !== null,
 	);
-}
-
-async function printLines(terminalId: string, lines: string[]): Promise<void> {
-	const response = await fetch(
-		`${FAKE_AGENT_URL}/__test/terminals/${terminalId}/output`,
-		{
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ lines }),
-		},
-	);
-	if (!response.ok) throw new Error(`could not print lines: ${response.status}`);
 }
 
 async function openTerminal(

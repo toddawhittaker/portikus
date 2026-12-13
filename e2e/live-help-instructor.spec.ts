@@ -196,6 +196,7 @@ test("the instructor watches, cannot type until allowed, then types, and End clo
 
 		// In view mode the instructor's keystrokes never reach the agent.
 		await typeInto(instructor, helperScreen, "from-helper-view");
+		// Real time on purpose: nothing should arrive, so there is no event to wait for.
 		await instructor.waitForTimeout(1000);
 		expect((await received()).some((text) => text.includes("from-helper-view"))).toBe(
 			false,
@@ -305,7 +306,9 @@ test("a second tab takes the terminal over and the first says so without fightin
 			first.getByText("This terminal was opened in another tab."),
 		).toBeVisible();
 		await expect(firstTerminal).toHaveAttribute("data-connected", "false");
-		// The first tab stays closed rather than taking the terminal back.
+		// The first tab stays closed rather than taking the terminal back. Real
+		// time on purpose: a reconnect that would take it back is a timer, so
+		// there is no event to wait for.
 		await first.waitForTimeout(3_000);
 		await expect(firstTerminal).toHaveAttribute("data-connected", "false");
 		await expect(second.getByTestId("helper-terminal")).toHaveAttribute(

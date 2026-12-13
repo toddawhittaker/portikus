@@ -6,17 +6,11 @@ import {
 	LOCAL_ADMIN_USER_ID,
 	precreateDexAccount,
 } from "@portikus/auth";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 import {
 	consumeAccountEmailToken,
 	issueAccountEmailToken,
@@ -27,7 +21,7 @@ import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
 import { failAuditFor } from "../testing/fail-audit.js";
 import { stubDex } from "../testing/stub-dex.js";
-import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import { PUBLIC_URL, testConfig, useApiWorld } from "../testing/test-support.js";
 
 /**
  * Administrator resets of a password or second factor tell the holder,
@@ -35,27 +29,16 @@ import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
  * (SPEC.md sections 5.1 and 24.13).
  */
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let app: FastifyInstance;
 let stub: ReturnType<typeof stubDex>;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	stub = stubDex();
-	const config = testConfig(mock.issuer);
+	const config = testConfig(world.mock.issuer);
 	app = buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: collectingLogger("debug").logger,
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -84,7 +67,7 @@ async function dexAccount(
 	email: string,
 	role: "student" | "administrator",
 ) {
-	const id = await precreateDexAccount(testDb.db, {
+	const id = await precreateDexAccount(world.db, {
 		userId: dexUserId,
 		email,
 		username: email.split("@")[0] ?? "x",
@@ -96,7 +79,7 @@ async function dexAccount(
 }
 
 async function idOf(subject: string): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("users")
 		.select("id")
 		.where("oidc_subject", "=", subject)
@@ -105,7 +88,7 @@ async function idOf(subject: string): Promise<string> {
 }
 
 async function notices(userId: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("notifications")
 		.select(["title", "body", "tone"])
 		.where("user_id", "=", userId)
@@ -113,7 +96,7 @@ async function notices(userId: string) {
 }
 
 async function auditRows(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.select(["actor", "target", "result", "metadata"])
 		.where("action", "=", action)
@@ -125,12 +108,12 @@ dbDescribe("Reset two-factor sign-in", () => {
 	test("clears the factors, ends sessions, audits, and tells the holder", async () => {
 		const carol = await adminJar();
 		const hal = await dexAccount(crypto.randomUUID(), "hal@example.edu", "student");
-		await testDb.db
+		await world.db
 			.insertInto("user_second_factors")
 			.values({ user_id: hal, kind: "totp", secret: "s", label: "phone" })
 			.execute();
-		await createSession(testDb.db, hal, 3600, { method: "oidc", courseUserId: null });
-		const link = await issueAccountEmailToken(testDb.db, {
+		await createSession(world.db, hal, 3600, { method: "oidc", courseUserId: null });
+		const link = await issueAccountEmailToken(world.db, {
 			userId: hal,
 			purpose: "reset",
 			createdBy: null,
@@ -139,15 +122,15 @@ dbDescribe("Reset two-factor sign-in", () => {
 		const res = await post(carol, `/admin/dex-users/${hal}/reset-second-factor`);
 		expect(res.statusCode).toBe(200);
 		// Every credential change ends the account's emailed links (SPEC.md section 5.3).
-		expect(await consumeAccountEmailToken(testDb.db, link.token, "reset")).toBeNull();
+		expect(await consumeAccountEmailToken(world.db, link.token, "reset")).toBeNull();
 
-		const factors = await testDb.db
+		const factors = await world.db
 			.selectFrom("user_second_factors")
 			.select("id")
 			.where("user_id", "=", hal)
 			.execute();
 		expect(factors).toEqual([]);
-		const sessions = await testDb.db
+		const sessions = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", hal)
@@ -181,7 +164,7 @@ dbDescribe("Reset two-factor sign-in", () => {
 
 dbDescribe("A reset whose audit row cannot be written does not happen", () => {
 	async function sessionsOf(userId: string) {
-		return testDb.db
+		return world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", userId)
@@ -191,8 +174,8 @@ dbDescribe("A reset whose audit row cannot be written does not happen", () => {
 	test("the password stays, and so do the sessions", async () => {
 		const carol = await adminJar();
 		const hal = await dexAccount(crypto.randomUUID(), "hal@example.edu", "student");
-		await createSession(testDb.db, hal, 3600, { method: "oidc", courseUserId: null });
-		const restore = await failAuditFor(testDb.db, "dex_user.password_reset");
+		await createSession(world.db, hal, 3600, { method: "oidc", courseUserId: null });
+		const restore = await failAuditFor(world.db, "dex_user.password_reset");
 		try {
 			const res = await post(carol, `/admin/dex-users/${hal}/reset-password`);
 			expect(res.statusCode).toBeGreaterThanOrEqual(500);
@@ -207,19 +190,19 @@ dbDescribe("A reset whose audit row cannot be written does not happen", () => {
 	test("the second factor stays, and so do the sessions", async () => {
 		const carol = await adminJar();
 		const hal = await dexAccount(crypto.randomUUID(), "hal@example.edu", "student");
-		await testDb.db
+		await world.db
 			.insertInto("user_second_factors")
 			.values({ user_id: hal, kind: "totp", secret: "s", label: "phone" })
 			.execute();
-		await createSession(testDb.db, hal, 3600, { method: "oidc", courseUserId: null });
-		const restore = await failAuditFor(testDb.db, "auth.second_factor_reset");
+		await createSession(world.db, hal, 3600, { method: "oidc", courseUserId: null });
+		const restore = await failAuditFor(world.db, "auth.second_factor_reset");
 		try {
 			const res = await post(carol, `/admin/dex-users/${hal}/reset-second-factor`);
 			expect(res.statusCode).toBe(500);
 		} finally {
 			await restore();
 		}
-		const factors = await testDb.db
+		const factors = await world.db
 			.selectFrom("user_second_factors")
 			.select("id")
 			.where("user_id", "=", hal)
@@ -302,7 +285,7 @@ dbDescribe("Install administrator protection", () => {
 					metadata: expect.objectContaining({ reason: "install_administrator" }),
 				},
 			]);
-			const row = await testDb.db
+			const row = await world.db
 				.selectFrom("users")
 				.select(["role", "disabled_at"])
 				.where("id", "=", installAdmin)
@@ -316,7 +299,7 @@ dbDescribe("Install administrator protection", () => {
 		const carol = await adminJar();
 		const carolId = await idOf("carol");
 		// Carol's own account becomes the install administrator.
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({
 				oidc_issuer: DEX_ACCOUNT_ISSUER,
@@ -325,7 +308,7 @@ dbDescribe("Install administrator protection", () => {
 			.where("id", "=", carolId)
 			.execute();
 		// A Dex local account must pass the second-factor gate first.
-		await testDb.db
+		await world.db
 			.updateTable("sessions")
 			.set({ second_factor_at: new Date().toISOString() })
 			.where("user_id", "=", carolId)

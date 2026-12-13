@@ -22,7 +22,7 @@ import {
 	projectDir,
 	showFromRev,
 } from "./git.js";
-import { readGit, runGit } from "./git-runner.js";
+import { gitKilled, readGit, runGit } from "./git-runner.js";
 
 /** Directories that must not be copied into the baseline object. */
 const BASELINE_SKIP = new Set(["node_modules", ".git", "dist", ".next"]);
@@ -490,6 +490,8 @@ async function baselinePathState(
 ): Promise<PathState> {
 	const result = await baselineNameStatus(dir, objectId);
 	const state: PathState = { unmerged: false };
+	// A killed scan is not "no rename"; a refusal, such as an unknown object, still reads as none.
+	if (gitKilled(result)) throw new AgentFailure("GIT_FAILED", "git diff failed");
 	if (!result.ok) return state;
 	for (const entry of baselineEntries(result.stdout.toString(), "")) {
 		if (entry.path === relPath && entry.origPath) state.origPath = entry.origPath;
@@ -518,6 +520,7 @@ export async function baselineDiff(
 	const origPath = state.origPath;
 	const beforePath = origPath ?? relPath;
 	const kind = await runGit(["cat-file", "-t", `${objectId}:${beforePath}`], dir, 64);
+	if (gitKilled(kind)) throw new AgentFailure("GIT_FAILED", "git cat-file failed");
 	const treeKind = kind.ok ? kind.stdout.toString().trim() : "";
 	if (treeKind && treeKind !== "blob") {
 		throw new AgentFailure("PATH_INVALID", "not a file");

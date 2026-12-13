@@ -360,6 +360,7 @@ test("after the notice is dismissed the dialog still lists the packages and the 
 	).toBeVisible();
 	if (SCREENSHOTS) {
 		await dialog.getByTestId("reinstall-dialog-command").hover();
+		// Real time on purpose: the screenshot waits out the hover transition.
 		await page.waitForTimeout(300);
 		await page.screenshot({ path: `${SCREENSHOTS}/dialog-list-dark.png` });
 	}
@@ -496,6 +497,8 @@ test("Run now in the dialog closes it, opens a terminal and types the line once"
 	await expect(
 		page.locator(`[data-testid=terminal-pane-${terminalId}] .xterm-rows`),
 	).toContainText("student@workspace");
+	// Real time on purpose: nothing more should be typed, so there is no event
+	// to wait for; a wrongly typed command arrives within this.
 	await page.waitForTimeout(500);
 	expect(await typedInto(terminalId)).toEqual(["sudo apt install -y htop jq\r"]);
 });
@@ -598,6 +601,8 @@ test("a second press while the terminal is being made opens only one", async ({
 	await expect
 		.poll(async () => (await terminalIds(student.workspaceId, project.id)).length)
 		.toBe(1);
+	// Real time on purpose: no second terminal should appear, so there is no
+	// event to wait for; a second one made by the press lands within this.
 	await page.waitForTimeout(500);
 	expect(await terminalIds(student.workspaceId, project.id)).toHaveLength(1);
 });

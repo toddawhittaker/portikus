@@ -103,6 +103,15 @@ test.describe("projects", () => {
 			"A project called todo-api already exists",
 		);
 		await expect(page.getByTestId("dialog-confirm")).toBeDisabled();
+		// Enter in the name field is no way round the disabled button.
+		const posted = page.waitForRequest(
+			(request) => request.method() === "POST" && /\/projects$/.test(request.url()),
+			{ timeout: 1_000 },
+		);
+		await page.getByTestId("field-name").press("Enter");
+		await expect(posted).rejects.toThrow();
+		await expect(page.getByTestId("dialog-create-project")).toBeVisible();
+		await expect(page.getByTestId("name-clash")).toBeVisible();
 
 		await page.getByTestId("field-name").fill("Todo API 2");
 		await expect(page.getByTestId("name-clash")).toHaveCount(0);
@@ -147,6 +156,73 @@ test.describe("projects", () => {
 			.toBe(true);
 		await page.getByTestId(`project-menu-${projectId}`).click();
 		await expect(page.getByRole("menuitem", { name: "Initialize Git" })).toHaveCount(0);
+	});
+
+	test("Create pressed with nothing entered says why, in both themes", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		await page.goto(workspacePath(student.workspaceId));
+		const dialog = page.getByTestId("dialog-create-project");
+		for (const colorScheme of ["dark", "light"] as const) {
+			await page.emulateMedia({ colorScheme });
+			await startCreate(page, "New project");
+			await expect(dialog.getByRole("alert")).toHaveCount(0);
+			// The button is only marked unavailable, so a press still reaches the
+			// dialog; Playwright waits for "enabled" unless it is forced.
+			await page.getByTestId("dialog-confirm").click({ force: true });
+			await expect(dialog.getByRole("alert")).toHaveText("Enter a project name.");
+			const name = page.getByTestId("field-name");
+			await expect(name).toBeFocused();
+			await expect(name).toHaveAttribute("aria-invalid", "true");
+			await expect(name).toHaveAccessibleDescription(/Enter a project name\./);
+			await expectNoViolations(page);
+			await name.press("Enter");
+			await expect(dialog.getByRole("alert")).toHaveText("Enter a project name.");
+			await name.fill("Reasons");
+			await expect(dialog.getByRole("alert")).toHaveCount(0);
+			await page.keyboard.press("Escape");
+			await expect(dialog).toBeHidden();
+		}
+		expect((await projectIds(student.workspaceId)).length).toBe(0);
+	});
+
+	test("a clone with no URL and a template with none chosen say what is missing", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		await page.goto(workspacePath(student.workspaceId));
+		const dialog = page.getByTestId("dialog-create-project");
+
+		await startCreate(page, "Clone repository");
+		await page.getByTestId("dialog-confirm").click({ force: true });
+		await expect(dialog.getByRole("alert")).toHaveText("Enter the repository URL.");
+		await expect(page.getByTestId("field-url")).toBeFocused();
+		await expect(page.getByTestId("field-url")).toHaveAccessibleDescription(
+			/Enter the repository URL\./,
+		);
+		await page.getByTestId("field-url").press("Enter");
+		await expect(dialog.getByRole("alert")).toHaveCount(1);
+		await page.getByTestId("field-url").fill("https://example.com/repo.git");
+		await expect(dialog.getByRole("alert")).toHaveCount(0);
+		await page.keyboard.press("Escape");
+		await expect(dialog).toBeHidden();
+
+		await startCreate(page, "From template");
+		await page.getByTestId("field-name").fill("No Template");
+		await page.getByTestId("dialog-confirm").click({ force: true });
+		await expect(dialog.getByRole("alert")).toHaveText("Choose a template.");
+		const choose = page.getByRole("combobox");
+		await expect(choose).toBeFocused();
+		await expect(choose).toHaveAttribute("aria-invalid", "true");
+		await expect(choose).toHaveAccessibleDescription(/Choose a template\./);
+		await choose.click();
+		await page.getByRole("option", { name: "Starter" }).click();
+		await expect(dialog.getByRole("alert")).toHaveCount(0);
+		await page.keyboard.press("Escape");
+		expect((await projectIds(student.workspaceId)).length).toBe(0);
 	});
 
 	/** What to create is one segmented control. */

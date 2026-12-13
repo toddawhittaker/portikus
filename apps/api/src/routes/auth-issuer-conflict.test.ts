@@ -7,21 +7,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEX_ACCOUNT_ISSUER } from "@portikus/auth";
-import {
-	CookieJar,
-	loginAs,
-	MOCK_USERS,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, loginAs, MOCK_USERS } from "@portikus/auth/testing";
 import { ACCOUNT_CONFLICT_PATH, type SiteView } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { buildTestServer, useApiWorld } from "../testing/test-support.js";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let dir = "";
 let app: FastifyInstance;
 
@@ -44,22 +36,13 @@ const VIEW: SiteView = {
 };
 const EARLIER = "oidc:https://old-login.example.edu";
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	dir = await mkdtemp(join(tmpdir(), "issuer-conflict-"));
 	const viewFile = join(dir, "site-view.json");
 	await writeFile(viewFile, JSON.stringify(VIEW));
-	app = buildTestServer(testDb.db, mock.issuer, { SITE_VIEW_FILE: viewFile });
+	app = buildTestServer(world.db, world.mock.issuer, { SITE_VIEW_FILE: viewFile });
 });
 
 afterEach(async () => {
@@ -69,7 +52,7 @@ afterEach(async () => {
 
 /** Olga's account from the earlier provider, and an administrator to be told. */
 async function seed() {
-	await testDb.db
+	await world.db
 		.insertInto("users")
 		.values({
 			oidc_issuer: DEX_ACCOUNT_ISSUER,
@@ -81,7 +64,7 @@ async function seed() {
 			upstream_issuer: EARLIER,
 		})
 		.execute();
-	await testDb.db
+	await world.db
 		.insertInto("users")
 		.values({
 			oidc_issuer: DEX_ACCOUNT_ISSUER,
@@ -91,7 +74,7 @@ async function seed() {
 			granted_role: "administrator",
 		})
 		.execute();
-	await testDb.db
+	await world.db
 		.insertInto("account_invitations")
 		.values({
 			email: MOCK_USERS.olga?.email ?? "",
@@ -114,12 +97,12 @@ dbDescribe("an invitation holder at an earlier provider's ID", () => {
 		});
 		expect(me.statusCode).toBe(401);
 
-		const invitation = await testDb.db
+		const invitation = await world.db
 			.selectFrom("account_invitations")
 			.select(["claimed_at", "claimed_by"])
 			.executeTakeFirstOrThrow();
 		expect(invitation).toEqual({ claimed_at: null, claimed_by: null });
-		const account = await testDb.db
+		const account = await world.db
 			.selectFrom("users")
 			.select(["display_name", "role", "upstream_issuer"])
 			.where("oidc_subject", "=", MOCK_USERS.olga?.sub ?? "")
@@ -138,13 +121,13 @@ dbDescribe("an invitation holder at an earlier provider's ID", () => {
 				ACCOUNT_CONFLICT_PATH,
 			);
 		}
-		const alerts = await testDb.db
+		const alerts = await world.db
 			.selectFrom("notifications")
 			.select("title")
 			.where("site_alert", "=", true)
 			.execute();
 		expect(alerts).toHaveLength(1);
-		const denied = await testDb.db
+		const denied = await world.db
 			.selectFrom("audit_events")
 			.select("id")
 			.where("action", "=", "auth.login")
@@ -158,7 +141,7 @@ dbDescribe("a production install whose site view cannot be read", () => {
 	/** Restart the server in production with no site view file. */
 	async function withoutView(): Promise<void> {
 		await app.close();
-		app = buildTestServer(testDb.db, mock.issuer, {
+		app = buildTestServer(world.db, world.mock.issuer, {
 			SITE_VIEW_FILE: join(dir, "missing.json"),
 			NODE_ENV: "production",
 		});
@@ -166,7 +149,7 @@ dbDescribe("a production install whose site view cannot be read", () => {
 
 	test("refuses an upstream sign-in, creates no account and audits why", async () => {
 		await withoutView();
-		await testDb.db
+		await world.db
 			.insertInto("account_invitations")
 			.values({
 				email: MOCK_USERS.olga?.email ?? "",
@@ -176,9 +159,9 @@ dbDescribe("a production install whose site view cannot be read", () => {
 			.execute();
 		const result = await loginAs(app, "olga", new CookieJar());
 		expect(result.status).toBe(503);
-		const users = await testDb.db.selectFrom("users").select("id").execute();
+		const users = await world.db.selectFrom("users").select("id").execute();
 		expect(users).toHaveLength(0);
-		const denied = await testDb.db
+		const denied = await world.db
 			.selectFrom("audit_events")
 			.select("metadata")
 			.where("action", "=", "auth.login")

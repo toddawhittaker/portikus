@@ -3,12 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NOTIFY_FILE_OFF, type NotifyFile } from "@portikus/contracts";
 import { notifyAdministrators, recordNotification } from "@portikus/db";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { hasTestDb, insertTestUser } from "@portikus/db/testing";
 import {
 	type Alert,
 	type AlertChannels,
@@ -16,15 +11,7 @@ import {
 } from "@portikus/observability";
 import { collectingLogger } from "@portikus/observability/testing";
 import { sql } from "kysely";
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	test,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
 	ALERT_QUIET_MS,
 	ALERTS_PER_HOUR,
@@ -33,6 +20,7 @@ import {
 	KEPT_ALERT_TRIES,
 	TRIAGE_WAIT_MS,
 } from "./alerts.js";
+import { useTestDb } from "./test-db.js";
 
 const T0 = new Date("2026-10-04T12:00:00Z");
 const at = (ms: number) => new Date(T0.getTime() + ms);
@@ -63,26 +51,15 @@ describe("flood control", () => {
 });
 
 const skip = !hasTestDb();
-let tdb: TestDb;
+const tdb = useTestDb();
 const channels: AlertChannels = {
 	pushoverUserKey: "",
 	pushoverAppToken: "",
 	webhookUrl: "http://127.0.0.1:1/hook",
 };
 
-beforeAll(async () => {
-	if (skip) return;
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await tdb.close();
-});
-
 beforeEach(async () => {
 	if (skip) return;
-	await tdb.truncate();
 	// The worker seeds this row at start; the kept-alert mark lives in it.
 	await tdb.db
 		.insertInto("settings")
@@ -183,6 +160,53 @@ describe.skipIf(skip)("forwarding", () => {
 		await tick();
 		expect(calls).toBe(1);
 		expect(JSON.stringify(lines)).not.toContain("held back by flood control");
+	});
+
+	test("an alert that commits after a newer one was sent is still sent, once", async () => {
+		await insertTestUser(tdb.db, { role: "administrator" });
+		const sent: string[] = [];
+		const { logger } = collectingLogger();
+		const tick = createAlertForwarder({
+			db: tdb.db,
+			logger,
+			loadChannels: async () => channels,
+			now: () => new Date(Date.now() - 60_000),
+			send: async (alert) => {
+				sent.push(alert.title);
+				return [{ channel: "webhook", ok: true }];
+			},
+		});
+		await notifyAdministrators(tdb.db, { tone: "warning", title: "Newer", body: "b" });
+		await tick();
+		// A transaction that began earlier commits now: its row carries the earlier start time.
+		await notifyAdministrators(tdb.db, { tone: "warning", title: "Older", body: "b" });
+		await sql`update notifications set created_at = created_at - interval '20 seconds'
+			where title = 'Older'`.execute(tdb.db);
+		await tick();
+		await tick();
+		expect(sent).toEqual(["Newer", "Older"]);
+	});
+
+	test("an alert from before the worker started is still not sent", async () => {
+		await insertTestUser(tdb.db, { role: "administrator" });
+		await notifyAdministrators(tdb.db, { tone: "warning", title: "Before", body: "b" });
+		await sql`update notifications set created_at = created_at - interval '10 seconds'`.execute(
+			tdb.db,
+		);
+		const sent: string[] = [];
+		const { logger } = collectingLogger();
+		const tick = createAlertForwarder({
+			db: tdb.db,
+			logger,
+			loadChannels: async () => channels,
+			now: () => new Date(Date.now() - 1000),
+			send: async (alert) => {
+				sent.push(alert.title);
+				return [{ channel: "webhook", ok: true }];
+			},
+		});
+		await tick();
+		expect(sent).toEqual([]);
 	});
 
 	test("does nothing when no channel is configured", async () => {

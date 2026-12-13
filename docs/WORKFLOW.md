@@ -264,7 +264,7 @@ Each run:
    row sends one Pushover notice (both described after this list).
 4. Fetches its own clone, `~/.local/share/portikus/rehearsal-nightly/checkout`,
    and resets it to the commit the release was built from (the `+g<hash>`
-   in its version), or to `origin/main` when that commit is missing. The
+   in its version); a release whose commit is missing fails the run. The
    release's own tests and image recipe then match its package. It never
    touches a developer's checkout.
 5. On the kept VM: `make rehearsal-rollback`, then installs the release
@@ -313,8 +313,8 @@ skip never opens a GitHub issue.
 Each step's log is in a dated directory under
 `~/.local/state/portikus/rehearsal-nightly/runs/`; the newest 14 are kept,
 and the journal (`journalctl --user -u portikus-rehearsal-nightly`) holds
-the summary. A pass records the version apt installed and sends nothing. A
-failure records nothing, so the next night tries the same release again.
+the summary. A pass records the release and sends nothing; apt installing any other
+version is a failure. A failure records nothing, so the next night tries the same release again.
 It comments on the open issue labelled `bug` titled "Scheduled rehearsal
 failed", or opens one. The repository is public, so the issue holds only
 the release version, the failed step names and the label of each failed
@@ -424,7 +424,9 @@ findings become an epic.
 
 `pnpm lint` runs `scripts/check-comment-history.mjs`, which fails on
 history references in code comments and test titles and warns (without
-failing) about any non-test source file over 800 lines; Knip, which fails
+failing) about any non-test source file over 800 lines; `scripts/check-ui-drift.mjs`,
+which fails on the removed `pk-tag` class, a hand-made switch, or a font size off
+the type scale; Knip, which fails
 on unused files, exports and dependencies; jscpd, which fails on any
 copied block of 70 tokens and 8 lines (a deliberate copy carries a
 `jscpd:ignore-start` comment saying why); and Biome's cognitive

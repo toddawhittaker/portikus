@@ -10,7 +10,13 @@ import {
 import { finishDiff, MISSING, readWorkingTreeAt, type Side } from "./diff-side.js";
 import { AgentFailure } from "./errors.js";
 import { resolveInProject } from "./files.js";
-import { type ReadOnlyPolicy, readGit, readOnlyPolicy, runGit } from "./git-runner.js";
+import {
+	gitKilled,
+	type ReadOnlyPolicy,
+	readGit,
+	readOnlyPolicy,
+	runGit,
+} from "./git-runner.js";
 import { withProject } from "./project-dir.js";
 
 /**
@@ -168,6 +174,7 @@ export async function isRepoRoot(dir: string): Promise<boolean> {
 	// Finding the top runs no filter or helper, and the baseline reads use
 	// this check before applying their own filter policy.
 	const result = await runGit(["rev-parse", "--show-toplevel"], dir, 64 * 1024);
+	if (gitKilled(result)) throw new AgentFailure("GIT_FAILED", "git rev-parse failed");
 	if (!result.ok) return false;
 	const top = result.stdout.toString().trim();
 	return top === dir;
@@ -297,6 +304,10 @@ async function pathState(dir: ReadOnlyPolicy, relPath: string): Promise<PathStat
 		32 * 1024 * 1024,
 	);
 	const state: PathState = { unmerged: false };
+	if (result.overflow) return state;
+	// A killed scan is not "no rename, no conflict"; a status git refuses
+	// still leaves the diff itself worth showing.
+	if (gitKilled(result)) throw new AgentFailure("GIT_FAILED", "git status failed");
 	if (!result.ok) return state;
 	const records = completeRecords(result.stdout.toString()).split("\0");
 	for (let i = 0; i < records.length; i += 1) {
@@ -360,11 +371,16 @@ export async function gitDiff(
 	const origPath = state.origPath;
 	const headPath = origPath ?? relPath;
 
-	const hasHead =
-		policy !== null &&
-		(await readGit(["rev-parse", "--verify", "HEAD"], policy, 4096)).ok;
+	const head = policy
+		? await readGit(["rev-parse", "--verify", "HEAD"], policy, 4096)
+		: null;
+	// A killed check is not an unborn branch; that would show the file as added.
+	if (head && gitKilled(head))
+		throw new AgentFailure("GIT_FAILED", "git rev-parse failed");
+	const hasHead = head?.ok ?? false;
 	if (policy && hasHead) {
 		const kind = await readGit(["cat-file", "-t", `HEAD:${headPath}`], policy, 4096);
+		if (gitKilled(kind)) throw new AgentFailure("GIT_FAILED", "git cat-file failed");
 		if (kind.ok && kind.stdout.toString().trim() !== "blob") {
 			throw new AgentFailure("PATH_INVALID", "not a file");
 		}

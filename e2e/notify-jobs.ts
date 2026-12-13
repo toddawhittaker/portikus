@@ -1,13 +1,5 @@
 import { execFile } from "node:child_process";
-import {
-	mkdir,
-	readdir,
-	readFile,
-	rm,
-	stat,
-	utimes,
-	writeFile,
-} from "node:fs/promises";
+import { mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,7 +10,7 @@ import {
 	type NotifyFile,
 	type NotifyJobCode,
 } from "../packages/contracts/dist/notify.js";
-import { writeAtomic } from "./fake-host-files";
+import { waitForRequestFile, writeAtomic } from "./fake-host-files";
 import { API_PORT } from "./ports";
 
 export type { NotifyFile };
@@ -78,16 +70,16 @@ export async function putNotifyFile(file: NotifyFile): Promise<void> {
 	await writeAtomic(NOTIFY_FILE, `${JSON.stringify(file, null, 2)}\n`);
 }
 
+/** The settings in force; only a missing file reads as every channel off. */
 export async function readNotifyFile(): Promise<NotifyFile> {
+	let text: string;
 	try {
-		return JSON.parse(await readFile(NOTIFY_FILE, "utf8"));
-	} catch {
-		return NOTIFY_FILE_OFF;
+		text = await readFile(NOTIFY_FILE, "utf8");
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code === "ENOENT") return NOTIFY_FILE_OFF;
+		throw e;
 	}
-}
-
-async function requestFiles(): Promise<string[]> {
-	return (await readdir(ALERTS_JOBS_DIR)).filter((n) => /^request-.*\.json$/.test(n));
+	return JSON.parse(text);
 }
 
 /**
@@ -112,26 +104,20 @@ export async function putStaleRequest(minutes: number): Promise<string> {
 export async function playAlertsJob(
 	outcome: { refuse?: NotifyJobCode; fail?: NotifyJobCode } = {},
 ): Promise<{ id: string; mode: number; settings: NotificationSettingsUpdate }> {
-	for (let tries = 0; tries < 100; tries++) {
-		const name = (await requestFiles())[0];
-		if (name) {
-			const path = join(ALERTS_JOBS_DIR, name);
-			const mode = (await stat(path)).mode & 0o777;
-			const request = JSON.parse(await readFile(path, "utf8"));
-			await mkdir(dirname(NOTIFY_FILE), { recursive: true });
-			await promisify(execFile)("python3", [
-				"-I",
-				"-B",
-				"-c",
-				RUN_JOB,
-				ALERTS_JOB,
-				NOTIFY_ROOT,
-				outcome.refuse ?? "",
-				outcome.fail ?? "",
-			]);
-			return { id: request.id, mode, settings: request.settings };
-		}
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
-	throw new Error("the API wrote no request file");
+	const name = await waitForRequestFile(ALERTS_JOBS_DIR);
+	const path = join(ALERTS_JOBS_DIR, name);
+	const mode = (await stat(path)).mode & 0o777;
+	const request = JSON.parse(await readFile(path, "utf8"));
+	await mkdir(dirname(NOTIFY_FILE), { recursive: true });
+	await promisify(execFile)("python3", [
+		"-I",
+		"-B",
+		"-c",
+		RUN_JOB,
+		ALERTS_JOB,
+		NOTIFY_ROOT,
+		outcome.refuse ?? "",
+		outcome.fail ?? "",
+	]);
+	return { id: request.id, mode, settings: request.settings };
 }

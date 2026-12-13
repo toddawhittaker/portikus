@@ -2,6 +2,7 @@ import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import { MAX_TERMINALS_PER_WORKSPACE, redactUrl } from "@portikus/contracts";
 import { dbTest, hasTestDb } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
+import type { KyselyPlugin } from "kysely";
 import { beforeEach, expect, test, vi } from "vitest";
 import { AgentClient } from "../agent-client.js";
 import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
@@ -42,12 +43,6 @@ const world = useApiWorld({ agent: AGENT_TOKEN });
 
 beforeEach(async () => {
 	if (skip) return;
-	world.agent.terminals.clear();
-	world.agent.creates.length = 0;
-	world.agent.baselineReply = { baselineObjectId: null, baselineHead: null };
-	world.agent.received.length = 0;
-	world.agent.failCreateWith = null;
-	world.agent.refusedCwds.clear();
 	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	await loginAs(world.app, "alice", alice);
@@ -259,6 +254,45 @@ dbTest("the listing keeps every open terminal and 20 ended ones", async () => {
 	const names = terminals.map((t) => t.name);
 	expect(names).not.toContain("old 0");
 	expect(names).toContain("old 24");
+});
+
+dbTest("a terminal that ends while the list is read is listed once", async () => {
+	const id = (await create(alice, workspaceId)).json().id;
+	// The read of open terminals is held while a stop ends the terminal.
+	let held = false;
+	const holdOpenRead: KyselyPlugin = {
+		transformQuery: (args) => args.node,
+		transformResult: async (args) => {
+			const row = args.result.rows[0] as
+				| { id?: unknown; ended_at?: unknown }
+				| undefined;
+			if (!held && row?.id === id && row?.ended_at === null) {
+				held = true;
+				await world.db
+					.updateTable("terminals")
+					.set({ ended_at: new Date().toISOString() })
+					.where("id", "=", id)
+					.execute();
+			}
+			return args.result;
+		},
+	};
+	const app = buildTestServer(world.db.withPlugin(holdOpenRead), world.mock.issuer, {
+		AGENT_PORT: world.agent.port,
+	});
+	await app.ready();
+	try {
+		const listed = await app.inject({
+			method: "GET",
+			url: `/workspaces/${workspaceId}/terminals`,
+			headers: { cookie: alice.cookieHeader() },
+		});
+		expect(held).toBe(true);
+		const ids = (listed.json().terminals as Array<{ id: string }>).map((t) => t.id);
+		expect(ids).toEqual([id]);
+	} finally {
+		await app.close();
+	}
 });
 
 dbTest("a chosen name and working directory are kept", async () => {

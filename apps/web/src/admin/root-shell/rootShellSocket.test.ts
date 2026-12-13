@@ -1,43 +1,15 @@
 import { CloseCode } from "@portikus/contracts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { sessionEnded } from "../../api/sessionEnded.js";
+import { FakeWebSocket } from "../../test-socket.js";
 import { openRootShellSocket, type RootShellSocketEvents } from "./rootShellSocket.js";
 
 vi.mock("../../api/sessionEnded.js", () => ({ sessionEnded: vi.fn() }));
 
-class FakeSocket {
-	static all: FakeSocket[] = [];
-	static OPEN = 1;
-	readyState = 0;
-	binaryType = "blob";
-	sent: string[] = [];
-	closed = false;
-	onopen: (() => void) | null = null;
-	onmessage: ((event: { data: unknown }) => void) | null = null;
-	onclose: ((event: { code: number }) => void) | null = null;
-	constructor(public url: string) {
-		FakeSocket.all.push(this);
-	}
-	send(data: string) {
-		this.sent.push(data);
-	}
-	close() {
-		this.closed = true;
-	}
-	open() {
-		this.readyState = 1;
-		this.onopen?.();
-	}
-	drop(code: number) {
-		this.readyState = 3;
-		this.onclose?.({ code });
-	}
-}
-
 /** The newest socket, once the deferred connect has run. */
-function last(): FakeSocket {
+function last(): FakeWebSocket {
 	vi.advanceTimersByTime(0);
-	const socket = FakeSocket.all.at(-1);
+	const socket = FakeWebSocket.all.at(-1);
 	if (!socket) throw new Error("no socket");
 	return socket;
 }
@@ -54,9 +26,9 @@ function events(): RootShellSocketEvents {
 }
 
 beforeEach(() => {
-	FakeSocket.all = [];
+	FakeWebSocket.reset();
 	vi.useFakeTimers();
-	vi.stubGlobal("WebSocket", FakeSocket);
+	vi.stubGlobal("WebSocket", FakeWebSocket);
 	vi.mocked(sessionEnded).mockClear();
 });
 
@@ -100,7 +72,7 @@ test("a dropped socket is never reopened: a new socket would be a new shell", ()
 	last().onmessage?.({ data: new ArrayBuffer(1) });
 	last().drop(1006);
 	vi.runAllTimers();
-	expect(FakeSocket.all).toHaveLength(1);
+	expect(FakeWebSocket.all).toHaveLength(1);
 	expect(handlers.onLost).toHaveBeenCalledWith("closed");
 });
 
@@ -242,5 +214,5 @@ test("a socket stopped before the next task never connects, so it spends no proo
 	const socket = openRootShellSocket({ cols: 80, rows: 24 }, events());
 	socket.stop();
 	vi.advanceTimersByTime(0);
-	expect(FakeSocket.all).toHaveLength(0);
+	expect(FakeWebSocket.all).toHaveLength(0);
 });

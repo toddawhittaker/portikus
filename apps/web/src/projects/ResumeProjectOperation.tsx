@@ -8,6 +8,7 @@ import {
 	followHere,
 	isOperationHandled,
 	isOperationStartedHere,
+	isUnreachable,
 	onOperationHandOff,
 	readOperation,
 } from "./operations.js";
@@ -25,6 +26,8 @@ const FAILED_TITLE: Record<ProjectOperation["kind"], string> = {
 	restore: "The restore did not finish",
 	"recovery-point": "The recovery point was not made",
 };
+
+const UNKNOWN_TITLE = "Lost contact while checking on your project";
 
 const DONE_VERB: Record<ProjectOperation["kind"], string> = {
 	create: "created",
@@ -87,11 +90,16 @@ export function ResumeProjectOperation({
 			} catch (error) {
 				settle();
 				if (signal.aborted) return;
-				toast.show({
-					tone: "danger",
-					title: FAILED_TITLE[found.kind],
-					children: errorText(error),
-				});
+				// The server could not be asked, so the operation may still succeed.
+				toast.show(
+					isUnreachable(error)
+						? { tone: "warning", title: UNKNOWN_TITLE, children: errorText(error) }
+						: {
+								tone: "danger",
+								title: FAILED_TITLE[found.kind],
+								children: errorText(error),
+							},
+				);
 				return;
 			}
 			settle();

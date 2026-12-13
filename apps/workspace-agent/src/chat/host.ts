@@ -691,6 +691,10 @@ class ClaudeAgent implements ChatAgent {
 		}
 	}
 
+	runsLocally(text: string): boolean {
+		return MCP_COMMAND.test(text);
+	}
+
 	async send(text: string, attachments: ChatAttachment[]): Promise<void> {
 		if (MCP_COMMAND.test(text)) return this.runMcpCommand();
 		if (this.shell) throw new Error(SHELL_RUNNING_MESSAGE);

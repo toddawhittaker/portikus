@@ -2,30 +2,10 @@ import { act, fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { setSessionEndedHandler } from "./api/sessionEnded.js";
 import { createAgentStatusStore } from "./terminal/codingAgentStatus.js";
-import { json, stubFetch, WORKSPACE } from "./test-utils.js";
+import { FakeWebSocket, json, stubFetch, WORKSPACE } from "./test-utils.js";
 import { ACTIVITY_MS, useWorkspaceSocket } from "./useWorkspaceSocket.js";
 
-class RecordingSocket {
-	static readonly OPEN = 1;
-	static last: RecordingSocket | null = null;
-	readyState = 0;
-	sent: string[] = [];
-	onopen: (() => void) | null = null;
-	onmessage: ((event: { data: string }) => void) | null = null;
-	onclose: ((event: { code: number }) => void) | null = null;
-	constructor(public url: string) {
-		RecordingSocket.last = this;
-	}
-	send(data: string) {
-		this.sent.push(data);
-	}
-	close() {
-		this.readyState = 3;
-	}
-	open() {
-		this.readyState = 1;
-		this.onopen?.();
-	}
+class RecordingSocket extends FakeWebSocket {
 	activity() {
 		return this.sent.filter((data) => data === JSON.stringify({ type: "activity" }))
 			.length;
@@ -34,6 +14,7 @@ class RecordingSocket {
 
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+	FakeWebSocket.reset();
 	vi.stubGlobal("WebSocket", RecordingSocket);
 });
 

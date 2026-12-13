@@ -36,14 +36,6 @@ function summary(id: string, title: string, lastActiveAt: string) {
 
 /** A socket that records what the page sends and lets the test push frames in. */
 class Socket extends FakeWebSocket {
-	sent: unknown[] = [];
-	override send(data?: unknown) {
-		this.sent.push(JSON.parse(String(data)));
-	}
-	open() {
-		this.readyState = 1;
-		this.onopen?.();
-	}
 	push(frame: Record<string, unknown>) {
 		this.onmessage?.({
 			data: JSON.stringify({ sessionId: CONVERSATION_ID, ...frame }),
@@ -108,8 +100,7 @@ function server(overrides: Partial<Server> = {}): Server {
 }
 
 beforeEach(() => {
-	FakeWebSocket.all = [];
-	FakeWebSocket.last = null;
+	FakeWebSocket.reset();
 	vi.stubGlobal("WebSocket", Socket);
 	vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });
@@ -221,9 +212,9 @@ test("a turn runs end to end over the socket: ask, a read tool, a change card, a
 	fireEvent.change(box, { target: { value: "Who is signed in?" } });
 	// Shift+Enter is a new line, not a send.
 	fireEvent.keyDown(box, { key: "Enter", shiftKey: true });
-	expect(socket.sent).toEqual([]);
+	expect(socket.sentJson()).toEqual([]);
 	fireEvent.keyDown(box, { key: "Enter" });
-	expect(socket.sent).toEqual([
+	expect(socket.sentJson()).toEqual([
 		{ type: "send", text: "Who is signed in?", attachments: [] },
 	]);
 	expect((box as HTMLTextAreaElement).value).toBe("");
@@ -251,7 +242,7 @@ test("a turn runs end to end over the socket: ask, a read tool, a change card, a
 	);
 	// Stop takes Send's place while the turn runs.
 	fireEvent.click(within(panel).getByRole("button", { name: "Stop" }));
-	expect(socket.sent.at(-1)).toEqual({ type: "interrupt" });
+	expect(socket.sentJson().at(-1)).toEqual({ type: "interrupt" });
 
 	act(() => {
 		socket.push({ type: "tool.finished", seq: 4, id: "t1", isError: false });
@@ -287,7 +278,7 @@ test("a turn runs end to end over the socket: ask, a read tool, a change card, a
 	// The new card takes the keyboard at its heading, so it is read before its buttons.
 	expect(document.activeElement).toBe(within(card).getByRole("heading"));
 	fireEvent.click(within(card).getByRole("button", { name: "Approve" }));
-	expect(socket.sent.at(-1)).toEqual({
+	expect(socket.sentJson().at(-1)).toEqual({
 		type: "permission.answer",
 		id: "t2",
 		optionId: "allow",
@@ -364,7 +355,7 @@ test("a destructive card sends the typed confirmation; a denial shows the outcom
 		target: { value: "users_delete" },
 	});
 	fireEvent.click(approve);
-	expect(socket.sent.at(-1)).toEqual({
+	expect(socket.sentJson().at(-1)).toEqual({
 		type: "permission.answer",
 		id: "d1",
 		optionId: "allow",
@@ -377,7 +368,7 @@ test("a destructive card sends the typed confirmation; a denial shows the outcom
 	const next = await within(panel).findByTestId("approval-card");
 	await waitFor(() => expect(next.getAttribute("data-decision")).toBeNull());
 	fireEvent.click(within(panel).getByRole("button", { name: "Deny" }));
-	expect(socket.sent.at(-1)).toEqual({
+	expect(socket.sentJson().at(-1)).toEqual({
 		type: "permission.answer",
 		id: "d2",
 		optionId: "deny",

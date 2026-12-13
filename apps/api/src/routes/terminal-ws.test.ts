@@ -3,20 +3,12 @@ import { createServer as createHttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import * as net from "node:net";
 import { ELEVATED_SESSION_MAX_SECONDS } from "@portikus/auth";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import { CloseCode, MAX_TERMINAL_SOCKETS_PER_USER } from "@portikus/contracts";
-import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { dbTest, hasTestDb } from "@portikus/db/testing";
+import { beforeEach, expect, test, vi } from "vitest";
 import WebSocketClient from "ws";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { terminalGoneReason } from "../workspaces/terminal-pipe.js";
 import { terminalSockets } from "../workspaces/terminal-sockets.js";
 
@@ -29,10 +21,6 @@ import { terminalSockets } from "../workspaces/terminal-sockets.js";
 const skip = !hasTestDb();
 const AGENT_TOKEN = "fake-agent-token";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let alice: CookieJar;
 let workspaceId: string;
 let terminalId: string;
@@ -53,7 +41,7 @@ async function openTerminal(
 	jar: CookieJar,
 	overrides: Record<string, string> = {},
 ): Promise<Frames> {
-	const address = app.server.address() as AddressInfo;
+	const address = world.app.server.address() as AddressInfo;
 	const path = `/workspaces/${id}/terminals/${tid}/ws?cols=100&rows=30`;
 	const headers: Record<string, string> = {
 		origin: new URL(PUBLIC_URL).origin,
@@ -94,7 +82,7 @@ async function openTerminal(
 			"error",
 			() => {
 				// The WebSocket API hides the HTTP status, so ask the app directly.
-				app
+				world.app
 					.inject({
 						method: "GET",
 						url: path,
@@ -144,22 +132,19 @@ async function openTerminal(
 }
 
 async function countConnections(): Promise<number> {
-	const rows = await testDb.db
-		.selectFrom("workspace_connections")
-		.selectAll()
-		.execute();
+	const rows = await world.db.selectFrom("workspace_connections").selectAll().execute();
 	return rows.length;
 }
 
 async function makeRunningWorkspace(jar: CookieJar): Promise<string> {
 	const id = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(jar, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: "running",
@@ -172,43 +157,22 @@ async function makeRunningWorkspace(jar: CookieJar): Promise<string> {
 	return id;
 }
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN });
 
 beforeEach(async () => {
 	if (skip) return;
-	await testDb.truncate();
-	agent.terminals.clear();
-	agent.received.length = 0;
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	workspaceId = await makeRunningWorkspace(alice);
 	terminalId = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: `/workspaces/${workspaceId}/terminals`,
 			headers: csrfHeaders(alice, PUBLIC_URL),
 			payload: {},
 		})
 	).json().id;
-	return async () => {
-		await app.close();
-	};
 });
 
 dbTest("frames are forwarded in both directions unchanged", async () => {
@@ -221,7 +185,7 @@ dbTest("frames are forwarded in both directions unchanged", async () => {
 	const input = JSON.stringify({ type: "input", data: "ls -la\r" });
 	socket.ws.send(input);
 	expect(await socket.next()).toBe(`echo:${input}`);
-	expect(agent.received).toContain(input);
+	expect(world.agent.received).toContain(input);
 	expect(socket.binary).toContain(`echo:${input}`);
 
 	socket.ws.send(JSON.stringify({ type: "resize", cols: 120, rows: 40 }));
@@ -236,7 +200,7 @@ dbTest("an attached terminal is present and its row goes on close", async () => 
 	await socket.next();
 	expect(await countConnections()).toBe(1);
 
-	const workspace = await testDb.db
+	const workspace = await world.db
 		.selectFrom("workspaces")
 		.selectAll()
 		.where("id", "=", workspaceId)
@@ -251,16 +215,16 @@ dbTest("an attached terminal is present and its row goes on close", async () => 
 dbTest("the agent socket closes when the browser does", async () => {
 	const socket = await openTerminal(workspaceId, terminalId, alice);
 	await socket.next();
-	expect(agent.openAttachments).toBe(1);
+	expect(world.agent.openAttachments).toBe(1);
 
 	await socket.close();
 	await new Promise((resolve) => setTimeout(resolve, 200));
-	expect(agent.openAttachments).toBe(0);
+	expect(world.agent.openAttachments).toBe(0);
 });
 
 dbTest("another student cannot attach", async () => {
 	const bob = new CookieJar();
-	await loginAs(app, "bob", bob);
+	await loginAs(world.app, "bob", bob);
 	await expect(openTerminal(workspaceId, terminalId, bob)).rejects.toMatchObject({
 		status: 404,
 	});
@@ -279,7 +243,7 @@ dbTest("an unauthenticated or cross-origin upgrade is refused", async () => {
 });
 
 dbTest("the terminal socket refuses a chat tab, even the owner's", async () => {
-	const chat = await app.inject({
+	const chat = await world.app.inject({
 		method: "POST",
 		url: `/workspaces/${workspaceId}/terminals`,
 		headers: csrfHeaders(alice, PUBLIC_URL),
@@ -292,7 +256,7 @@ dbTest("the terminal socket refuses a chat tab, even the owner's", async () => {
 });
 
 dbTest("attaching to an ended terminal is refused", async () => {
-	await app.inject({
+	await world.app.inject({
 		method: "DELETE",
 		url: `/workspaces/${workspaceId}/terminals/${terminalId}`,
 		headers: csrfHeaders(alice, PUBLIC_URL),
@@ -303,7 +267,7 @@ dbTest("attaching to an ended terminal is refused", async () => {
 });
 
 dbTest("the browser socket closes with 1011 when the agent is down", async () => {
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ agent_address: "127.0.0.127", updated_at: new Date().toISOString() })
 		.where("id", "=", workspaceId)
@@ -319,21 +283,23 @@ dbTest("a revoked session closes the attachment with 4401", async () => {
 	// Only intervals are faked, so the sockets and the database keep real IO.
 	vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval"] });
 	try {
-		const fresh = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
+		const fresh = buildTestServer(world.db, world.mock.issuer, {
+			AGENT_PORT: world.agent.port,
+		});
 		await fresh.listen({ port: 0, host: "127.0.0.1" });
-		const previous = app;
-		app = fresh;
+		const previous = world.app;
+		world.app = fresh;
 
 		const socket = await openTerminal(workspaceId, terminalId, alice);
 		await socket.next();
 
-		await testDb.db.deleteFrom("sessions").execute();
+		await world.db.deleteFrom("sessions").execute();
 		// Revocation takes effect within a second (SPEC.md section 5.3).
 		vi.advanceTimersByTime(1500);
 
 		expect(await socket.closed).toBe(4401);
 		await fresh.close();
-		app = previous;
+		world.app = previous;
 	} finally {
 		vi.useRealTimers();
 	}
@@ -344,20 +310,22 @@ dbTest(
 	async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval"] });
 		try {
-			const fresh = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
+			const fresh = buildTestServer(world.db, world.mock.issuer, {
+				AGENT_PORT: world.agent.port,
+			});
 			await fresh.listen({ port: 0, host: "127.0.0.1" });
-			const previous = app;
-			app = fresh;
+			const previous = world.app;
+			world.app = fresh;
 
 			const socket = await openTerminal(workspaceId, terminalId, alice);
 			await socket.next();
 
 			// As if her last sign-in had brought the instructor group.
-			await testDb.db
+			await world.db
 				.updateTable("users")
 				.set({ role: "instructor", provider_role: "instructor", granted_role: null })
 				.execute();
-			await testDb.db
+			await world.db
 				.updateTable("sessions")
 				.set({
 					created_at: new Date(
@@ -369,7 +337,7 @@ dbTest(
 
 			expect(await socket.closed).toBe(4401);
 			await fresh.close();
-			app = previous;
+			world.app = previous;
 		} finally {
 			vi.useRealTimers();
 		}
@@ -381,22 +349,24 @@ dbTest("a revoked session is caught on the next input frame", async () => {
 	// can close this socket (SPEC.md section 5.3).
 	vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ["setInterval"] });
 	try {
-		const fresh = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
+		const fresh = buildTestServer(world.db, world.mock.issuer, {
+			AGENT_PORT: world.agent.port,
+		});
 		await fresh.listen({ port: 0, host: "127.0.0.1" });
-		const previous = app;
-		app = fresh;
+		const previous = world.app;
+		world.app = fresh;
 
 		const socket = await openTerminal(workspaceId, terminalId, alice);
 		await socket.next();
 
-		await testDb.db.deleteFrom("sessions").execute();
+		await world.db.deleteFrom("sessions").execute();
 		// The check runs at most once a second, so let that second pass.
 		await new Promise((resolve) => setTimeout(resolve, 1100));
 		socket.ws.send(JSON.stringify({ type: "input", data: "x" }));
 
 		expect(await socket.closed).toBe(4401);
 		await fresh.close();
-		app = previous;
+		world.app = previous;
 	} finally {
 		vi.useRealTimers();
 	}
@@ -418,7 +388,7 @@ dbTest(
 	"a revoked client that ignores the close frame cannot type into the terminal",
 	async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval"] });
-		const address = app.server.address() as AddressInfo;
+		const address = world.app.server.address() as AddressInfo;
 		const raw = net.connect(address.port, "127.0.0.1");
 		try {
 			let bytes = Buffer.alloc(0);
@@ -449,9 +419,9 @@ dbTest(
 			const before = JSON.stringify({ type: "input", data: "before" });
 			await until(() => bytes.includes("101 Switching Protocols"));
 			raw.write(clientTextFrame(before));
-			await until(() => agent.received.includes(before));
+			await until(() => world.agent.received.includes(before));
 
-			await testDb.db.deleteFrom("sessions").execute();
+			await world.db.deleteFrom("sessions").execute();
 			vi.advanceTimersByTime(1500);
 			// The server's close frame: opcode 8, code 4401, "session revoked".
 			const closeFrame = Buffer.from([0x88, 0x11, 0x11, 0x31]);
@@ -461,7 +431,7 @@ dbTest(
 			const after = JSON.stringify({ type: "input", data: "after" });
 			raw.write(clientTextFrame(after));
 			await new Promise((resolve) => setTimeout(resolve, 300));
-			expect(agent.received).not.toContain(after);
+			expect(world.agent.received).not.toContain(after);
 		} finally {
 			raw.destroy();
 			vi.useRealTimers();
@@ -471,7 +441,7 @@ dbTest(
 
 dbTest("an administrator cannot attach to a student's terminal", async () => {
 	const carol = new CookieJar();
-	await loginAs(app, "carol", carol);
+	await loginAs(world.app, "carol", carol);
 	await expect(openTerminal(workspaceId, terminalId, carol)).rejects.toMatchObject({
 		status: 404,
 	});
@@ -479,7 +449,7 @@ dbTest("an administrator cannot attach to a student's terminal", async () => {
 });
 
 dbTest("a browser that closes during the upgrade leaves nothing behind", async () => {
-	const address = app.server.address() as AddressInfo;
+	const address = world.app.server.address() as AddressInfo;
 	const path = `/workspaces/${workspaceId}/terminals/${terminalId}/ws`;
 
 	// Close the moment the upgrade completes, which lands inside the
@@ -499,12 +469,14 @@ dbTest("a browser that closes during the upgrade leaves nothing behind", async (
 	}
 
 	await expect.poll(async () => await countConnections(), { timeout: 5000 }).toBe(0);
-	await expect.poll(() => agent.openAttachments, { timeout: 5000 }).toBe(0);
+	await expect.poll(() => world.agent.openAttachments, { timeout: 5000 }).toBe(0);
 
 	// Shutdown must not hang on work the dropped sockets left running.
-	await app.close();
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	await world.app.close();
+	world.app = buildTestServer(world.db, world.mock.issuer, {
+		AGENT_PORT: world.agent.port,
+	});
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 });
 
 dbTest(
@@ -520,7 +492,9 @@ dbTest(
 		await new Promise<void>((resolve) => slow.listen(0, "127.0.0.1", resolve));
 		const slowPort = (slow.address() as AddressInfo).port;
 
-		const fresh = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: slowPort });
+		const fresh = buildTestServer(world.db, world.mock.issuer, {
+			AGENT_PORT: slowPort,
+		});
 		await fresh.listen({ port: 0, host: "127.0.0.1" });
 		const port = (fresh.server.address() as AddressInfo).port;
 		// The ws client reports the close code even while it is writing.
@@ -571,11 +545,14 @@ async function stageTerminalsExit(
 	result: string | null,
 	options: { at?: string; terminalId?: string } = {},
 ): Promise<void> {
-	const response = await fetch(`http://127.0.0.1:${agent.port}/__test/terminals-exit`, {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ result, ...options }),
-	});
+	const response = await fetch(
+		`http://127.0.0.1:${world.agent.port}/__test/terminals-exit`,
+		{
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ result, ...options }),
+		},
+	);
 	expect(response.ok).toBe(true);
 }
 
@@ -636,7 +613,7 @@ dbTest("a restart older than the terminal gives the plain frame", async () => {
 });
 
 async function agentPost(path: string, body: unknown): Promise<void> {
-	const response = await fetch(`http://127.0.0.1:${agent.port}${path}`, {
+	const response = await fetch(`http://127.0.0.1:${world.agent.port}${path}`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(body),
@@ -649,7 +626,7 @@ dbTest(
 	async () => {
 		const socket = await openTerminal(workspaceId, terminalId, alice);
 		await socket.next();
-		const before = agent.lastExitHits;
+		const before = world.agent.lastExitHits;
 		const gone = JSON.stringify({ type: "error", code: "TERMINAL_NOT_FOUND" });
 		await agentPost(`/__test/terminals/${terminalId}/frames`, {
 			frames: Array.from({ length: 50 }, () => gone),
@@ -659,7 +636,7 @@ dbTest(
 			code: "TERMINAL_NOT_FOUND",
 		});
 		await socket.closed;
-		expect(agent.lastExitHits - before).toBe(1);
+		expect(world.agent.lastExitHits - before).toBe(1);
 		expect(
 			socket.text.filter((frame) => frame.includes("TERMINAL_NOT_FOUND")),
 		).toHaveLength(1);
@@ -690,45 +667,45 @@ dbTest("an exit followed shortly by an out-of-memory record is explained", async
 dbTest("an ordinary exit closes at once with no record lookup", async () => {
 	const socket = await openTerminal(workspaceId, terminalId, alice);
 	await socket.next();
-	const before = agent.lastExitHits;
+	const before = world.agent.lastExitHits;
 	const started = Date.now();
 	socket.ws.send(JSON.stringify({ type: "input", data: "\u0004" }));
 	let frame = await socket.next();
 	while (frame.startsWith("echo:")) frame = await socket.next();
 	expect(JSON.parse(frame)).toEqual({ type: "exit" });
 	expect(Date.now() - started).toBeLessThan(500);
-	expect(agent.lastExitHits).toBe(before);
+	expect(world.agent.lastExitHits).toBe(before);
 	await socket.close();
 });
 
 dbTest("an exit from an older agent, with no serverGone, is ordinary", async () => {
 	const socket = await openTerminal(workspaceId, terminalId, alice);
 	await socket.next();
-	const before = agent.lastExitHits;
+	const before = world.agent.lastExitHits;
 	const started = Date.now();
 	await agentPost(`/__test/terminals/${terminalId}/frames`, {
 		frames: [JSON.stringify({ type: "exit" })],
 	});
 	expect(JSON.parse(await socket.next())).toEqual({ type: "exit" });
 	expect(Date.now() - started).toBeLessThan(500);
-	expect(agent.lastExitHits).toBe(before);
+	expect(world.agent.lastExitHits).toBe(before);
 	await socket.close();
 });
 
 dbTest("a server-gone exit with no newer record stays a plain exit", async () => {
 	const socket = await openTerminal(workspaceId, terminalId, alice);
 	await socket.next();
-	const before = agent.lastExitHits;
+	const before = world.agent.lastExitHits;
 	await agentPost(`/__test/terminals/${terminalId}/frames`, {
 		frames: [JSON.stringify({ type: "exit", serverGone: true })],
 	});
 	expect(JSON.parse(await socket.next())).toEqual({ type: "exit" });
-	expect(agent.lastExitHits - before).toBeGreaterThan(1);
+	expect(world.agent.lastExitHits - before).toBeGreaterThan(1);
 	await socket.close();
 });
 
 async function ownerOf(id: string): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("workspaces")
 		.select("owner_user_id")
 		.where("id", "=", id)
@@ -753,10 +730,10 @@ dbTest(
 	"a user at the terminal socket cap is refused with 4429, another user is not (SPEC.md §24.13)",
 	async () => {
 		const bob = new CookieJar();
-		await loginAs(app, "bob", bob);
+		await loginAs(world.app, "bob", bob);
 		const bobWorkspace = await makeRunningWorkspace(bob);
 		const bobTerminal = (
-			await app.inject({
+			await world.app.inject({
 				method: "POST",
 				url: `/workspaces/${bobWorkspace}/terminals`,
 				headers: csrfHeaders(bob, PUBLIC_URL),
@@ -787,7 +764,7 @@ dbTest("a normal close gives the terminal socket slot back", async () => {
 
 dbTest("a browser that drops without a close frame gives its slot back", async () => {
 	const userId = await ownerOf(workspaceId);
-	const address = app.server.address() as AddressInfo;
+	const address = world.app.server.address() as AddressInfo;
 	const client = new WebSocketClient(
 		`ws://127.0.0.1:${address.port}/workspaces/${workspaceId}/terminals/${terminalId}/ws`,
 		{ headers: { origin: new URL(PUBLIC_URL).origin, cookie: alice.cookieHeader() } },
@@ -803,7 +780,7 @@ dbTest("a browser that drops without a close frame gives its slot back", async (
 
 dbTest("an agent that is down gives the terminal socket slot back", async () => {
 	const userId = await ownerOf(workspaceId);
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ agent_address: "127.0.0.127", updated_at: new Date().toISOString() })
 		.where("id", "=", workspaceId)

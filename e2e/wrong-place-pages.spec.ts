@@ -1,9 +1,9 @@
-import { type Browser, expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import {
 	createProject,
 	createStudent,
 	expectNoViolations,
-	query,
+	instructorPage,
 	workspacePath,
 } from "./helpers";
 
@@ -13,13 +13,6 @@ import {
  */
 
 const NOT_FOUND_TEXT = "This workspace doesn't exist or isn't available to you.";
-
-async function instructorPage(browser: Browser): Promise<Page> {
-	const context = await browser.newContext();
-	const student = await createStudent(context);
-	await query("update users set role = 'instructor' where id = $1", [student.userId]);
-	return context.newPage();
-}
 
 async function expectAdministratorsOnly(page: Page): Promise<void> {
 	await expect(page).toHaveURL(/\/for-administrators$/, { timeout: 15_000 });
@@ -53,7 +46,7 @@ for (const path of ["/admin", "/admin/users"]) {
 	test(`an instructor opening ${path} is told the page is for administrators`, async ({
 		browser,
 	}) => {
-		const page = await instructorPage(browser);
+		const page = await instructorPage(browser, { workspace: true });
 		await page.goto(path);
 		await expectAdministratorsOnly(page);
 		await page.getByTestId("open-my-workspace").click();

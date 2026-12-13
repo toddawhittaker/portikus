@@ -40,7 +40,16 @@ test.describe("replacing a file by rename", () => {
 		);
 
 		await renameDraft();
+		// On a busy machine the move and the tree's refetch each take seconds,
+		// so the tree is checked once the replacing move has answered.
+		const replaced = page.waitForResponse(
+			(response) =>
+				response.request().method() === "POST" &&
+				new URL(response.url()).pathname.endsWith("/move") &&
+				response.status() === 204,
+		);
 		await confirm.getByTestId("dialog-confirm").click();
+		await replaced;
 		await expect(page.getByTestId("file-row-draft.md")).toHaveCount(0);
 		await expect(page.getByTestId("file-row-notes.md")).toBeVisible();
 		expect(await readSeededFile(student.workspaceId, project.slug, "notes.md")).toBe(
@@ -85,10 +94,10 @@ test.describe("replacing a file by rename", () => {
 		await expect(confirm).toHaveCount(0);
 		const rename = page.getByTestId("dialog-file-name");
 		await expect(rename).toBeVisible();
-		const focusInRename = await rename.evaluate((dialog) =>
-			dialog.contains(document.activeElement),
-		);
-		expect(focusInRename).toBe(true);
+		// Focus comes back a task after the prompt closes, so wait for it.
+		await expect
+			.poll(() => rename.evaluate((dialog) => dialog.contains(document.activeElement)))
+			.toBe(true);
 		expect(await readSeededFile(student.workspaceId, project.slug, "notes.md")).toBe(
 			"old\n",
 		);

@@ -197,6 +197,9 @@ export class LanguageServerHost {
 	private readonly sessions = new Map<string, Session>();
 	private readonly crashes = new Map<string, number[]>();
 	private readonly unavailableUntil = new Map<string, number>();
+	/** The newest socket for each pair, by arrival; an older one never takes over from it. */
+	private readonly newest = new Map<string, number>();
+	private arrivals = 0;
 	private readonly table: Record<LanguageServerId, LanguageServerEntry>;
 	private readonly log: FastifyBaseLogger;
 
@@ -223,6 +226,8 @@ export class LanguageServerHost {
 	): Promise<void> {
 		const key = sessionKey(target.slug, target.server);
 		const entry = this.table[target.server];
+		const arrival = ++this.arrivals;
+		this.newest.set(key, arrival);
 		const queued: Buffer[] = [];
 		let session: Session | null = null;
 		let initialized = false;
@@ -267,6 +272,7 @@ export class LanguageServerHost {
 		for (const [data, isBinary] of early.messages) onMessage(data, isBinary);
 		socket.on("close", () => {
 			socketClosed = true;
+			if (this.newest.get(key) === arrival) this.newest.delete(key);
 			if (session && session.socket === socket) {
 				// A new socket restarts the server anyway, so keeping it gains nothing.
 				session.socket = null;
@@ -303,8 +309,12 @@ export class LanguageServerHost {
 			return;
 		}
 		if (socketClosed) return;
-		// Another socket for the same pair may have started while this one
-		// looked up its command; the later one wins.
+		// A newer socket for the same pair arrived during the lookup and is still open; it wins.
+		if ((this.newest.get(key) ?? arrival) > arrival) {
+			close(socket, CloseCode.LANGUAGE_SERVER_REPLACED, REASON.replaced);
+			return;
+		}
+		// An older socket may have started while this one looked up its command.
 		const raced = this.sessions.get(key);
 		if (raced) {
 			close(raced.socket, CloseCode.LANGUAGE_SERVER_REPLACED, REASON.replaced);

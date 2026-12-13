@@ -12,28 +12,24 @@ import {
 	CookieJar,
 	loginAs,
 	MOCK_USERS,
-	type MockOidcProvider,
 	SoftPasskey,
-	startMockOidcProvider,
 	totpCode,
 	totpStep,
 } from "@portikus/auth/testing";
 import type { ApiConfig } from "@portikus/config";
 import type { SiteView } from "@portikus/contracts";
 import {
-	createTestDb,
 	dbDescribe,
 	insertTestLtiMembership,
 	insertTestLtiUser,
-	type TestDb,
 } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
-import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import { PUBLIC_URL, testConfig, useApiWorld } from "../testing/test-support.js";
 
 /**
  * Linking a course account to an SSO account (ADR 0026).
@@ -51,28 +47,18 @@ const platform: LtiPlatform = {
 };
 const ORIGIN = new URL(PUBLIC_URL).origin;
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let app: FastifyInstance;
 let lines: Record<string, unknown>[];
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ server: false });
 
 /** Build the server under test, with any config overrides. */
 async function startApp(overrides: Partial<ApiConfig> = {}): Promise<void> {
-	const config = testConfig(mock.issuer, overrides);
+	const config = testConfig(world.mock.issuer, overrides);
 	const collected = collectingLogger("debug");
 	lines = collected.lines;
 	app = buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: collected.logger,
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -82,7 +68,6 @@ async function startApp(overrides: Partial<ApiConfig> = {}): Promise<void> {
 }
 
 beforeEach(async () => {
-	await testDb.truncate();
 	await startApp();
 	return () => app.close();
 });
@@ -90,20 +75,20 @@ beforeEach(async () => {
 /** Make every session of a user look this many seconds old. */
 async function ageSessions(userId: string, seconds: number): Promise<void> {
 	await sql`update sessions set created_at = now() - make_interval(secs => ${seconds})
-		where user_id = ${userId}`.execute(testDb.db);
+		where user_id = ${userId}`.execute(world.db);
 }
 
 /** A course account with a workspace and a membership, signed in as by a launch. */
 async function courseAccount(
 	options: { ageSeconds?: number; subject?: string } = {},
 ): Promise<{ id: string; jar: CookieJar; workspaceId: string }> {
-	const id = await insertTestLtiUser(testDb.db, LMS, {
+	const id = await insertTestLtiUser(world.db, LMS, {
 		oidc_subject: options.subject ?? "course-sub-1",
 		display_name: "Sam Student",
 		email: "sam@example.edu",
 	});
-	await insertTestLtiMembership(testDb.db, id, { issuer: LMS });
-	const workspace = await testDb.db
+	await insertTestLtiMembership(world.db, id, { issuer: LMS });
+	const workspace = await world.db
 		.insertInto("workspaces")
 		.values({
 			owner_user_id: id,
@@ -113,7 +98,7 @@ async function courseAccount(
 		})
 		.returning("id")
 		.executeTakeFirstOrThrow();
-	const session = await createSession(testDb.db, id, 43200, {
+	const session = await createSession(world.db, id, 43200, {
 		method: "lti",
 		courseUserId: null,
 	});
@@ -129,7 +114,7 @@ async function courseAccount(
 async function ssoAccount(user: string): Promise<{ id: string; jar: CookieJar }> {
 	const jar = new CookieJar();
 	await loginAs(app, user, jar);
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("users")
 		.select("id")
 		.where("oidc_subject", "=", user)
@@ -183,12 +168,12 @@ async function callback(path: string, jar: CookieJar) {
 }
 
 async function userCount(): Promise<number> {
-	const rows = await testDb.db.selectFrom("users").select("id").execute();
+	const rows = await world.db.selectFrom("users").select("id").execute();
 	return rows.length;
 }
 
 async function audits(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", action)
@@ -204,7 +189,7 @@ dbDescribe("GET /me/links", () => {
 		const body = res.json();
 		expect(body.source).toBe("course");
 		expect(body.links).toEqual([]);
-		const session = await testDb.db
+		const session = await world.db
 			.selectFrom("sessions")
 			.select("created_at")
 			.executeTakeFirstOrThrow();
@@ -262,7 +247,7 @@ dbDescribe("the whole link, then unlink", () => {
 		// The course session is dead and the course workspace archived, not deleted.
 		const dead = await app.inject({ url: "/auth/me", headers: { cookie: oldCookie } });
 		expect(dead.statusCode).toBe(401);
-		const ws = await testDb.db
+		const ws = await world.db
 			.selectFrom("workspaces")
 			.select(["archived_at", "desired_state"])
 			.where("id", "=", course.workspaceId)
@@ -270,7 +255,7 @@ dbDescribe("the whole link, then unlink", () => {
 		expect(ws.archived_at).not.toBeNull();
 		expect(ws.desired_state).toBe("stopped");
 		// Memberships moved to the SSO account.
-		const memberships = await testDb.db
+		const memberships = await world.db
 			.selectFrom("lti_memberships")
 			.select("user_id")
 			.execute();
@@ -309,7 +294,7 @@ dbDescribe("the whole link, then unlink", () => {
 		// A link-method session unlinks from the SSO side and stays signed in.
 		expect(unlink.json()).toEqual({ signedOut: false });
 		expect((await get("/me/links", course.jar)).json().links).toEqual([]);
-		const back = await testDb.db
+		const back = await world.db
 			.selectFrom("workspaces")
 			.select(["archived_at", "desired_state"])
 			.where("id", "=", course.workspaceId)
@@ -330,7 +315,7 @@ dbDescribe("the whole link, then unlink", () => {
 		const state = new URL(`http://x${path}`).searchParams.get("state") as string;
 		const everything = JSON.stringify([
 			lines,
-			await testDb.db.selectFrom("audit_events").selectAll().execute(),
+			await world.db.selectFrom("audit_events").selectAll().execute(),
 		]);
 		for (const secret of [
 			state,
@@ -350,12 +335,12 @@ dbDescribe("the whole link, then unlink", () => {
 	test("a course the SSO account was removed from is dropped and named in the audit row", async () => {
 		const alice = await ssoAccount("alice");
 		const course = await courseAccount();
-		const membership = await testDb.db
+		const membership = await world.db
 			.selectFrom("lti_memberships")
 			.select("context_id")
 			.where("user_id", "=", course.id)
 			.executeTakeFirstOrThrow();
-		await testDb.db
+		await world.db
 			.insertInto("lti_membership_removals")
 			.values({ context_id: membership.context_id, user_id: alice.id })
 			.execute();
@@ -363,7 +348,7 @@ dbDescribe("the whole link, then unlink", () => {
 		await callback(await startAndPick(course.jar, "alice"), course.jar);
 		expect((await post("/me/links/confirm", course.jar)).statusCode).toBe(200);
 
-		expect(await testDb.db.selectFrom("lti_memberships").selectAll().execute()).toEqual(
+		expect(await world.db.selectFrom("lti_memberships").selectAll().execute()).toEqual(
 			[],
 		);
 		const [linked] = await audits("user.linked");
@@ -425,7 +410,7 @@ dbDescribe("the callback's refusals go to /link", () => {
 
 	test("not_authorized: a disabled SSO account", async () => {
 		const alice = await ssoAccount("alice");
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ disabled_at: new Date().toISOString() })
 			.where("id", "=", alice.id)
@@ -437,7 +422,7 @@ dbDescribe("the callback's refusals go to /link", () => {
 
 	test("link mode does not update the SSO account from claims", async () => {
 		const alice = await ssoAccount("alice");
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({
 				display_name: "Kept Name",
@@ -448,7 +433,7 @@ dbDescribe("the callback's refusals go to /link", () => {
 			.execute();
 		const course = await courseAccount();
 		await callback(await startAndPick(course.jar, "alice"), course.jar);
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("users")
 			.select(["display_name", "role"])
 			.where("id", "=", alice.id)
@@ -478,7 +463,7 @@ dbDescribe("the callback's refusals go to /link", () => {
 		const course = await courseAccount();
 		const path = await startAndPick(course.jar, "alice");
 		const login = course.jar.get("portikus_login") as string;
-		await testDb.db
+		await world.db
 			.updateTable("account_link_intents")
 			.set({ expires_at: new Date(Date.now() - 1000).toISOString() })
 			.execute();
@@ -553,7 +538,7 @@ dbDescribe("confirming", () => {
 		await ageSessions(course.id, 16 * 60);
 		const res = await post("/me/links/confirm", course.jar);
 		expect(res.statusCode).toBe(400);
-		const links = await testDb.db.selectFrom("account_links").selectAll().execute();
+		const links = await world.db.selectFrom("account_links").selectAll().execute();
 		expect(links).toEqual([]);
 		expect((await get("/auth/me", course.jar)).json().id).toBe(course.id);
 	});
@@ -562,14 +547,14 @@ dbDescribe("confirming", () => {
 		const alice = await ssoAccount("alice");
 		const course = await courseAccount();
 		await callback(await startAndPick(course.jar, "alice"), course.jar);
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ disabled_at: new Date().toISOString() })
 			.where("id", "=", alice.id)
 			.execute();
 		const res = await post("/me/links/confirm", course.jar);
 		expect(res.statusCode).toBe(400);
-		expect(await testDb.db.selectFrom("account_links").selectAll().execute()).toEqual(
+		expect(await world.db.selectFrom("account_links").selectAll().execute()).toEqual(
 			[],
 		);
 		const denied = (await audits("user.linked")).filter((r) => r.result === "denied");
@@ -581,14 +566,14 @@ dbDescribe("confirming", () => {
 		const alice = await ssoAccount("alice");
 		const course = await courseAccount();
 		await callback(await startAndPick(course.jar, "alice"), course.jar);
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ role: "administrator", granted_role: "administrator" })
 			.where("id", "=", alice.id)
 			.execute();
 		const res = await post("/me/links/confirm", course.jar);
 		expect(res.statusCode).toBe(400);
-		expect(await testDb.db.selectFrom("account_links").selectAll().execute()).toEqual(
+		expect(await world.db.selectFrom("account_links").selectAll().execute()).toEqual(
 			[],
 		);
 		const denied = (await audits("user.linked")).filter((r) => r.result === "denied");
@@ -628,7 +613,7 @@ dbDescribe("linking a local-password account", () => {
 	}
 
 	async function linkCount(): Promise<number> {
-		return (await testDb.db.selectFrom("account_links").select("user_id").execute())
+		return (await world.db.selectFrom("account_links").select("user_id").execute())
 			.length;
 	}
 
@@ -686,7 +671,7 @@ dbDescribe("linking a local-password account", () => {
 		});
 		expect(wrong.statusCode).toBe(403);
 		expect(wrong.json().code).toBe("WRONG_CODE");
-		const failed = await testDb.db
+		const failed = await world.db
 			.selectFrom("audit_events")
 			.select("metadata")
 			.where("action", "=", "auth.second_factor_failed")
@@ -789,7 +774,7 @@ dbDescribe("linking with a passkey", () => {
 	}
 
 	async function linkCount(): Promise<number> {
-		return (await testDb.db.selectFrom("account_links").select("user_id").execute())
+		return (await world.db.selectFrom("account_links").select("user_id").execute())
 			.length;
 	}
 
@@ -956,7 +941,7 @@ dbDescribe(
 
 		/** Olga's instructor account, bound to `upstream`. */
 		async function olgaAccount(upstream: string): Promise<string> {
-			const row = await testDb.db
+			const row = await world.db
 				.insertInto("users")
 				.values({
 					oidc_issuer: DEX_ACCOUNT_ISSUER,

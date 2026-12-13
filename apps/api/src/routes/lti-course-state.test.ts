@@ -1,11 +1,6 @@
 import { createOidcClient, linkAccounts, unlinkAccount } from "@portikus/auth";
 import { CourseMembersResponse } from "@portikus/contracts";
-import {
-	createTestDb,
-	dbDescribe,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbDescribe, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
@@ -20,7 +15,7 @@ import {
 	sessionCookieOf,
 	startFakeLms,
 } from "../testing/lti-launch.js";
-import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import { PUBLIC_URL, testConfig, useApiWorld } from "../testing/test-support.js";
 
 /**
  * What a launch does to the course it comes from: the stored roster URL,
@@ -32,28 +27,26 @@ const ROSTER_URL = `${LTI_ISSUER}/nrps/ctx-1/memberships`;
 const TEMPLATE = { name: "Starter", url: "https://example.com/starter.git" };
 const STARTER = { portikus_project: "Lab One", portikus_template: "Starter" };
 
-let testDb: TestDb;
 let lms: FakeLms;
 let app: FastifyInstance;
 
+const world = useApiWorld({ mock: false, server: false });
+
 beforeAll(async () => {
 	lms = await startFakeLms();
-	testDb = await createTestDb();
 });
 
 afterAll(async () => {
 	await lms.close();
-	await testDb.close();
 });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	const config = testConfig("http://127.0.0.1:1/unused", {
 		PROJECT_TEMPLATES: `${TEMPLATE.name}=${TEMPLATE.url}`,
 		projectTemplates: [TEMPLATE],
 	});
 	app = buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: collectingLogger("debug").logger,
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -86,14 +79,14 @@ function launch({ sub = "sam-1", rosterUrl, custom, instructor }: LaunchAs = {})
 }
 
 async function course() {
-	return testDb.db
+	return world.db
 		.selectFrom("lti_contexts")
 		.select(["id", "nrps_url", "updated_at"])
 		.executeTakeFirstOrThrow();
 }
 
 async function membershipOf(sub: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("lti_memberships as m")
 		.innerJoin("users as u", "u.id", "m.user_id")
 		.select(["m.user_id", "m.role", "m.last_launch_at"])
@@ -102,7 +95,7 @@ async function membershipOf(sub: string) {
 }
 
 async function userIdOf(sub: string): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("users")
 		.select("id")
 		.where("oidc_subject", "=", sub)
@@ -189,7 +182,7 @@ dbDescribe("a member removed from the course", () => {
 		const res = await launch({ sub: "sam-1", custom: STARTER });
 		expect(res.headers.location).toBe("/");
 		expect(
-			await testDb.db.selectFrom("lti_starter_launches").selectAll().execute(),
+			await world.db.selectFrom("lti_starter_launches").selectAll().execute(),
 		).toEqual([]);
 	});
 
@@ -201,7 +194,7 @@ dbDescribe("a member removed from the course", () => {
 
 	/** Membership rows of a user in the course. */
 	async function memberRow(userId: string) {
-		return testDb.db
+		return world.db
 			.selectFrom("lti_memberships")
 			.select("role")
 			.where("user_id", "=", userId)
@@ -209,11 +202,11 @@ dbDescribe("a member removed from the course", () => {
 	}
 
 	const link = (courseUserId: string, userId: string) =>
-		testDb.db
+		world.db
 			.transaction()
 			.execute((trx) => linkAccounts(trx, { courseUserId, userId }));
 	const unlink = (courseUserId: string, userId: string) =>
-		testDb.db
+		world.db
 			.transaction()
 			.execute((trx) => unlinkAccount(trx, { userId, courseUserId }));
 
@@ -223,7 +216,7 @@ dbDescribe("a member removed from the course", () => {
 		});
 		await launch({ sub: "sam-1" });
 		const sam = await userIdOf("sam-1");
-		const samSso = await insertTestUser(testDb.db, { display_name: "Samuel Student" });
+		const samSso = await insertTestUser(world.db, { display_name: "Samuel Student" });
 		expect(await link(sam, samSso)).toMatchObject({ ok: true });
 		const { id: courseId } = await course();
 		const post = (path: string) =>
@@ -263,7 +256,7 @@ dbDescribe("a member removed from the course", () => {
 
 dbDescribe("a launch into a closed course", () => {
 	async function closeCourse(): Promise<void> {
-		await testDb.db
+		await world.db
 			.updateTable("lti_contexts")
 			.set({ closed_at: new Date().toISOString() })
 			.execute();
@@ -283,7 +276,7 @@ dbDescribe("a launch into a closed course", () => {
 			before?.last_launch_at.getTime() ?? Number.POSITIVE_INFINITY,
 		);
 		expect(
-			await testDb.db.selectFrom("lti_starter_launches").selectAll().execute(),
+			await world.db.selectFrom("lti_starter_launches").selectAll().execute(),
 		).toEqual([]);
 	});
 

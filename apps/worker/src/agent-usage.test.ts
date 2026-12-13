@@ -11,15 +11,10 @@ import {
 	type AgentUsageReport,
 	type AgentUsageReportRow,
 } from "@portikus/contracts";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbDescribe, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { fetchAgentUsage } from "./agent-client.js";
 import {
 	AGENT_USAGE_POLL_SECONDS,
@@ -28,6 +23,7 @@ import {
 	pruneAgentUsage,
 	storeAgentUsage,
 } from "./agent-usage.js";
+import { useTestDb } from "./test-db.js";
 
 const DAY = "2026-10-10";
 const NOW = new Date(`${DAY}T12:00:00Z`);
@@ -94,20 +90,10 @@ describe("fetchAgentUsage", () => {
 	});
 });
 
-const skip = !hasTestDb();
-let tdb: TestDb;
 let counter = 0;
 
-describe.skipIf(skip)("storing and pruning usage", () => {
-	beforeAll(async () => {
-		tdb = await createTestDb();
-	});
-	afterAll(async () => {
-		await tdb.close();
-	});
-	beforeEach(async () => {
-		await tdb.truncate();
-	});
+dbDescribe("storing and pruning usage", () => {
+	const tdb = useTestDb();
 
 	async function workspace(address: string, state: "running" | "stopped" = "running") {
 		counter++;

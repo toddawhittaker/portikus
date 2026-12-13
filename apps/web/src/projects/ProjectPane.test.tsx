@@ -1,3 +1,4 @@
+import type { CodingAgentTerminal } from "@portikus/contracts";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { takeSubagentRequest } from "../chat/subagentView.js";
@@ -72,7 +73,7 @@ async function mount(
 		throw new Error(`unexpected request: ${url}`);
 	});
 	vi.stubGlobal("WebSocket", FakeWebSocket);
-	FakeWebSocket.last = null;
+	FakeWebSocket.reset();
 	const app = renderApp(path);
 	// The shell only draws the panes once the socket says the workspace runs.
 	await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
@@ -327,7 +328,7 @@ async function sendAgents(terminals: unknown[]) {
 	});
 }
 
-function agentTab(overrides: Record<string, unknown> = {}) {
+function agentTab(overrides: Partial<CodingAgentTerminal> = {}) {
 	return {
 		terminalId: AGENT_TAB,
 		projectId: TODO.id,

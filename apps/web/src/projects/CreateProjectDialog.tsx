@@ -2,9 +2,11 @@ import { displayNameFromDirectory, type Project, slugify } from "@portikus/contr
 import { Button, Checkbox, Dialog, DialogRoot, Select, TextField } from "@portikus/ui";
 import { useRef, useState } from "react";
 import { ApiError } from "../api/request.js";
+import { announced } from "../common/announced.js";
 import { DialogError } from "../common/DialogError.js";
 import { isStorageFull, STORAGE_FULL_MESSAGE } from "../files/errors.js";
 import { cloneUrlForRequest, projectNameFromCloneUrl } from "./cloneUrl.js";
+import { createProblems } from "./createProblems.js";
 import { useCreateProject, useProjects, useProjectTemplates } from "./queries.js";
 
 export type CreateMode = "new" | "clone" | "template";
@@ -46,6 +48,9 @@ export function CreateProjectDialog({
 	// `isPending` only changes on the next render, so two Enter presses in
 	// one batch would both pass it; the ref closes at once.
 	const submitting = useRef(false);
+	// Reasons stay hidden until the student tries to create, so an untouched
+	// dialog is not full of complaints (SPEC.md section 25.8).
+	const [attempted, setAttempted] = useState(false);
 
 	const slug = slugify(name);
 	const takenSlugs = new Set(
@@ -63,8 +68,23 @@ export function CreateProjectDialog({
 			: []),
 	];
 
+	const problems = createProblems({ mode, url, name, slug, template });
+	const ready = slug !== "" && !clash && !problems.url && !problems.template;
+
 	function submit() {
 		if (submitting.current) return;
+		// Enter submits the form and the button stays pressable, so both say
+		// why nothing happened and move to the first field that needs attention.
+		if (!ready) {
+			setAttempted(true);
+			const first = problems.url
+				? "field-url"
+				: problems.name || clash
+					? "field-name"
+					: "field-template-select";
+			document.getElementById(first)?.focus();
+			return;
+		}
 		submitting.current = true;
 		create.mutate(
 			{
@@ -85,12 +105,6 @@ export function CreateProjectDialog({
 		);
 	}
 
-	const ready =
-		slug !== "" &&
-		!clash &&
-		(mode !== "clone" || url.trim() !== "") &&
-		(mode !== "template" || template !== "");
-
 	return (
 		<DialogRoot open onOpenChange={(open) => !open && onClose()}>
 			<Dialog
@@ -107,7 +121,7 @@ export function CreateProjectDialog({
 							data-testid="dialog-confirm"
 							variant="primary"
 							loading={create.isPending}
-							disabled={!ready}
+							aria-disabled={ready ? undefined : true}
 							onClick={submit}
 						>
 							{create.isPending
@@ -159,6 +173,7 @@ export function CreateProjectDialog({
 							autoComplete="off"
 							spellCheck={false}
 							placeholder="https://github.com/owner/repo.git"
+							error={announced(attempted ? problems.url : null)}
 							onChange={(event) => {
 								setUrl(event.target.value);
 								if (nameEdited) return;
@@ -181,6 +196,7 @@ export function CreateProjectDialog({
 							setName(event.target.value);
 							setNameEdited(true);
 						}}
+						error={announced(attempted ? problems.name : null)}
 						warning={
 							clash ? (
 								<span data-testid="name-clash">
@@ -212,6 +228,7 @@ export function CreateProjectDialog({
 									label: item.name,
 								}))}
 								value={template}
+								error={announced(attempted ? problems.template : null)}
 								onValueChange={setTemplate}
 							/>
 						</div>

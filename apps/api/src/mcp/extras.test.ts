@@ -1,20 +1,15 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createApiKey } from "@portikus/auth";
-import {
-	CookieJar,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, loginAs } from "@portikus/auth/testing";
 import type { ApiKeyScope } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { GUIDE_FILES } from "../assistant/guides.js";
 import {
 	buildTestServer,
 	MATRIX_MOCK_USERS,
-	PUBLIC_URL,
+	useApiWorld,
 } from "../testing/test-support.js";
 import { RESULTS_ARE_DATA } from "./server.js";
 
@@ -24,32 +19,18 @@ import { RESULTS_ARE_DATA } from "./server.js";
  * `health.get`, and the prompts whose operations it may run.
  */
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let app: FastifyInstance;
 let base: string;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		users: MATRIX_MOCK_USERS,
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ users: MATRIX_MOCK_USERS, server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	await testDb.db
+	await world.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 900 })
 		.onConflict((oc) => oc.doNothing())
 		.execute();
-	app = buildTestServer(testDb.db, mock.issuer);
+	app = buildTestServer(world.db, world.mock.issuer);
 	base = await app.listen({ port: 0, host: "127.0.0.1" });
 	return async () => {
 		await app.close();
@@ -64,7 +45,7 @@ async function keyFor(user: string, scope: ApiKeyScope = "read"): Promise<string
 		url: "/auth/me",
 		headers: { cookie: jar.cookieHeader() },
 	});
-	const made = await createApiKey(testDb.db, me.json().id, {
+	const made = await createApiKey(world.db, me.json().id, {
 		name: `${scope} key`,
 		scope,
 		periodDays: 30,
@@ -166,7 +147,7 @@ dbDescribe("resources", () => {
 
 	test("reading a guide adds no audit row of its own", async () => {
 		const secret = await keyFor("carol");
-		const last = await testDb.db
+		const last = await world.db
 			.selectFrom("audit_events")
 			.select((eb) => eb.fn.max("id").as("id"))
 			.executeTakeFirst();
@@ -175,7 +156,7 @@ dbDescribe("resources", () => {
 		);
 		// The gate's per-request row can land just after the answer, so let it settle.
 		await new Promise((done) => setTimeout(done, 300));
-		const added = await testDb.db
+		const added = await world.db
 			.selectFrom("audit_events")
 			.select(["action", "metadata"])
 			.where("id", ">", last?.id ?? 0)
@@ -198,7 +179,7 @@ dbDescribe("resources", () => {
 		// The gate writes its row when the response is done, which can be just after the answer.
 		const row = await vi.waitFor(
 			async () => {
-				const rows = await testDb.db
+				const rows = await world.db
 					.selectFrom("audit_events")
 					.select(["result", "via", "metadata"])
 					.where("action", "=", "api_key.used")

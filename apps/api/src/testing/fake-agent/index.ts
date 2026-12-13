@@ -62,6 +62,13 @@ export const FAKE_AGENT_LOG: AgentLogLine[] = [
 export interface FakeAgent {
 	/** Start a clean agent with the matrix students' projects and terminals. */
 	forkMatrixAgent(): Promise<FakeAgent>;
+	/**
+	 * Forget everything a test seeded or recorded and every switch it flipped,
+	 * so the next test starts on an agent as new. Live sockets, the test apps
+	 * and the cumulative counters (health, aborted searches) are left alone;
+	 * compare a counter before and after instead.
+	 */
+	reset(): void;
 	port: number;
 	token: string;
 	/** How many HTTP requests each test application has answered, by port. */
@@ -326,7 +333,7 @@ export async function startFakeAgent(
 	registerProcessRoutes(app, s);
 	registerListeningRoutes(app, s);
 	registerCodingAgentRoutes(app, s);
-	registerChatRoutes(app, s);
+	const { chats } = registerChatRoutes(app, s);
 	const languageServers = registerLanguageServerRoutes(app);
 
 	await app.listen({ port: options.port ?? 0, host: "127.0.0.1" });
@@ -335,6 +342,72 @@ export async function startFakeAgent(
 	return {
 		port: address.port,
 		forkMatrixAgent: () => startFakeAgent(token, { matrixSeed: s }),
+		reset() {
+			for (const list of [
+				creates,
+				requests,
+				received,
+				s.receivedByTerminal,
+				eventCloses,
+				logLevels,
+				recoveryDeletes,
+				languageServers.received,
+				languageServers.closes,
+			]) {
+				list.length = 0;
+			}
+			for (const map of [
+				terminals,
+				s.history,
+				s.buildOf,
+				s.perKey,
+				s.perKeyFiles,
+				projects,
+				files,
+				gitAnswers,
+				searchAnswers,
+				s.searchTruncated,
+				s.lastSearches,
+				s.refusedCwds,
+				listening,
+				forwards,
+				probes,
+				s.codingAgents,
+				s.agentLimits,
+				recoveryPoints,
+				recoveryAsides,
+				restoreFailure,
+				diffFailure,
+				storage,
+				processes,
+				s.memory,
+				s.reinstallNotes,
+				s.terminalsExit,
+				chats,
+				pendingFsPaths,
+			]) {
+				map.clear();
+			}
+			for (const set of [
+				watchFailures,
+				s.codingAgentsHeld,
+				recoveryFull,
+				restoreIncomplete,
+				diskFull,
+			]) {
+				set.clear();
+			}
+			flags.failCreateWith = null;
+			flags.ignoreFinishedQuery = false;
+			flags.failLogLevel = false;
+			flags.eventLimit = false;
+			flags.failForward = false;
+			flags.baselineReply = { baselineObjectId: null, baselineHead: null };
+			flags.stopHold = null;
+			flags.diffHold = null;
+			flags.restoreHold = null;
+			languageServers.routeMissing = false;
+		},
 		token,
 		appHits,
 		holdNextStop() {

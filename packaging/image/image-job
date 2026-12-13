@@ -458,6 +458,31 @@ def set_alias(name, fingerprint, aliases, job):
     aliases[name] = fingerprint
 
 
+def move_aliases(moves, aliases, job):
+    """Move each (alias, fingerprint) in order; if one fails, put back those already moved.
+
+    Half a change would leave both aliases on one image and lose the
+    rollback target (docs/SPEC.md section 22.4).
+    """
+    done = []
+    try:
+        for name, fingerprint in moves:
+            old = aliases.get(name)
+            set_alias(name, fingerprint, aliases, job)
+            done.append((name, old))
+    except JobFailed:
+        # The first error is the one the page shows; a failed undo only goes to the log.
+        for name, old in reversed(done):
+            try:
+                if old:
+                    set_alias(name, old, aliases, job)
+                elif incus("image", "alias", "delete", name, log=job)[0] == 0:
+                    aliases.pop(name, None)
+            except JobFailed as err:
+                job.line(f"Could not put back the alias {name}: {err}")
+        raise
+
+
 def write_aliases(images_dir, aliases):
     default, previous = roles(aliases)
     write_json(os.path.join(images_dir, "aliases.json"), {"default": default, "previous": previous})
@@ -960,10 +985,11 @@ class Runner:
             raise Refused(f"Image {version} is already the default.", "activate")
         job.status("running", "Making it the default")
         old = aliases.get(ALIAS_DEFAULT)
-        if old:
-            set_alias(ALIAS_PREVIOUS, old, aliases, job)
-        set_alias(ALIAS_DEFAULT, fingerprint, aliases, job)
-        write_aliases(self.images_dir, aliases)
+        moves = [(ALIAS_PREVIOUS, old)] if old else []
+        try:
+            move_aliases(moves + [(ALIAS_DEFAULT, fingerprint)], aliases, job)
+        finally:
+            write_aliases(self.images_dir, aliases)
 
     def rollback(self, job, request):
         aliases = alias_map()
@@ -972,9 +998,10 @@ class Runner:
             raise Refused("There is no previous image to roll back to.", "rollback")
         job.version = roles(aliases)[1]
         job.status("running", "Rolling back")
-        set_alias(ALIAS_DEFAULT, previous, aliases, job)
-        set_alias(ALIAS_PREVIOUS, current, aliases, job)
-        write_aliases(self.images_dir, aliases)
+        try:
+            move_aliases([(ALIAS_DEFAULT, previous), (ALIAS_PREVIOUS, current)], aliases, job)
+        finally:
+            write_aliases(self.images_dir, aliases)
 
     def delete(self, job, request):
         """Delete one image that is neither the default nor the previous.

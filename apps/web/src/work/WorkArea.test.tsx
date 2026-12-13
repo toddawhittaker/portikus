@@ -13,6 +13,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { createLayoutStore, LayoutStoreContext } from "../layout/store";
 import { meSettingsBody } from "../test-profile";
+import { stubFetch } from "../test-utils.js";
 import { terminalTabText } from "./tabItems";
 import { WorkArea } from "./WorkArea";
 
@@ -97,7 +98,7 @@ const savedLayout = {
 };
 
 /** Answers the layout GET and the terminal list; records every call. */
-function stubFetch(options: {
+function stubWorkArea(options: {
 	layout?: unknown;
 	terminals: Terminal[];
 	profile?: CourseProfile;
@@ -109,8 +110,7 @@ function stubFetch(options: {
 	const created = terminal("66666666-6666-4666-8666-666666666666", "zsh");
 	// Like the API, a created terminal then appears in the list.
 	const list = [...options.terminals];
-	const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
-		const url = String(input);
+	const fetchMock = stubFetch(async (url, init) => {
 		if (url === "/me/settings") {
 			return new Response(
 				JSON.stringify(meSettingsBody(options.profile ?? "agentic")),
@@ -140,7 +140,7 @@ function stubFetch(options: {
 				return { status: 201, ok: true, json: async () => created } as Response;
 			}
 			if (init?.method === "DELETE") {
-				const gone = String(input).split("/").pop();
+				const gone = url.split("/").pop();
 				const at = list.findIndex((item) => item.id === gone);
 				if (at >= 0) list.splice(at, 1);
 				return { status: 204, ok: true } as Response;
@@ -166,7 +166,6 @@ function stubFetch(options: {
 		}
 		throw new Error(`unexpected request: ${url}`);
 	});
-	vi.stubGlobal("fetch", fetchMock);
 	return { fetchMock, created };
 }
 
@@ -211,7 +210,7 @@ afterEach(() => {
 });
 
 test("the saved layout is rendered as one tab with two panes", async () => {
-	stubFetch({
+	stubWorkArea({
 		layout: savedLayout,
 		terminals: [terminal(ONE, "zsh"), terminal(TWO, "npm")],
 	});
@@ -226,7 +225,7 @@ test("the saved layout is rendered as one tab with two panes", async () => {
 });
 
 test("a terminal the server knows about but the layout does not gets its own tab", async () => {
-	stubFetch({
+	stubWorkArea({
 		layout: { tabs: [{ id: "tab1", root: { type: "leaf", terminalId: ONE } }] },
 		terminals: [terminal(ONE, "zsh"), terminal(TWO, "npm")],
 	});
@@ -237,7 +236,7 @@ test("a terminal the server knows about but the layout does not gets its own tab
 });
 
 test("a terminal that is gone loses its pane", async () => {
-	stubFetch({ layout: savedLayout, terminals: [terminal(ONE, "zsh")] });
+	stubWorkArea({ layout: savedLayout, terminals: [terminal(ONE, "zsh")] });
 	renderArea();
 
 	await waitFor(() => expect(screen.getByTestId(`terminal-leaf-${ONE}`)).toBeTruthy());
@@ -245,7 +244,7 @@ test("a terminal that is gone loses its pane", async () => {
 });
 
 test("a shell that ends in the focused pane hands focus to New", async () => {
-	stubFetch({
+	stubWorkArea({
 		layout: savedLayout,
 		terminals: [terminal(ONE, "zsh"), terminal(TWO, "zsh")],
 	});
@@ -257,7 +256,7 @@ test("a shell that ends in the focused pane hands focus to New", async () => {
 });
 
 test("two panes of one split ending together leave focus on New (SPEC.md §9.7)", async () => {
-	stubFetch({
+	stubWorkArea({
 		layout: savedLayout,
 		terminals: [terminal(ONE, "zsh"), terminal(TWO, "zsh")],
 	});
@@ -274,7 +273,7 @@ test("two panes of one split ending together leave focus on New (SPEC.md §9.7)"
 });
 
 test("a shell that ends in the only pane hands focus to New", async () => {
-	stubFetch({
+	stubWorkArea({
 		layout: { tabs: [{ id: "tab1", root: { type: "leaf", terminalId: ONE } }] },
 		terminals: [terminal(ONE, "zsh")],
 	});
@@ -286,7 +285,7 @@ test("a shell that ends in the only pane hands focus to New", async () => {
 });
 
 test("Close in a pane's menu moves the keyboard to the next pane (SPEC.md §25.8)", async () => {
-	stubFetch({
+	stubWorkArea({
 		layout: savedLayout,
 		terminals: [terminal(ONE, "zsh"), terminal(TWO, "npm")],
 	});
@@ -301,7 +300,7 @@ test("Close in a pane's menu moves the keyboard to the next pane (SPEC.md §25.8
 });
 
 test("a shell that ends in another pane leaves focus where it is", async () => {
-	stubFetch({
+	stubWorkArea({
 		layout: savedLayout,
 		terminals: [terminal(ONE, "zsh"), terminal(TWO, "zsh")],
 	});
@@ -313,7 +312,7 @@ test("a shell that ends in another pane leaves focus where it is", async () => {
 });
 
 test("an ended terminal keeps its pane and marks the tab as ended", async () => {
-	stubFetch({
+	stubWorkArea({
 		layout: { tabs: [{ id: "tab1", root: { type: "leaf", terminalId: ONE } }] },
 		terminals: [terminal(ONE, "zsh", "2026-01-02T00:00:00.000Z")],
 	});
@@ -323,7 +322,7 @@ test("an ended terminal keeps its pane and marks the tab as ended", async () => 
 });
 
 test("the launcher opens a terminal for this project and gives it a tab", async () => {
-	const { fetchMock, created } = stubFetch({ terminals: [] });
+	const { fetchMock, created } = stubWorkArea({ terminals: [] });
 	renderArea();
 
 	await waitFor(() => expect(screen.getByTestId("launcher")).toBeTruthy());
@@ -353,7 +352,7 @@ test("a terminal, Claude Code, or Codex opened from New is the focused pane", as
 	] as const) {
 		cleanup();
 		vi.unstubAllGlobals();
-		const { created } = stubFetch({
+		const { created } = stubWorkArea({
 			layout: { tabs: [{ id: "tab1", root: { type: "leaf", terminalId: ONE } }] },
 			terminals: [terminal(ONE, "zsh")],
 		});
@@ -382,7 +381,7 @@ test("a terminal, Claude Code, or Codex opened from New is the focused pane", as
 });
 
 test("the New menu has no File placeholder", async () => {
-	stubFetch({ terminals: [] });
+	stubWorkArea({ terminals: [] });
 	renderArea();
 	await waitFor(() => expect(screen.getByTestId("launcher")).toBeTruthy());
 	fireEvent.pointerDown(screen.getByTestId("launcher"), { button: 0, ctrlKey: false });
@@ -395,7 +394,7 @@ test("the New menu has no File placeholder", async () => {
 });
 
 test("dismissing the New menu with the pointer does not focus New", async () => {
-	stubFetch({ terminals: [] });
+	stubWorkArea({ terminals: [] });
 	renderArea();
 	const launcher = await screen.findByTestId("launcher");
 	fireEvent.pointerDown(launcher, { button: 0, ctrlKey: false });
@@ -410,7 +409,7 @@ test("dismissing the New menu with the pointer does not focus New", async () => 
 });
 
 test("closing the New menu from the keyboard focuses New", async () => {
-	stubFetch({ terminals: [] });
+	stubWorkArea({ terminals: [] });
 	renderArea();
 	const launcher = await screen.findByTestId("launcher");
 	launcher.focus();
@@ -425,7 +424,7 @@ test("closing the New menu from the keyboard focuses New", async () => {
 });
 
 test("Claude Code and Codex post the agent enum and no command", async () => {
-	const { fetchMock } = stubFetch({ terminals: [] });
+	const { fetchMock } = stubWorkArea({ terminals: [] });
 	renderArea();
 
 	await waitFor(() => expect(screen.getByTestId("launcher")).toBeTruthy());
@@ -458,7 +457,7 @@ test("Claude Code and Codex post the agent enum and no command", async () => {
 
 test("Claude Code and Codex tabs share the agent icon and those labels", async () => {
 	const shell = "66666666-6666-4666-8666-666666666666";
-	stubFetch({
+	stubWorkArea({
 		layout: {
 			tabs: [
 				{ id: "tab1", root: { type: "leaf", terminalId: ONE } },
@@ -489,7 +488,7 @@ test("Claude Code and Codex tabs share the agent icon and those labels", async (
 });
 
 test("closing a tab with one terminal deletes it without asking", async () => {
-	const { fetchMock } = stubFetch({
+	const { fetchMock } = stubWorkArea({
 		layout: { tabs: [{ id: "tab1", root: { type: "leaf", terminalId: ONE } }] },
 		terminals: [terminal(ONE, "zsh")],
 	});
@@ -510,7 +509,7 @@ test("closing a tab with one terminal deletes it without asking", async () => {
 });
 
 test("closing a tab with two live terminals asks first", async () => {
-	stubFetch({
+	stubWorkArea({
 		layout: savedLayout,
 		terminals: [terminal(ONE, "zsh"), terminal(TWO, "npm")],
 	});
@@ -526,7 +525,7 @@ test("closing a tab with two live terminals asks first", async () => {
 /** SPEC.md §8.3: the warning counts the terminals the close would end. */
 test("the close-tab warning counts live terminals, not ended ones", async () => {
 	const THREE = "77777777-7777-4777-8777-777777777777";
-	stubFetch({
+	stubWorkArea({
 		layout: {
 			tabs: [
 				{
@@ -562,7 +561,7 @@ test("the close-tab warning counts live terminals, not ended ones", async () => 
 
 test("confirming a tab close returns the keyboard to the tab now shown", async () => {
 	const THREE = "77777777-7777-4777-8777-777777777777";
-	stubFetch({
+	stubWorkArea({
 		layout: {
 			tabs: [
 				...savedLayout.tabs,
@@ -588,7 +587,7 @@ test("a file the URL asks for opens on a full strip", async () => {
 		id: `file:src/file${index}.ts`,
 		root: { type: "file", path: `src/file${index}.ts` },
 	}));
-	stubFetch({ layout: { tabs }, terminals: [] });
+	stubWorkArea({ layout: { tabs }, terminals: [] });
 	renderArea({ openPath: "src/new.ts", openLine: 4 });
 
 	expect(await screen.findByTestId("tab-file:src/new.ts")).toBeTruthy();
@@ -598,7 +597,7 @@ test("a file the URL asks for opens on a full strip", async () => {
 test("a preview the URL asks for opens, then the route is told to clear it (SPEC.md §14.6)", async () => {
 	// Left in the URL, the port would reopen the tab on every reload, even
 	// after the student closed it.
-	stubFetch({ layout: { tabs: [] }, terminals: [] });
+	stubWorkArea({ layout: { tabs: [] }, terminals: [] });
 	const opened = vi.fn();
 	const { store } = renderArea({
 		openPreviewPort: 3000,
@@ -613,7 +612,7 @@ test("a preview the URL asks for opens, then the route is told to clear it (SPEC
 test("a file the URL asks for opens, then the route is told to clear it (SPEC.md §14.9)", async () => {
 	// Left in the URL, the path would reopen the tab on every reload, even
 	// after the student closed it.
-	stubFetch({ layout: { tabs: [] }, terminals: [] });
+	stubWorkArea({ layout: { tabs: [] }, terminals: [] });
 	const opened = vi.fn();
 	const { store } = renderArea({
 		openPath: "src/new.ts",
@@ -630,7 +629,7 @@ test("a file the URL asks for opens, then the route is told to clear it (SPEC.md
 
 test("a saved layout does not wipe out a file the URL asks for (SPEC.md §14.9)", async () => {
 	// The route is only told once the saved layout is in and the tab is open.
-	stubFetch({
+	stubWorkArea({
 		layout: savedLayout,
 		terminals: [terminal(ONE, "zsh"), terminal(TWO, "npm")],
 	});
@@ -649,7 +648,7 @@ test("a saved diff tab loads as the file's own tab", async () => {
 		{ id: "file:src/app.ts", root: { type: "file", path: "src/app.ts" } },
 		{ id: "diff:src/app.ts", root: { type: "diff", path: "src/app.ts" } },
 	];
-	stubFetch({ layout: { tabs }, terminals: [] });
+	stubWorkArea({ layout: { tabs }, terminals: [] });
 	renderArea();
 
 	expect(await screen.findByTestId("tab-file:src/app.ts")).toBeTruthy();
@@ -658,7 +657,7 @@ test("a saved diff tab loads as the file's own tab", async () => {
 
 /** Each tab body is the panel its tab's aria-controls names. */
 test("each tab panel is named by its tab", async () => {
-	stubFetch({
+	stubWorkArea({
 		layout: savedLayout,
 		terminals: [terminal(ONE, "zsh"), terminal(TWO, "npm")],
 	});
@@ -673,7 +672,7 @@ test("each tab panel is named by its tab", async () => {
 
 /** Move to new tab puts the pane in a tab after its own and focuses it. */
 test("Move to new tab gives the pane a tab of its own", async () => {
-	stubFetch({
+	stubWorkArea({
 		layout: savedLayout,
 		terminals: [terminal(ONE, "zsh"), terminal(TWO, "npm")],
 	});
@@ -695,7 +694,7 @@ test("Move to new tab gives the pane a tab of its own", async () => {
 
 /** Leave terminal in the menu does what Alt+Shift+Q does. */
 test("Leave terminal moves the keyboard to the active tab", async () => {
-	stubFetch({
+	stubWorkArea({
 		layout: savedLayout,
 		terminals: [terminal(ONE, "zsh"), terminal(TWO, "npm")],
 	});
@@ -739,7 +738,7 @@ test("the empty work area stays hidden while the terminal list loads", async () 
 
 /** The empty work area offers a terminal and each agent's chat (SPEC.md §8.3). */
 test("the empty work area opens a terminal, a Claude chat or a Codex chat from its buttons", async () => {
-	const { fetchMock } = stubFetch({ terminals: [] });
+	const { fetchMock } = stubWorkArea({ terminals: [] });
 	renderArea();
 
 	await screen.findByText("No terminals open");
@@ -764,7 +763,7 @@ test("the empty work area opens a terminal, a Claude chat or a Codex chat from i
 	expect(posts()[0]).toEqual({ projectId: PROJECT, kind: "chat", agent: "claude" });
 
 	cleanup();
-	const codex = stubFetch({ terminals: [] });
+	const codex = stubWorkArea({ terminals: [] });
 	renderArea();
 	fireEvent.click(await screen.findByRole("button", { name: "Codex chat" }));
 	await waitFor(() => {
@@ -777,7 +776,7 @@ test("the empty work area opens a terminal, a Claude chat or a Codex chat from i
 	});
 
 	cleanup();
-	const second = stubFetch({ terminals: [] });
+	const second = stubWorkArea({ terminals: [] });
 	renderArea();
 	fireEvent.click(await screen.findByRole("button", { name: "Open a terminal" }));
 	await waitFor(() => {
@@ -790,7 +789,7 @@ test("the empty work area opens a terminal, a Claude chat or a Codex chat from i
 test("file tabs and file panes draw names without bidirectional marks", async () => {
 	const lone = "src/gpj.‮txt";
 	const inSplit = "src/‮evil.ts";
-	stubFetch({
+	stubWorkArea({
 		layout: {
 			tabs: [
 				{ id: `file:${lone}`, root: { type: "file", path: lone } },
@@ -829,7 +828,7 @@ test("file tabs and file panes draw names without bidirectional marks", async ()
 test("closing a tab that holds a file with unsaved edits asks first", async () => {
 	const path = "src/app.ts";
 	const lone = "src/lib.ts";
-	stubFetch({
+	stubWorkArea({
 		layout: {
 			tabs: [
 				{
@@ -873,7 +872,7 @@ test("closing a tab that holds a file with unsaved edits asks first", async () =
 /** Closing a file's pane from its menu asks as its tab would (SPEC.md §8.3). */
 test("Close in an unsaved file pane's menu asks first, and only then closes", async () => {
 	const path = "src/app.ts";
-	stubFetch({
+	stubWorkArea({
 		layout: {
 			tabs: [
 				{
@@ -923,7 +922,7 @@ test("Close in an unsaved file pane's menu asks first, and only then closes", as
 
 test("closing a lone unsaved file with no New control to focus does not leave the keyboard on the page body (SPEC.md §25.8)", async () => {
 	const path = "src/app.ts";
-	stubFetch({
+	stubWorkArea({
 		layout: {
 			tabs: [
 				{ id: `file:${path}`, root: { type: "file", path } },
@@ -949,7 +948,7 @@ test("closing a lone unsaved file with no New control to focus does not leave th
 
 test("Close in a saved file pane's menu closes it without asking", async () => {
 	const path = "src/app.ts";
-	stubFetch({
+	stubWorkArea({
 		layout: {
 			tabs: [
 				{
@@ -978,7 +977,7 @@ test("Close in a saved file pane's menu closes it without asking", async () => {
 });
 
 test("the empty screen's agent buttons are named as chats, and their visible text is the agent's name", async () => {
-	stubFetch({ terminals: [] });
+	stubWorkArea({ terminals: [] });
 	renderArea();
 
 	const claude = await screen.findByRole("button", { name: "Claude Code chat" });
@@ -1000,7 +999,7 @@ test("while a tab is being made from the empty screen all three buttons are off,
 	const createGate = new Promise<void>((resolve) => {
 		release = resolve;
 	});
-	const { fetchMock } = stubFetch({ terminals: [], createGate });
+	const { fetchMock } = stubWorkArea({ terminals: [], createGate });
 	renderArea();
 
 	const claude = await screen.findByTestId("empty-open-claude");
@@ -1024,7 +1023,7 @@ test("while a tab is being made from the empty screen all three buttons are off,
 });
 
 test("the empty screen's buttons come back when the tab could not be made", async () => {
-	stubFetch({ terminals: [], createStatus: 500 });
+	stubWorkArea({ terminals: [], createStatus: 500 });
 	renderArea();
 
 	const claude = await screen.findByTestId("empty-open-claude");
@@ -1038,7 +1037,7 @@ test("the empty screen's buttons come back when the tab could not be made", asyn
 });
 
 test("Traditional hides the agent launchers and the empty screen's agent buttons, and says what is left", async () => {
-	stubFetch({ terminals: [], profile: "traditional" });
+	stubWorkArea({ terminals: [], profile: "traditional" });
 	renderArea();
 
 	await screen.findByText("No terminals open");
@@ -1059,7 +1058,7 @@ test("Traditional hides the agent launchers and the empty screen's agent buttons
 });
 
 test("Agentic keeps the agent launchers once the profile is known", async () => {
-	const { fetchMock } = stubFetch({ terminals: [], profile: "agentic" });
+	const { fetchMock } = stubWorkArea({ terminals: [], profile: "agentic" });
 	renderArea();
 
 	await screen.findByText("No terminals open");
@@ -1089,7 +1088,7 @@ test("Agentic keeps the agent launchers once the profile is known", async () => 
 });
 
 test("Codex (GUI) creates a chat terminal for Codex, and (TUI) does not", async () => {
-	const { fetchMock } = stubFetch({ terminals: [] });
+	const { fetchMock } = stubWorkArea({ terminals: [] });
 	renderArea();
 	await waitFor(() => expect(screen.getByTestId("launcher")).toBeTruthy());
 	const posts = () =>
@@ -1111,7 +1110,7 @@ test("Codex (GUI) creates a chat terminal for Codex, and (TUI) does not", async 
 });
 
 test("a Codex chat tab reads Codex (GUI), and Resume continues it with Codex", async () => {
-	const { fetchMock } = stubFetch({
+	const { fetchMock } = stubWorkArea({
 		layout: { tabs: [{ id: "tab1", root: { type: "leaf", terminalId: ONE } }] },
 		terminals: [
 			{
@@ -1140,7 +1139,7 @@ test("a Codex chat tab reads Codex (GUI), and Resume continues it with Codex", a
 });
 
 test("Claude Code (GUI) creates a chat terminal for Claude, and (TUI) does not", async () => {
-	const { fetchMock } = stubFetch({ terminals: [] });
+	const { fetchMock } = stubWorkArea({ terminals: [] });
 	renderArea();
 	await waitFor(() => expect(screen.getByTestId("launcher")).toBeTruthy());
 	const posts = () =>
@@ -1163,7 +1162,7 @@ test("Claude Code (GUI) creates a chat terminal for Claude, and (TUI) does not",
 });
 
 test("a chat tab reads GUI, and Resume continues an ended chat in its place", async () => {
-	const { fetchMock, created } = stubFetch({
+	const { fetchMock, created } = stubWorkArea({
 		layout: { tabs: [{ id: "tab1", root: { type: "leaf", terminalId: ONE } }] },
 		terminals: [
 			{
@@ -1204,7 +1203,7 @@ test("a chat tab reads GUI, and Resume continues an ended chat in its place", as
 });
 
 test("New chat on an ended chat starts a fresh chat in its place and keeps the ended record", async () => {
-	const { fetchMock, created } = stubFetch({
+	const { fetchMock, created } = stubWorkArea({
 		layout: { tabs: [{ id: "tab1", root: { type: "leaf", terminalId: ONE } }] },
 		terminals: [
 			{
@@ -1259,7 +1258,7 @@ async function openSplit(paneId: string, which: "split-right" | "split-down") {
 }
 
 test("a terminal split from a chat pane names the tab, header and content alike", async () => {
-	const { created, fetchMock } = stubFetch({
+	const { created, fetchMock } = stubWorkArea({
 		layout: chatLayout,
 		terminals: [liveChat],
 	});
@@ -1289,7 +1288,7 @@ test("a terminal split from a chat pane names the tab, header and content alike"
 });
 
 test("Split down offers every launcher and Claude Code (GUI) splits in a chat", async () => {
-	const { fetchMock } = stubFetch({ layout: chatLayout, terminals: [liveChat] });
+	const { fetchMock } = stubWorkArea({ layout: chatLayout, terminals: [liveChat] });
 	const { store } = renderArea();
 	await waitFor(() =>
 		expect(fetchMock.mock.calls.map((call) => String(call[0]))).toContain(
@@ -1327,7 +1326,7 @@ test("Split down offers every launcher and Claude Code (GUI) splits in a chat", 
 });
 
 test("Traditional splits offer only a terminal", async () => {
-	const { fetchMock } = stubFetch({
+	const { fetchMock } = stubWorkArea({
 		layout: chatLayout,
 		terminals: [terminal(ONE, "zsh")],
 		profile: "traditional",
@@ -1356,7 +1355,7 @@ const twoTabs = {
 
 test("a tab the URL names is selected, then the route is told to clear it (SPEC.md §8.2)", async () => {
 	revealed.length = 0;
-	stubFetch({
+	stubWorkArea({
 		layout: twoTabs,
 		terminals: [terminal(ONE, "zsh"), terminal(TWO, "chat", null, "chat")],
 	});
@@ -1376,7 +1375,7 @@ test("a tab the URL names is selected, then the route is told to clear it (SPEC.
 
 test("a terminal tab has no tool rows to show, and an unknown tab changes nothing", async () => {
 	revealed.length = 0;
-	stubFetch({
+	stubWorkArea({
 		layout: twoTabs,
 		terminals: [terminal(ONE, "zsh"), terminal(TWO, "npm")],
 	});

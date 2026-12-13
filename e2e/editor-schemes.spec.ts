@@ -282,7 +282,8 @@ test.describe("editor colour scheme", () => {
 		await openSchemeMenu(page);
 		const submenu = page.getByRole("menu", { name: "Color scheme" });
 		const trigger = page.getByTestId("editor-scheme-menu");
-		// Past the 100 ms hover delay, so the hover that led to the click is spent.
+		// Real time on purpose: the hover delay is 100 ms of the pointer resting, so
+		// wait it out and the hover that led to the click is spent.
 		await page.waitForTimeout(250);
 
 		await page.keyboard.press("Escape");
@@ -293,6 +294,8 @@ test.describe("editor colour scheme", () => {
 		const box = await trigger.boundingBox();
 		if (!box) throw new Error("the Color scheme item has no box");
 		await page.mouse.move(box.x + box.width / 2 + 2, box.y + box.height / 2);
+		// Real time on purpose: the submenu must not come back, so there is no
+		// event to wait for; past the 100 ms hover delay it would have.
 		await page.waitForTimeout(400);
 		await expect(submenu).toHaveCount(0);
 

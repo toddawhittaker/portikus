@@ -1,22 +1,21 @@
 import { createApiKey, createOidcClient } from "@portikus/auth";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import type { Database } from "@portikus/db";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { type Kysely, sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
 import { inLockOrder } from "../testing/lock-order.js";
 import { stubDex } from "../testing/stub-dex.js";
-import { MATRIX_MOCK_USERS, PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import {
+	MATRIX_MOCK_USERS,
+	PUBLIC_URL,
+	testConfig,
+	useApiWorld,
+} from "../testing/test-support.js";
 import { KEY_STAFF_CHANGE_TITLE } from "./staff-changes.js";
 import { listKeyStaffChanges, undoKeyStaffChanges } from "./staff-undo.js";
 
@@ -28,28 +27,14 @@ import { listKeyStaffChanges, undoKeyStaffChanges } from "./staff-undo.js";
  * its own audit rows.
  */
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let app: FastifyInstance;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		users: MATRIX_MOCK_USERS,
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const apiWorld = useApiWorld({ users: MATRIX_MOCK_USERS, server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	const config = testConfig(mock.issuer);
+	const config = testConfig(apiWorld.mock.issuer);
 	app = buildServer({
-		db: testDb.db,
+		db: apiWorld.db,
 		config,
 		logger: collectingLogger("debug").logger,
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -88,7 +73,7 @@ async function post(jar: CookieJar, url: string, payload: object = {}) {
 }
 
 async function makeKey(userId: string, name = "Robot") {
-	const made = await createApiKey(testDb.db, userId, {
+	const made = await createApiKey(apiWorld.db, userId, {
 		name,
 		scope: "destructive",
 		periodDays: 30,
@@ -108,7 +93,7 @@ function withKey(secret: string, url: string, payload?: object) {
 
 /** The key alerts each administrator holds. */
 async function keyAlerts(adminId: string) {
-	return testDb.db
+	return apiWorld.db
 		.selectFrom("notifications")
 		.select(["body", "tone", "kept", "site_alert"])
 		.where("user_id", "=", adminId)
@@ -117,7 +102,7 @@ async function keyAlerts(adminId: string) {
 }
 
 async function roleOf(userId: string) {
-	const row = await testDb.db
+	const row = await apiWorld.db
 		.selectFrom("users")
 		.select(["role", "granted_role", "disabled_at"])
 		.where("id", "=", userId)
@@ -206,7 +191,7 @@ dbDescribe("the alert for a staff change made with a key", () => {
 		const alice = await signIn("alice");
 		const key = await makeKey(carol.id);
 		await withKey(key.secret, `/admin/users/${alice.id}/promote`);
-		const row = await testDb.db
+		const row = await apiWorld.db
 			.selectFrom("notifications")
 			.select("id")
 			.where("user_id", "=", carol.id)
@@ -301,7 +286,7 @@ dbDescribe("revoking or expiring a key lists and undoes its staff changes", () =
 		});
 		expect(await roleOf(bob.id)).toMatchObject({ role: "student", granted_role: null });
 		expect((await roleOf(ivy.id)).disabled_at).not.toBeNull();
-		const invitation = await testDb.db
+		const invitation = await apiWorld.db
 			.selectFrom("account_invitations")
 			.select("revoked_at")
 			.where("id", "=", invitationId)
@@ -311,7 +296,7 @@ dbDescribe("revoking or expiring a key lists and undoes its staff changes", () =
 			(await withKey(key.secret, `/admin/users/${alice.id}/promote`)).statusCode,
 		).toBe(401);
 
-		const undoRows = await testDb.db
+		const undoRows = await apiWorld.db
 			.selectFrom("audit_events")
 			.select(["actor", "action", "target", "via"])
 			.where(sql<string>`metadata->>'undoes'`, "is not", null)
@@ -355,13 +340,13 @@ dbDescribe("revoking or expiring a key lists and undoes its staff changes", () =
 
 	test("a change undone and made again in a browser after the list was read is not undone", async () => {
 		const { carol, alice, ivy, key } = await world();
-		const listed = await listKeyStaffChanges(testDb.db, { keyId: key.id });
+		const listed = await listKeyStaffChanges(apiWorld.db, { keyId: key.id });
 		const aliceGrant = listed.find((c) => c.userId === alice.id);
 		const ivyReenable = listed.find((c) => c.kind === "reenable");
 		if (!aliceGrant || !ivyReenable) throw new Error("world changed");
 		// The browser changes land after the undo has read its list, before its first transaction.
 		let raced = false;
-		const racing = new Proxy(testDb.db, {
+		const racing = new Proxy(apiWorld.db, {
 			get(target, prop) {
 				if (prop !== "transaction") {
 					const value = Reflect.get(target, prop, target);
@@ -402,7 +387,7 @@ dbDescribe("revoking or expiring a key lists and undoes its staff changes", () =
 			granted_role: "administrator",
 		});
 		expect((await roleOf(ivy.id)).disabled_at).toBeNull();
-		const undoRows = await testDb.db
+		const undoRows = await apiWorld.db
 			.selectFrom("audit_events")
 			.select("id")
 			.where(sql<string>`metadata->>'undoes'`, "is not", null)
@@ -421,7 +406,7 @@ dbDescribe("revoking or expiring a key lists and undoes its staff changes", () =
 		const LAST = "At least one other enabled administrator must remain.";
 
 		async function disable(userId: string) {
-			await testDb.db
+			await apiWorld.db
 				.updateTable("users")
 				.set({ disabled_at: new Date().toISOString() })
 				.where("id", "=", userId)
@@ -435,12 +420,12 @@ dbDescribe("revoking or expiring a key lists and undoes its staff changes", () =
 			const key = await makeKey(carol.id);
 			await withKey(key.secret, `/admin/users/${alice.id}/promote`);
 			await withKey(key.secret, `/admin/users/${bob.id}/promote`);
-			const grant = (await listKeyStaffChanges(testDb.db, { keyId: key.id })).find(
+			const grant = (await listKeyStaffChanges(apiWorld.db, { keyId: key.id })).find(
 				(c) => c.userId === alice.id,
 			);
 			if (!grant) throw new Error("no grant listed");
-			const outcome = await inLockOrder(testDb.db, [carol.id, alice.id, bob.id], () =>
-				undoKeyStaffChanges(testDb.db, { keyId: key.id }, [grant.id], carol.id, {}),
+			const outcome = await inLockOrder(apiWorld.db, [carol.id, alice.id, bob.id], () =>
+				undoKeyStaffChanges(apiWorld.db, { keyId: key.id }, [grant.id], carol.id, {}),
 			);
 			expect(outcome).toEqual({ undone: [grant.id], notUndone: [] });
 		});
@@ -456,16 +441,16 @@ dbDescribe("revoking or expiring a key lists and undoes its staff changes", () =
 			await post(carol.jar, `/admin/users/${ivy.id}/make-instructor`);
 			await post(carol.jar, `/admin/users/${ivy.id}/disable`);
 			await withKey(key.secret, `/admin/users/${ivy.id}/enable`);
-			const reenable = (await listKeyStaffChanges(testDb.db, { keyId: key.id })).find(
+			const reenable = (await listKeyStaffChanges(apiWorld.db, { keyId: key.id })).find(
 				(c) => c.kind === "reenable",
 			);
 			if (!reenable) throw new Error("no re-enable listed");
 			const outcome = await inLockOrder(
-				testDb.db,
+				apiWorld.db,
 				[carol.id, alice.id, bob.id, ivy.id],
 				() =>
 					undoKeyStaffChanges(
-						testDb.db,
+						apiWorld.db,
 						{ keyId: key.id },
 						[reenable.id],
 						carol.id,
@@ -480,13 +465,13 @@ dbDescribe("revoking or expiring a key lists and undoes its staff changes", () =
 			const alice = await signIn("alice");
 			const key = await makeKey(carol.id);
 			await withKey(key.secret, `/admin/users/${alice.id}/promote`);
-			const grant = (await listKeyStaffChanges(testDb.db, { keyId: key.id })).find(
+			const grant = (await listKeyStaffChanges(apiWorld.db, { keyId: key.id })).find(
 				(c) => c.userId === alice.id,
 			);
 			if (!grant) throw new Error("no grant listed");
 			await disable(carol.id);
 			const outcome = await undoKeyStaffChanges(
-				testDb.db,
+				apiWorld.db,
 				{ keyId: key.id },
 				[grant.id],
 				carol.id,
@@ -506,13 +491,13 @@ dbDescribe("revoking or expiring a key lists and undoes its staff changes", () =
 			await post(carol.jar, `/admin/users/${ivy.id}/promote`);
 			await post(carol.jar, `/admin/users/${ivy.id}/disable`);
 			await withKey(key.secret, `/admin/users/${ivy.id}/enable`);
-			const reenable = (await listKeyStaffChanges(testDb.db, { keyId: key.id })).find(
+			const reenable = (await listKeyStaffChanges(apiWorld.db, { keyId: key.id })).find(
 				(c) => c.kind === "reenable",
 			);
 			if (!reenable) throw new Error("no re-enable listed");
 			await disable(carol.id);
 			const outcome = await undoKeyStaffChanges(
-				testDb.db,
+				apiWorld.db,
 				{ keyId: key.id },
 				[reenable.id],
 				carol.id,
@@ -546,7 +531,7 @@ dbDescribe(
 		test("a student made staff while it waits is alerted and can be undone", async () => {
 			const carol = await signIn("carol");
 			const ivy = await signIn("ivy");
-			await testDb.db
+			await apiWorld.db
 				.updateTable("users")
 				.set({
 					role: "student",
@@ -557,7 +542,7 @@ dbDescribe(
 				.execute();
 			const key = await makeKey(carol.id);
 			let status: number | undefined;
-			await testDb.db.transaction().execute(async (trx) => {
+			await apiWorld.db.transaction().execute(async (trx) => {
 				await trx
 					.selectFrom("users")
 					.select("id")
@@ -574,7 +559,7 @@ dbDescribe(
 							const { rows } = await sql<{ n: number }>`select count(*)::int as n
 							from pg_stat_activity
 							where datname = current_database() and wait_event_type = 'Lock'`.execute(
-								testDb.db,
+								apiWorld.db,
 							);
 							return rows[0]?.n ?? 0;
 						},
@@ -592,7 +577,7 @@ dbDescribe(
 			expect(bodies).toEqual([
 				expect.stringContaining("re-enabled the staff account of"),
 			]);
-			const listed = await listKeyStaffChanges(testDb.db, { keyId: key.id });
+			const listed = await listKeyStaffChanges(apiWorld.db, { keyId: key.id });
 			expect(listed.map((c) => c.kind)).toEqual(["reenable"]);
 		});
 	},

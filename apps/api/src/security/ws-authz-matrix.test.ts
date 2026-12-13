@@ -3,18 +3,13 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApiKey } from "@portikus/auth";
-import {
-	csrfHeaders,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { csrfHeaders } from "@portikus/auth/testing";
 import type { ApiKeyScope } from "@portikus/contracts";
-import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import WebSocket from "ws";
 import { ROUTE_POLICY, splitKey } from "../route-policy.js";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { startFakeRootShell } from "../testing/fake-root-shell.js";
 import {
 	buildMatrixWorld,
@@ -22,6 +17,7 @@ import {
 	MATRIX_MOCK_USERS,
 	type MatrixWorld,
 	PUBLIC_URL,
+	useApiWorld,
 } from "../testing/test-support.js";
 
 /**
@@ -29,46 +25,32 @@ import {
  * with an HTTP status before the upgrade, and the agent never hears of it.
  */
 
-const skip = !hasTestDb();
-
 const AGENT_TOKEN = "ws-matrix-agent-token";
 const PUBLIC_ORIGIN = new URL(PUBLIC_URL).origin;
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		users: MATRIX_MOCK_USERS,
-	});
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-	await agent.close();
+const apiWorld = useApiWorld({
+	agent: AGENT_TOKEN,
+	users: MATRIX_MOCK_USERS,
+	server: false,
 });
 
 async function withWorld(
 	run: (app: FastifyInstance, world: MatrixWorld) => Promise<void>,
 ): Promise<void> {
-	await testDb.truncate();
-	const app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
+	await apiWorld.testDb.truncate();
+	const app = buildTestServer(apiWorld.db, apiWorld.mock.issuer, {
+		AGENT_PORT: apiWorld.agent.port,
+	});
 	await app.listen({ port: 0, host: "127.0.0.1" });
 	try {
-		await run(app, await buildMatrixWorld(app, testDb.db, AGENT_TOKEN));
+		await run(app, await buildMatrixWorld(app, apiWorld.db, AGENT_TOKEN));
 	} finally {
 		await app.close();
 	}
 }
 
 function agentCalls(): string[] {
-	return agent.requests
+	return apiWorld.agent.requests
 		.filter((one) => !one.url.startsWith("/listening/events"))
 		.map((one) => `${one.method} ${one.url}`);
 }
@@ -112,7 +94,7 @@ async function keyRefusals(cookie: string): Promise<Refusal[]> {
 		["administrator", "carol"],
 		["instructor", "ivy"],
 	] as const) {
-		const owner = await testDb.db
+		const owner = await apiWorld.db
 			.selectFrom("users")
 			.select("id")
 			.where("oidc_subject", "=", subject)
@@ -122,7 +104,7 @@ async function keyRefusals(cookie: string): Promise<Refusal[]> {
 			"write",
 			"destructive",
 		] as const satisfies ApiKeyScope[]) {
-			const made = await createApiKey(testDb.db, owner.id, {
+			const made = await createApiKey(apiWorld.db, owner.id, {
 				name: "Socket matrix key",
 				scope,
 				periodDays: 30,
@@ -146,7 +128,7 @@ async function keyRefusals(cookie: string): Promise<Refusal[]> {
 
 /** Close or reopen a course; a student with no other open course is post-course (SPEC.md section 5.2). */
 const closeCourse = (courseId: string, closed = true) =>
-	testDb.db
+	apiWorld.db
 		.updateTable("lti_contexts")
 		.set({ closed_at: closed ? new Date().toISOString() : null })
 		.where("id", "=", courseId)
@@ -291,16 +273,16 @@ dbDescribe("every browser socket refuses the wrong caller", () => {
 dbDescribe("an administrator socket refuses everyone else", () => {
 	for (const key of adminSocketKeys) {
 		test(key, async () => {
-			await testDb.truncate();
+			await apiWorld.testDb.truncate();
 			const dir = mkdtempSync(join(tmpdir(), "portikus-ws-matrix-"));
 			const helper = await startFakeRootShell(join(dir, "root-shell.sock"));
-			const app = buildTestServer(testDb.db, mock.issuer, {
-				AGENT_PORT: agent.port,
+			const app = buildTestServer(apiWorld.db, apiWorld.mock.issuer, {
+				AGENT_PORT: apiWorld.agent.port,
 				ROOT_SHELL_SOCKET: helper.socketPath,
 			});
 			await app.listen({ port: 0, host: "127.0.0.1" });
 			try {
-				const world = await buildMatrixWorld(app, testDb.db, AGENT_TOKEN);
+				const world = await buildMatrixWorld(app, apiWorld.db, AGENT_TOKEN);
 				const path = splitKey(key).url;
 				const admin = world.admin.cookieHeader();
 				const refusals: Array<[string, Record<string, string>, number]> = [
@@ -360,12 +342,12 @@ dbDescribe("a staff socket opens only for its owner", () => {
 		test(key, () =>
 			withWorld(async (app, world) => {
 				// The administrator's own conversation: nobody else may open it.
-				const owner = await testDb.db
+				const owner = await apiWorld.db
 					.selectFrom("users")
 					.select("id")
 					.where("oidc_subject", "=", "carol")
 					.executeTakeFirstOrThrow();
-				const conversation = await testDb.db
+				const conversation = await apiWorld.db
 					.insertInto("assistant_conversations")
 					.values({ user_id: owner.id })
 					.returning("id")
@@ -417,12 +399,12 @@ dbDescribe("a staff socket opens only for its owner", () => {
 
 				// The instructor's own conversation: the administrator, who just
 				// opened theirs, gets a 404 on it, and its owner gets in.
-				const helper = await testDb.db
+				const helper = await apiWorld.db
 					.selectFrom("users")
 					.select("id")
 					.where("oidc_subject", "=", "ivy")
 					.executeTakeFirstOrThrow();
-				const theirs = await testDb.db
+				const theirs = await apiWorld.db
 					.insertInto("assistant_conversations")
 					.values({ user_id: helper.id })
 					.returning("id")
@@ -480,12 +462,12 @@ dbDescribe("a socket with A's workspace and B's child id is a 404", () => {
  * helper's socket would open (ADR 0063). Returns the socket path for `terminalId`.
  */
 async function openLiveHelp(world: MatrixWorld, terminalId: string): Promise<string> {
-	const helper = await testDb.db
+	const helper = await apiWorld.db
 		.selectFrom("users")
 		.select("id")
 		.where("oidc_subject", "=", "ivy")
 		.executeTakeFirstOrThrow();
-	const session = await testDb.db
+	const session = await apiWorld.db
 		.insertInto("live_help_sessions")
 		.values({
 			workspace_id: world.a.workspaceId,
@@ -496,7 +478,7 @@ async function openLiveHelp(world: MatrixWorld, terminalId: string): Promise<str
 		})
 		.returning("id")
 		.executeTakeFirstOrThrow();
-	await testDb.db
+	await apiWorld.db
 		.insertInto("workspace_connections")
 		.values({ workspace_id: world.a.workspaceId })
 		.execute();
@@ -618,7 +600,7 @@ type SocketName =
 type Change = (app: FastifyInstance, world: MatrixWorld) => Promise<unknown>;
 
 const setUserColumn = (subject: string, values: Record<string, unknown>) =>
-	testDb.db
+	apiWorld.db
 		.updateTable("users")
 		.set(values)
 		.where("oidc_subject", "=", subject)
@@ -626,7 +608,7 @@ const setUserColumn = (subject: string, values: Record<string, unknown>) =>
 
 const subjectsId = async (subject: string): Promise<string> =>
 	(
-		await testDb.db
+		await apiWorld.db
 			.selectFrom("users")
 			.select("id")
 			.where("oidc_subject", "=", subject)
@@ -651,7 +633,7 @@ const accessChanges: Array<[string, Change, SocketName[]]> = [
 	[
 		"the student's session runs out",
 		async (_app, world) =>
-			testDb.db
+			apiWorld.db
 				.updateTable("sessions")
 				.set({ expires_at: new Date(Date.now() - 5000).toISOString() })
 				.where("user_id", "=", world.a.userId)
@@ -680,7 +662,7 @@ const accessChanges: Array<[string, Change, SocketName[]]> = [
 	[
 		"the instructor is removed from the course",
 		async () =>
-			testDb.db
+			apiWorld.db
 				.deleteFrom("lti_memberships")
 				.where("user_id", "=", await subjectsId("ivy"))
 				.execute(),
@@ -689,7 +671,7 @@ const accessChanges: Array<[string, Change, SocketName[]]> = [
 	[
 		"live help ends",
 		() =>
-			testDb.db
+			apiWorld.db
 				.updateTable("live_help_sessions")
 				.set({ ended_at: new Date().toISOString(), end_reason: "stopped" })
 				.execute(),
@@ -700,23 +682,23 @@ const accessChanges: Array<[string, Change, SocketName[]]> = [
 dbDescribe("open sockets follow the access they were opened under", () => {
 	for (const [event, change, closes] of accessChanges) {
 		test(`${event}: the affected sockets close within 2 seconds, the rest stay open`, async () => {
-			await testDb.truncate();
+			await apiWorld.testDb.truncate();
 			const dir = mkdtempSync(join(tmpdir(), "portikus-ws-matrix-"));
 			const helper = await startFakeRootShell(join(dir, "root-shell.sock"));
-			const app = buildTestServer(testDb.db, mock.issuer, {
-				AGENT_PORT: agent.port,
+			const app = buildTestServer(apiWorld.db, apiWorld.mock.issuer, {
+				AGENT_PORT: apiWorld.agent.port,
 				ROOT_SHELL_SOCKET: helper.socketPath,
 			});
 			await app.listen({ port: 0, host: "127.0.0.1" });
 			const open: Record<string, HeldSocket> = {};
 			try {
-				const world = await buildMatrixWorld(app, testDb.db, AGENT_TOKEN);
-				const adminConversation = await testDb.db
+				const world = await buildMatrixWorld(app, apiWorld.db, AGENT_TOKEN);
+				const adminConversation = await apiWorld.db
 					.insertInto("assistant_conversations")
 					.values({ user_id: await subjectsId("carol") })
 					.returning("id")
 					.executeTakeFirstOrThrow();
-				const instructorConversation = await testDb.db
+				const instructorConversation = await apiWorld.db
 					.insertInto("assistant_conversations")
 					.values({ user_id: await subjectsId("ivy") })
 					.returning("id")

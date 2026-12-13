@@ -10054,6 +10054,22 @@ Includes:
 
 Acceptance: each refactor's pinning tests pass unchanged; the visual changes match the rulings, with before and after screenshots; the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
 
+### Epic 98 — Fix batch 98: the remaining audit defects
+
+Built on `epic/98-audit-defects`, from the defects the 2026-12-11 code audit left open (#2920 to #2924), the production-build editor test (#2952), the UI drift lint guards (#2994) and the test cleanups (#2935, finished in #3015). One migration, 0093 (`workspaces.errored_at`). See section 13.3 and docs/DESIGN.md, "Type".
+
+Includes:
+
+- API defects: the preview stop message, a settings audit row and the lost settings update, unreadable site files, the project cap and listing cut, the Docker rollback, terminal listing, archive against start, price decisions, image audit and layout bytes;
+- workspace agent defects: Codex limits read with the student environment, failed Git probes as errors, concurrent moves, Stop before Codex sends a turn id, simultaneous `!` commands, and language server and directory paging fixes;
+- controller, worker and shared package defects: holds, the start retry clock, caller timeouts, the presence TTL, late alerts and pruning;
+- web defects: composer heading size, drag order, closing a tab after a reload, the unknown-outcome warning, Enter on a disabled Create, a second Enter in the network dialogs and a profile link changed during a save;
+- infrastructure defects: backups, install answers, the rehearsal, image aliases, the apt package record and disk growth;
+- a file renamed over an open file keeps its unsaved text without a false conflict, and `pnpm lint` runs `scripts/check-ui-drift.mjs`, which fails on a returned `pk-tag` class, a hand-made switch or an off-scale font size;
+- test cleanups: API, worker and web tests on shared worlds and helpers, and browser tests that wait on real conditions.
+
+Acceptance: each issue's tests pass, and the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
+
 ### Estimated total
 
 **Approximately 47–66 focused engineer-days** for a credible student pilot, depending heavily on how much UI polish, institutional identity integration, and infrastructure troubleshooting is required.

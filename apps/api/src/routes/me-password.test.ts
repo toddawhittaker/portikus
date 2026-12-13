@@ -17,17 +17,10 @@ import {
 	type DexGrpcCerts,
 	type FakeDexGrpc,
 	loginAs,
-	type MockOidcProvider,
 	startFakeDexGrpc,
-	startMockOidcProvider,
 	writeDexGrpcCerts,
 } from "@portikus/auth/testing";
-import {
-	createTestDb,
-	dbDescribe,
-	insertTestLtiUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbDescribe, insertTestLtiUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import bcrypt from "bcryptjs";
 import type { FastifyInstance } from "fastify";
@@ -35,7 +28,12 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { issueAccountEmailToken } from "../account-email/tokens.js";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
-import { buildTestServer, PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import {
+	buildTestServer,
+	PUBLIC_URL,
+	testConfig,
+	useApiWorld,
+} from "../testing/test-support.js";
 
 /**
  * Settings, Password and the "must change password" gate
@@ -47,8 +45,6 @@ import { buildTestServer, PUBLIC_URL, testConfig } from "../testing/test-support
 const CURRENT = "the-current-password";
 const NEW = "a-brand-new-long-password";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let dir: string;
 let certs: DexGrpcCerts;
 let fake: FakeDexGrpc;
@@ -56,9 +52,9 @@ let dex: DexApi;
 let app: FastifyInstance;
 let lines: Record<string, unknown>[];
 
+const world = useApiWorld({ server: false });
+
 beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	dir = mkdtempSync(join(tmpdir(), "me-password-test-"));
 	certs = writeDexGrpcCerts(dir);
 	fake = await startFakeDexGrpc(certs);
@@ -74,18 +70,15 @@ afterAll(async () => {
 	dex.close();
 	await fake.close();
 	rmSync(dir, { recursive: true, force: true });
-	await testDb.close();
-	await mock.close();
 });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	fake.passwords.clear();
 	const collected = collectingLogger("debug");
 	lines = collected.lines;
-	const config = testConfig(mock.issuer);
+	const config = testConfig(world.mock.issuer);
 	app = buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: collected.logger,
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -109,7 +102,7 @@ async function localAccount(
 ): Promise<string> {
 	await loginAs(app, sub, jar);
 	const dexUserId = crypto.randomUUID();
-	const row = await testDb.db
+	const row = await world.db
 		.updateTable("users")
 		.set({ oidc_subject: dexLocalSubject(dexUserId) })
 		.where("oidc_subject", "=", sub)
@@ -122,7 +115,7 @@ async function localAccount(
 		hash: await hashDexPassword(password),
 	});
 	// The second factor has its own tests (me-second-factor.test.ts).
-	await testDb.db
+	await world.db
 		.updateTable("sessions")
 		.set({ second_factor_at: new Date().toISOString() })
 		.where("user_id", "=", row.id)
@@ -151,7 +144,7 @@ function storedHash(email: string): string {
 }
 
 async function auditRows(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.select(["actor", "target", "result", "metadata"])
 		.where("action", "=", action)
@@ -160,7 +153,7 @@ async function auditRows(action: string) {
 }
 
 async function flagOf(id: string): Promise<boolean> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("users")
 		.select("must_change_password")
 		.where("id", "=", id)
@@ -172,13 +165,13 @@ async function flagOf(id: string): Promise<boolean> {
 async function previewFor(userId: string, sessionId: string): Promise<string> {
 	const workspaceId = crypto.randomUUID();
 	// One workspace per account: reuse it for a second preview session.
-	const existing = await testDb.db
+	const existing = await world.db
 		.selectFrom("workspaces")
 		.select("id")
 		.where("owner_user_id", "=", userId)
 		.executeTakeFirst();
 	if (!existing) {
-		await testDb.db
+		await world.db
 			.insertInto("workspaces")
 			.values({
 				id: workspaceId,
@@ -190,7 +183,7 @@ async function previewFor(userId: string, sessionId: string): Promise<string> {
 			})
 			.execute();
 	}
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("preview_sessions")
 		.values({
 			token_hash: `hash-${crypto.randomUUID()}`,
@@ -207,7 +200,7 @@ async function previewFor(userId: string, sessionId: string): Promise<string> {
 
 /** Revoked, or gone with its main session. */
 async function revoked(previewId: string): Promise<boolean> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("preview_sessions")
 		.select("revoked_at")
 		.where("id", "=", previewId)
@@ -219,12 +212,12 @@ dbDescribe("POST /me/password", () => {
 	test("changes the Dex hash, clears the flag, and ends only the other sessions", async () => {
 		const jar = new CookieJar();
 		const id = await localAccount("alice", jar);
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ must_change_password: true })
 			.where("id", "=", id)
 			.execute();
-		const other = await createSession(testDb.db, id, 3600, {
+		const other = await createSession(world.db, id, 3600, {
 			method: "oidc",
 			courseUserId: null,
 		});
@@ -235,7 +228,7 @@ dbDescribe("POST /me/password", () => {
 		const ownPreview = await previewFor(id, current);
 		const bob = new CookieJar();
 		const bobId = await localAccount("bob", bob);
-		const bobSession = await createSession(testDb.db, bobId, 3600, {
+		const bobSession = await createSession(world.db, bobId, 3600, {
 			method: "oidc",
 			courseUserId: null,
 		});
@@ -255,7 +248,7 @@ dbDescribe("POST /me/password", () => {
 			jar.cookieHeader().replace(/^.*portikus_session=([^;]+).*$/, "$1"),
 		);
 		expect(renamed).not.toBe(current);
-		const sessions = await testDb.db
+		const sessions = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", id)
@@ -272,7 +265,7 @@ dbDescribe("POST /me/password", () => {
 
 		// Nobody else's password or sessions moved.
 		expect(storedHash("bob@example.edu")).toBe(bobHash);
-		const bobSessions = await testDb.db
+		const bobSessions = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("id", "=", hashSessionToken(bobSession.token))
@@ -298,11 +291,11 @@ dbDescribe("POST /me/password", () => {
 		const jar = new CookieJar();
 		const id = await localAccount("alice", jar);
 		for (const purpose of ["reset", "invite"] as const) {
-			await issueAccountEmailToken(testDb.db, { userId: id, purpose, createdBy: null });
+			await issueAccountEmailToken(world.db, { userId: id, purpose, createdBy: null });
 		}
 		const res = await change(jar, { currentPassword: CURRENT, newPassword: NEW });
 		expect(res.statusCode).toBe(204);
-		const live = await testDb.db
+		const live = await world.db
 			.selectFrom("account_email_tokens")
 			.select("id")
 			.where("user_id", "=", id)
@@ -330,7 +323,7 @@ dbDescribe("POST /me/password", () => {
 	test("a wrong current password is 403 and changes nothing", async () => {
 		const jar = new CookieJar();
 		const id = await localAccount("alice", jar);
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ must_change_password: true })
 			.where("id", "=", id)
@@ -499,7 +492,7 @@ dbDescribe("POST /me/password", () => {
 	test("a local subject under another issuer is not a local password", async () => {
 		const jar = new CookieJar();
 		const id = await localAccount("alice", jar);
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ oidc_issuer: "https://elsewhere.example.edu" })
 			.where("id", "=", id)
@@ -510,8 +503,8 @@ dbDescribe("POST /me/password", () => {
 	});
 
 	test("a course account is not a local password", async () => {
-		const id = await insertTestLtiUser(testDb.db);
-		const session = await createSession(testDb.db, id, 3600, {
+		const id = await insertTestLtiUser(world.db);
+		const session = await createSession(world.db, id, 3600, {
 			method: "lti",
 			courseUserId: null,
 		});
@@ -551,7 +544,7 @@ dbDescribe("POST /me/password", () => {
 	test("Dex being down is 503 and changes nothing", async () => {
 		const jar = new CookieJar();
 		const id = await localAccount("alice", jar);
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ must_change_password: true })
 			.where("id", "=", id)
@@ -568,7 +561,7 @@ dbDescribe("POST /me/password", () => {
 	});
 
 	test("answers 404 when the site has no Dex gRPC API", async () => {
-		const plain = buildTestServer(testDb.db, mock.issuer);
+		const plain = buildTestServer(world.db, world.mock.issuer);
 		await plain.ready();
 		try {
 			const jar = new CookieJar();
@@ -590,7 +583,7 @@ dbDescribe("the must-change-password gate", () => {
 	async function flagged(): Promise<{ jar: CookieJar; id: string }> {
 		const jar = new CookieJar();
 		const id = await localAccount("carol", jar);
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ must_change_password: true })
 			.where("id", "=", id)

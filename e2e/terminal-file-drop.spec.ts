@@ -5,13 +5,16 @@ import {
 	expectConnected,
 	newTerminal,
 	readSeededFile,
+	recordPasteUploads,
 	seedFile,
 	type TestStudent,
 	terminalIds,
 	toast,
+	waitForTerminalEcho,
 	workspacePath,
 	workTabs,
 } from "./helpers";
+import { typedInto } from "./preview-pick-helpers";
 
 /**
  * Dropping files on a terminal (SPEC.md §9.6). The fake agent echoes every
@@ -197,13 +200,15 @@ test.describe("file drop on a terminal", () => {
 		const student = await createStudent(context);
 		const { project, terminalId } = await setUp(page, student);
 
+		const uploads = recordPasteUploads(page);
 		await dropFiles(page, terminalId, [
 			{ name: "fine.png", content: "ok" },
 			{ name: "bad\u001b[2Jname.png", content: "no" },
 		]);
 
 		await expect(toast(page, "cannot be dropped")).toBeVisible({ timeout: 15_000 });
-		await page.waitForTimeout(1000);
+		await waitForTerminalEcho(page, terminalId);
+		expect(uploads).toEqual([]);
 		await expect(rows(page, terminalId)).not.toContainText(".portikus/pastes");
 		// Not even the fine file was saved.
 		await expect(
@@ -218,6 +223,7 @@ test.describe("file drop on a terminal", () => {
 		const student = await createStudent(context);
 		const { terminalId } = await setUp(page, student);
 
+		const uploads = recordPasteUploads(page);
 		await dropFiles(page, terminalId, [
 			{ name: "huge.bin", content: "x", size: 50 * 1024 * 1024 + 1 },
 		]);
@@ -225,7 +231,8 @@ test.describe("file drop on a terminal", () => {
 		await expect(toast(page, "must be 50 MB or smaller")).toBeVisible({
 			timeout: 15_000,
 		});
-		await page.waitForTimeout(1000);
+		await waitForTerminalEcho(page, terminalId);
+		expect(uploads).toEqual([]);
 		await expect(rows(page, terminalId)).not.toContainText(".portikus/pastes");
 	});
 
@@ -271,8 +278,12 @@ test.describe("file drop on a terminal", () => {
 			timeout: 15_000,
 		});
 		await expect(workTabs(page).getByRole("tab")).toHaveCount(1);
-		await page.waitForTimeout(1000);
-		await expect(rows(page, terminalId)).not.toContainText("notes.md");
+		// The split mounts the terminal again on a new socket: wait for it, or
+		// the marker is typed into nothing. Its replay scrolls earlier output
+		// off the screen, so read what the terminal was sent, not its rows.
+		await expectConnected(page, terminalId);
+		await waitForTerminalEcho(page, terminalId);
+		expect(await typedInto(terminalId)).not.toContain("notes.md");
 	});
 	test("a drop that only claims to be a tree drag types nothing", async ({
 		page,
@@ -300,7 +311,7 @@ test.describe("file drop on a terminal", () => {
 		}, terminalId);
 
 		await expect(page.getByTestId(`file-drop-target-${terminalId}`)).toHaveCount(0);
-		await page.waitForTimeout(1000);
+		await waitForTerminalEcho(page, terminalId);
 		await expect(rows(page, terminalId)).not.toContainText("passwd");
 	});
 

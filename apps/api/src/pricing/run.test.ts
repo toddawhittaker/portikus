@@ -7,6 +7,7 @@
 
 import { DEFAULT_PRICE_SOURCES } from "@portikus/contracts";
 import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
+import type { KyselyPlugin } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import {
 	createFakeModelClient,
@@ -204,6 +205,51 @@ dbDescribe("a price run", () => {
 		]);
 		expect(rows[0]?.decided_by).toBeNull();
 		expect(rows[0]?.decided_at).not.toBeNull();
+	});
+
+	test("an administrator's decision made while a newer check runs is kept", async () => {
+		const first = await run([submit([ROW])]);
+		const decidedId = first.proposals[0]?.id;
+		const changed = {
+			...ROW,
+			inputPricePerMillion: 3,
+			sourceQuote: "Model A input $3.00 per million",
+		};
+		state.pages = { [OPENAI]: { ok: true, html: `<p>${changed.sourceQuote}</p>` } };
+		// The administrator accepts the first proposal just after the check has read it as pending.
+		let decided = false;
+		const decideAfterRead: KyselyPlugin = {
+			transformQuery: (args) => args.node,
+			transformResult: async (args) => {
+				const row = args.result.rows[0] as
+					| { id?: unknown; status?: unknown }
+					| undefined;
+				if (!decided && row?.id === decidedId && row?.status === "pending") {
+					decided = true;
+					await testDb.db
+						.updateTable("price_proposals")
+						.set({ status: "accepted", decided_at: new Date().toISOString() })
+						.where("id", "=", decidedId as string)
+						.execute();
+				}
+				return args.result;
+			},
+		};
+		state.client = createFakeModelClient([submit([changed])]);
+		const started = await startPriceRun(
+			{ db: testDb.db.withPlugin(decideAfterRead), config },
+			"manual",
+			null,
+		);
+		if ("refused" in started) throw new Error(`refused: ${started.refused}`);
+		await started.done;
+		expect(decided).toBe(true);
+		const kept = await testDb.db
+			.selectFrom("price_proposals")
+			.select("status")
+			.where("id", "=", decidedId as string)
+			.executeTakeFirstOrThrow();
+		expect(kept.status).toBe("accepted");
 	});
 
 	test("a check that matches the published row supersedes a differing pending proposal (SPEC.md 20.5)", async () => {

@@ -10,14 +10,9 @@ import {
 	type RegistryEvent,
 	type WorkspaceState,
 } from "@portikus/contracts";
-import {
-	createTestDb,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbDescribe, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import {
 	createRegistryEventsServer,
 	pulledImage,
@@ -25,6 +20,7 @@ import {
 	startRegistryEvents,
 	TAGGED_DIGESTS_MAX,
 } from "./registry-events.js";
+import { useTestDb } from "./test-db.js";
 
 const TOKEN = "events-token-for-tests";
 const V2 = "application/vnd.docker.distribution.manifest.v2+json";
@@ -90,20 +86,10 @@ describe("pulledImage", () => {
 	});
 });
 
-const skip = !hasTestDb();
-let tdb: TestDb;
 let counter = 0;
 
-describe.skipIf(skip)("registry events (ruling S7)", () => {
-	beforeAll(async () => {
-		tdb = await createTestDb();
-	});
-	afterAll(async () => {
-		await tdb.close();
-	});
-	beforeEach(async () => {
-		await tdb.truncate();
-	});
+dbDescribe("registry events (ruling S7)", () => {
+	const tdb = useTestDb();
 
 	async function workspace(
 		address: string | null,

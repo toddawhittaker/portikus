@@ -5,24 +5,23 @@ import {
 	dexLocalSubject,
 	hashSessionToken,
 } from "@portikus/auth";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import type { AdminUser, AdminUserList } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import bcrypt from "bcryptjs";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
 import { stubDex } from "../testing/stub-dex.js";
-import { buildTestServer, PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import {
+	buildTestServer,
+	PUBLIC_URL,
+	testConfig,
+	useApiWorld,
+} from "../testing/test-support.js";
 
 /**
  * The Dex user routes (ADR 0028) against an
@@ -30,32 +29,19 @@ import { buildTestServer, PUBLIC_URL, testConfig } from "../testing/test-support
  * against a gRPC server in packages/auth.
  */
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let app: FastifyInstance;
 let stub: ReturnType<typeof stubDex>;
 let lines: Record<string, unknown>[];
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
 	stub = stubDex();
 	const collected = collectingLogger("debug");
 	lines = collected.lines;
-	const config = testConfig(mock.issuer);
+	const config = testConfig(world.mock.issuer);
 	app = buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: collected.logger,
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -94,12 +80,12 @@ async function addUser(
 
 /** A session and a preview session for the account, as a signed-in user has. */
 async function openSessions(userId: string): Promise<void> {
-	const session = await createSession(testDb.db, userId, 3600, {
+	const session = await createSession(world.db, userId, 3600, {
 		method: "oidc",
 		courseUserId: null,
 	});
 	const workspaceId = crypto.randomUUID();
-	await testDb.db
+	await world.db
 		.insertInto("workspaces")
 		.values({
 			id: workspaceId,
@@ -110,7 +96,7 @@ async function openSessions(userId: string): Promise<void> {
 			desired_state: "stopped",
 		})
 		.execute();
-	await testDb.db
+	await world.db
 		.insertInto("preview_sessions")
 		.values({
 			token_hash: `hash-${workspaceId}`,
@@ -124,7 +110,7 @@ async function openSessions(userId: string): Promise<void> {
 }
 
 async function openPreviewSessions(userId: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("preview_sessions")
 		.select("id")
 		.where("user_id", "=", userId)
@@ -133,7 +119,7 @@ async function openPreviewSessions(userId: string) {
 }
 
 async function auditRows(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.select(["actor", "target", "result", "metadata"])
 		.where("action", "=", action)
@@ -142,7 +128,7 @@ async function auditRows(action: string) {
 }
 
 async function carolId(): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.selectFrom("users")
 		.select("id")
 		.where("oidc_subject", "=", "carol")
@@ -152,7 +138,7 @@ async function carolId(): Promise<string> {
 
 /** Mark the account's sessions as past the second-factor gate (SPEC.md section 24.13). */
 async function passSecondFactor(userId: string): Promise<void> {
-	await testDb.db
+	await world.db
 		.updateTable("sessions")
 		.set({ second_factor_at: new Date().toISOString() })
 		.where("user_id", "=", userId)
@@ -162,33 +148,33 @@ async function passSecondFactor(userId: string): Promise<void> {
 /** Make the next commit of a users row with this email fail, as a lost database would. */
 async function failCommitFor(email: string): Promise<() => Promise<void>> {
 	await sql`create function doom() returns trigger language plpgsql as $$
-		begin raise exception 'commit refused'; end $$`.execute(testDb.db);
+		begin raise exception 'commit refused'; end $$`.execute(world.db);
 	await sql
 		.raw(
 			`create constraint trigger doom after insert on users deferrable initially deferred
 			for each row when (lower(new.email) = lower('${email}')) execute function doom()`,
 		)
-		.execute(testDb.db);
+		.execute(world.db);
 	return async () => {
-		await sql`drop trigger doom on users`.execute(testDb.db);
-		await sql`drop function doom()`.execute(testDb.db);
+		await sql`drop trigger doom on users`.execute(world.db);
+		await sql`drop function doom()`.execute(world.db);
 	};
 }
 
 /** Make the commit that disables a users row with this email fail, as a lost database would. */
 async function failDisableCommitFor(email: string): Promise<() => Promise<void>> {
 	await sql`create function doom_disable() returns trigger language plpgsql as $$
-		begin raise exception 'commit refused'; end $$`.execute(testDb.db);
+		begin raise exception 'commit refused'; end $$`.execute(world.db);
 	await sql
 		.raw(
 			`create constraint trigger doom_disable after update on users deferrable initially deferred
 			for each row when (lower(new.email) = lower('${email}') and new.disabled_at is not null)
 			execute function doom_disable()`,
 		)
-		.execute(testDb.db);
+		.execute(world.db);
 	return async () => {
-		await sql`drop trigger doom_disable on users`.execute(testDb.db);
-		await sql`drop function doom_disable()`.execute(testDb.db);
+		await sql`drop trigger doom_disable on users`.execute(world.db);
+		await sql`drop function doom_disable()`.execute(world.db);
 	};
 }
 
@@ -207,7 +193,7 @@ dbDescribe("Add user", () => {
 		expect(await bcrypt.compare(password, stored?.hash ?? "")).toBe(true);
 		expect(stored?.hash).toMatch(/^\$2[aby]\$10\$/);
 
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("users")
 			.select([
 				"oidc_issuer",
@@ -301,7 +287,7 @@ dbDescribe("Add user", () => {
 		});
 		expect(res.statusCode).toBe(409);
 		expect(res.json().code).toBe("DEX_USER_EXISTS");
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("users")
 			.select("id")
 			.where("email", "=", "twice@example.edu")
@@ -380,7 +366,7 @@ dbDescribe("Add user", () => {
 		});
 		expect(res.statusCode).toBe(503);
 		expect(res.json().code).toBe("DEX_UNAVAILABLE");
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("users")
 			.select("id")
 			.where("email", "=", "down@example.edu")
@@ -447,7 +433,7 @@ dbDescribe("the account list", () => {
 				).json() as AdminUserList
 			).users.find((u) => u.id === user.id)?.dexLocal;
 		expect(await list()).toBe(true);
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ disabled_at: new Date().toISOString() })
 			.where("id", "=", user.id)
@@ -477,7 +463,7 @@ dbDescribe("Reset password", () => {
 		});
 		await openSessions(user.id);
 		// As if they had already chosen their own password.
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ must_change_password: false })
 			.where("id", "=", user.id)
@@ -485,7 +471,7 @@ dbDescribe("Reset password", () => {
 		const res = await post(carol, `/admin/dex-users/${user.id}/reset-password`);
 		expect(res.statusCode).toBe(200);
 		const { password } = res.json() as { password: string };
-		const flag = await testDb.db
+		const flag = await world.db
 			.selectFrom("users")
 			.select("must_change_password")
 			.where("id", "=", user.id)
@@ -497,7 +483,7 @@ dbDescribe("Reset password", () => {
 		expect(await bcrypt.compare(password, hash)).toBe(true);
 		expect(await bcrypt.compare(first, hash)).toBe(false);
 
-		const sessions = await testDb.db
+		const sessions = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", user.id)
@@ -520,7 +506,7 @@ dbDescribe("Reset password", () => {
 		const carol = await adminJar();
 		const id = await carolId();
 		const dexUserId = crypto.randomUUID();
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ oidc_subject: dexLocalSubject(dexUserId) })
 			.where("id", "=", id)
@@ -539,7 +525,7 @@ dbDescribe("Reset password", () => {
 			message: "You cannot reset your own password here.",
 		});
 		expect(stub.passwords.get("carol@example.edu")?.hash).toBe("$2b$10$x");
-		const sessions = await testDb.db
+		const sessions = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", id)
@@ -550,7 +536,7 @@ dbDescribe("Reset password", () => {
 
 	test("refuses an account with no Dex password; a missing one is 404", async () => {
 		const carol = await adminJar();
-		const sso = await testDb.db
+		const sso = await world.db
 			.insertInto("users")
 			.values({
 				oidc_issuer: DEX_ACCOUNT_ISSUER,
@@ -586,7 +572,7 @@ dbDescribe("Reset password", () => {
 		stub.state.failing = true;
 		const res = await post(carol, `/admin/dex-users/${user.id}/reset-password`);
 		expect(res.statusCode).toBe(503);
-		const sessions = await testDb.db
+		const sessions = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", user.id)
@@ -611,7 +597,7 @@ dbDescribe("Remove", () => {
 		expect(res.json()).toMatchObject({ id: user.id, dexLocal: false });
 		expect((res.json() as AdminUser).disabledAt).not.toBeNull();
 		expect(stub.passwords.has("jo@example.edu")).toBe(false);
-		const sessions = await testDb.db
+		const sessions = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", user.id)
@@ -619,7 +605,7 @@ dbDescribe("Remove", () => {
 		expect(sessions).toEqual([]);
 		expect(await openPreviewSessions(user.id)).toEqual([]);
 		// The workspace stays for an administrator to archive.
-		const workspaces = await testDb.db
+		const workspaces = await world.db
 			.selectFrom("workspaces")
 			.select("archived_at")
 			.where("owner_user_id", "=", user.id)
@@ -641,7 +627,7 @@ dbDescribe("Remove", () => {
 		const id = await carolId();
 		// Make carol's own account a Dex local password.
 		const dexUserId = crypto.randomUUID();
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ oidc_subject: dexLocalSubject(dexUserId) })
 			.where("id", "=", id)
@@ -679,7 +665,7 @@ dbDescribe("Remove", () => {
 		}
 		// Dex is touched only after the commit, so nothing was deleted.
 		expect([...stub.passwords.values()]).toEqual(passwords);
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("users")
 			.select("disabled_at")
 			.where("id", "=", user.id)
@@ -707,7 +693,7 @@ dbDescribe("Remove", () => {
 		const res = await post(carol, `/admin/dex-users/${user.id}/remove`);
 		expect(res.statusCode).toBe(503);
 		expect(res.json().code).toBe("DEX_UNAVAILABLE");
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("users")
 			.select("disabled_at")
 			.where("id", "=", user.id)
@@ -737,7 +723,7 @@ dbDescribe("Remove", () => {
 
 dbDescribe("a site without Dex's gRPC API", () => {
 	test("answers 404 to an administrator and lists no Dex users", async () => {
-		const plain = buildTestServer(testDb.db, mock.issuer);
+		const plain = buildTestServer(world.db, world.mock.issuer);
 		await plain.ready();
 		try {
 			const carol = new CookieJar();

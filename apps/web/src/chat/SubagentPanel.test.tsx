@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { memo, useContext } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { FakeWebSocket } from "../test-utils.js";
 import { ChatView } from "./ChatView";
 import { ChatAgentContext } from "./chatAgent";
 import { createChatStore, receiveChatEvent } from "./chatStore";
@@ -50,27 +51,10 @@ const TERMINAL = "11111111-1111-4111-8111-111111111111";
 const CALL = "toolu_bg";
 const LAUNCH = "Async agent launched successfully.\nagentId: a1";
 
-class FakeSocket {
-	static all: FakeSocket[] = [];
-	static OPEN = 1;
-	readyState = 0;
-	sent: { type: string; toolUseId?: string }[] = [];
-	onopen: (() => void) | null = null;
-	onmessage: ((event: { data: unknown }) => void) | null = null;
-	onclose: ((event: { code: number }) => void) | null = null;
-	constructor(public url: string) {
-		FakeSocket.all.push(this);
-	}
-	send(data: string) {
-		this.sent.push(JSON.parse(data));
-	}
-	close() {}
-}
-
 let seq = 0;
 
-function latest(): FakeSocket {
-	const socket = FakeSocket.all.at(-1);
+function latest(): FakeWebSocket {
+	const socket = FakeWebSocket.all.at(-1);
 	if (!socket) throw new Error("no socket");
 	return socket;
 }
@@ -99,14 +83,16 @@ function sub(
 }
 
 function watches() {
-	return latest().sent.filter((message) => message.type.startsWith("subagent."));
+	return latest()
+		.sentJson()
+		.filter((message) => message.type.startsWith("subagent."));
 }
 
 beforeEach(() => {
 	openersSeen.length = 0;
 	seq = 0;
-	FakeSocket.all = [];
-	vi.stubGlobal("WebSocket", FakeSocket);
+	FakeWebSocket.reset();
+	vi.stubGlobal("WebSocket", FakeWebSocket);
 });
 
 afterEach(() => {

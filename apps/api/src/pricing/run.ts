@@ -239,6 +239,7 @@ async function storeRows(
 						"in",
 						waiting.map((p) => p.id),
 					)
+					.where("status", "=", "pending")
 					.execute();
 			}
 			const inserted = await trx

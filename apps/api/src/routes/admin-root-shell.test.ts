@@ -3,19 +3,13 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ELEVATED_SESSION_MAX_SECONDS } from "@portikus/auth";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	CloseCode,
 	MAX_TERMINAL_SOCKETS_PER_USER,
 	NOTIFY_FILE_OFF,
 } from "@portikus/contracts";
-import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { dbTest, hasTestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import WebSocket from "ws";
@@ -28,7 +22,7 @@ import {
 	startFakeRootShell,
 } from "../testing/fake-root-shell.js";
 import { localAdministrator, proveStepUp } from "../testing/step-up.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { terminalSockets } from "../workspaces/terminal-sockets.js";
 
 /**
@@ -41,32 +35,26 @@ import { terminalSockets } from "../workspaces/terminal-sockets.js";
 const skip = !hasTestDb();
 const ORIGIN = new URL(PUBLIC_URL).origin;
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let fake: FakeRootShell;
 let app: FastifyInstance;
 let carol: CookieJar;
 let carolId: string;
 let notifyFile: string;
 
+const world = useApiWorld({ server: false });
+
 beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
 	const dir = mkdtempSync(join(tmpdir(), "portikus-root-shell-route-"));
 	fake = await startFakeRootShell(join(dir, "helper.sock"));
 	notifyFile = join(dir, "notify.json");
 });
 
 afterAll(async () => {
-	if (skip) return;
 	await fake.close();
-	await testDb.close();
-	await mock.close();
 });
 
 async function start(overrides: Record<string, string> = {}): Promise<void> {
-	app = buildTestServer(testDb.db, mock.issuer, {
+	app = buildTestServer(world.db, world.mock.issuer, {
 		ROOT_SHELL_SOCKET: fake.socketPath,
 		NOTIFY_FILE: notifyFile,
 		...overrides,
@@ -76,14 +64,13 @@ async function start(overrides: Record<string, string> = {}): Promise<void> {
 
 beforeEach(async () => {
 	if (skip) return;
-	await testDb.truncate();
 	fake.connections.length = 0;
 	writeFileSync(notifyFile, JSON.stringify(NOTIFY_FILE_OFF));
 	await start();
 	carol = new CookieJar();
 	await loginAs(app, "carol", carol);
 	carolId = (
-		await testDb.db
+		await world.db
 			.selectFrom("users")
 			.select("id")
 			.where("oidc_subject", "=", "carol")
@@ -138,7 +125,7 @@ async function until(found: () => boolean | Promise<boolean>): Promise<void> {
 }
 
 async function auditRows(action: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.select(["actor", "target", "result", "metadata"])
 		.where("action", "=", action)
@@ -167,7 +154,7 @@ dbTest("a student and an instructor get 403 on both routes", async () => {
 	const alice = new CookieJar();
 	await loginAs(app, "alice", alice);
 	for (const role of ["student", "instructor"] as const) {
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ role })
 			.where("oidc_subject", "=", "alice")
@@ -249,7 +236,7 @@ dbTest("stopping the API ends each shell as api_stopped", async () => {
 });
 
 async function notices(): Promise<string[]> {
-	const rows = await testDb.db
+	const rows = await world.db
 		.selectFrom("notifications")
 		.select(["title", "tone"])
 		.execute();
@@ -275,13 +262,13 @@ dbTest(
 		const second = await openShell(carol);
 		await until(async () => (await notices()).length > 1);
 		const name = (
-			await testDb.db
+			await world.db
 				.selectFrom("users")
 				.select("display_name")
 				.where("id", "=", carolId)
 				.executeTakeFirstOrThrow()
 		).display_name;
-		const opened = await testDb.db
+		const opened = await world.db
 			.selectFrom("audit_events")
 			.select("target")
 			.where("action", "=", "admin.root_shell_opened")
@@ -315,11 +302,11 @@ dbTest("root shells count toward the per-user terminal socket cap", async () => 
 });
 
 const revocations: Array<[string, () => Promise<unknown>]> = [
-	["sign-out", () => testDb.db.deleteFrom("sessions").execute()],
+	["sign-out", () => world.db.deleteFrom("sessions").execute()],
 	[
 		"demotion",
 		() =>
-			testDb.db
+			world.db
 				.updateTable("users")
 				.set({ role: "student", granted_role: null })
 				.where("id", "=", carolId)
@@ -328,7 +315,7 @@ const revocations: Array<[string, () => Promise<unknown>]> = [
 	[
 		"a disabled account",
 		() =>
-			testDb.db
+			world.db
 				.updateTable("users")
 				.set({ disabled_at: new Date().toISOString() })
 				.where("id", "=", carolId)
@@ -337,12 +324,12 @@ const revocations: Array<[string, () => Promise<unknown>]> = [
 	[
 		"the 12-hour limit on a provider-given role",
 		async () => {
-			await testDb.db
+			await world.db
 				.updateTable("users")
 				.set({ provider_role: "administrator", granted_role: null })
 				.where("id", "=", carolId)
 				.execute();
-			await testDb.db
+			await world.db
 				.updateTable("sessions")
 				.set({
 					created_at: new Date(
@@ -385,7 +372,7 @@ dbTest(
 dbTest(
 	"a shell whose opened row cannot be written never reaches the helper",
 	async () => {
-		const restore = await failAuditFor(testDb.db, "admin.root_shell_opened");
+		const restore = await failAuditFor(world.db, "admin.root_shell_opened");
 		try {
 			const shell = await openShell(carol);
 			expect(await shell.closed).toBe(CloseCode.SERVER_ERROR);
@@ -400,7 +387,7 @@ dbTest(
 dbTest("the opened row carries the upgrade request's ID", async () => {
 	const shell = await openShell(carol);
 	await until(async () => (await auditRows("admin.root_shell_opened")).length === 1);
-	const [opened] = await testDb.db
+	const [opened] = await world.db
 		.selectFrom("audit_events")
 		.select("request_id")
 		.where("action", "=", "admin.root_shell_opened")
@@ -445,7 +432,7 @@ test("the helper's close timeout fits inside the shutdown grace period", () => {
 test.skipIf(skip)(
 	"a local-password administrator proves the factor each time, before the helper is asked (SPEC.md section 20.3)",
 	async () => {
-		const admin = await localAdministrator(app, testDb.db);
+		const admin = await localAdministrator(app, world.db);
 		// Enrolling just now opened a window, which is not enough for a root shell.
 		await expect(openShell(admin.jar)).rejects.toEqual({ status: 403 });
 		await proveStepUp(app, admin);
@@ -466,7 +453,7 @@ test.skipIf(skip)(
 );
 
 test.skipIf(skip)("the refusal names the root-shell proof", async () => {
-	const admin = await localAdministrator(app, testDb.db);
+	const admin = await localAdministrator(app, world.db);
 	const res = await app.inject({
 		method: "GET",
 		url: "/admin/root-shell/ws",

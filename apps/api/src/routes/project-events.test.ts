@@ -1,18 +1,10 @@
 import * as crypto from "node:crypto";
 import type { AddressInfo } from "node:net";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import { MAX_EVENT_SOCKETS_PER_WORKSPACE } from "@portikus/contracts";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { dbTest } from "@portikus/db/testing";
+import { beforeEach, expect, vi } from "vitest";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * The project events pipe (SPEC.md §11.4, STACK.md §5): the control plane
@@ -23,10 +15,6 @@ import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
 const AGENT_TOKEN = "fake-agent-token";
 const READY = { type: "fs", paths: [], git: true, truncated: true };
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
-let app: FastifyInstance;
 let alice: CookieJar;
 let workspaceId: string;
 let projectId: string;
@@ -41,7 +29,7 @@ interface Frames {
 
 /** Open the events socket, or reject with the refused HTTP status. */
 async function openEvents(id: string, pid: string, jar: CookieJar): Promise<Frames> {
-	const address = app.server.address() as AddressInfo;
+	const address = world.app.server.address() as AddressInfo;
 	const path = `/workspaces/${id}/projects/${pid}/events`;
 	const headers: Record<string, string> = {
 		origin: new URL(PUBLIC_URL).origin,
@@ -77,7 +65,7 @@ async function openEvents(id: string, pid: string, jar: CookieJar): Promise<Fram
 			"error",
 			() => {
 				// The WebSocket API hides the HTTP status, so ask the app directly.
-				app
+				world.app
 					.inject({
 						method: "GET",
 						url: path,
@@ -126,13 +114,13 @@ async function openEvents(id: string, pid: string, jar: CookieJar): Promise<Fram
 
 async function makeWorkspace(jar: CookieJar, running: boolean): Promise<string> {
 	const id = (
-		await app.inject({
+		await world.app.inject({
 			method: "POST",
 			url: "/workspaces",
 			headers: csrfHeaders(jar, PUBLIC_URL),
 		})
 	).json().id;
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			state: running ? "running" : "stopped",
@@ -146,7 +134,7 @@ async function makeWorkspace(jar: CookieJar, running: boolean): Promise<string> 
 }
 
 async function makeProject(id: string, name: string): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("projects")
 		.values({
 			workspace_id: id,
@@ -160,36 +148,15 @@ async function makeProject(id: string, name: string): Promise<string> {
 	return row.id;
 }
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-	agent = await startFakeAgent(AGENT_TOKEN);
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-	await agent.close();
-});
+const world = useApiWorld({ agent: AGENT_TOKEN });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	agent.projects.clear();
-	agent.eventLimit = false;
-	agent.watchFailures.clear();
-	agent.eventCloses.length = 0;
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	await app.listen({ port: 0, host: "127.0.0.1" });
+	await world.app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
-	await loginAs(app, "alice", alice);
+	await loginAs(world.app, "alice", alice);
 	workspaceId = await makeWorkspace(alice, true);
 	projectId = await makeProject(workspaceId, slug);
-	agent.projects.set(slug, { isGitRepo: true });
-	return async () => {
-		await app.close();
-	};
+	world.agent.projects.set(slug, { isGitRepo: true });
 });
 
 dbTest("the ready frame comes first, then agent frames", async () => {
@@ -198,7 +165,7 @@ dbTest("the ready frame comes first, then agent frames", async () => {
 	expect(JSON.parse(await socket.next())).toEqual(READY);
 
 	const frame = { type: "fs", paths: ["README.md"], git: false, truncated: false };
-	await expect.poll(() => agent.pushEvent("", slug, frame)).toBe(1);
+	await expect.poll(() => world.agent.pushEvent("", slug, frame)).toBe(1);
 	expect(JSON.parse(await socket.next())).toEqual(frame);
 
 	await socket.close();
@@ -209,7 +176,7 @@ dbTest("a file written on the agent sends an fs frame", async () => {
 	const socket = await openEvents(workspaceId, projectId, alice);
 	expect(JSON.parse(await socket.next())).toEqual(READY);
 
-	const seeded = await fetch(`http://127.0.0.1:${agent.port}/__test/files`, {
+	const seeded = await fetch(`http://127.0.0.1:${world.agent.port}/__test/files`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ path: `${slug}/notes.md`, content: "# notes\n" }),
@@ -230,7 +197,7 @@ dbTest("a frame from the browser is not forwarded", async () => {
 	const socket = await openEvents(workspaceId, projectId, alice);
 	expect(JSON.parse(await socket.next())).toEqual(READY);
 
-	const before = agent.eventsReceived;
+	const before = world.agent.eventsReceived;
 	socket.ws.send(JSON.stringify({ type: "input", data: "rm -rf /" }));
 	// Nothing comes back, and the socket stays open.
 	const quiet = await Promise.race([
@@ -240,7 +207,7 @@ dbTest("a frame from the browser is not forwarded", async () => {
 	expect(quiet).toBe("quiet");
 	expect(socket.ws.readyState).toBe(WebSocket.OPEN);
 	// The agent never saw the frame at all (SPEC.md §24.1).
-	expect(agent.eventsReceived).toBe(before);
+	expect(world.agent.eventsReceived).toBe(before);
 
 	await socket.close();
 });
@@ -251,7 +218,7 @@ dbTest("an oversized agent frame closes the pipe", async () => {
 
 	// Past the 1 MiB cap the control plane puts on the agent socket, so the
 	// upstream socket fails and the browser is told the watcher failed.
-	expect(agent.pushOversizedEvent("", slug)).toBe(1);
+	expect(world.agent.pushOversizedEvent("", slug)).toBe(1);
 	const closed = await socket.closed;
 	expect(closed.code).toBe(1011);
 	expect(closed.reason).toBe("agent unavailable");
@@ -279,7 +246,7 @@ dbTest("the ninth events socket on a workspace is refused", async () => {
 });
 
 dbTest("a failed watcher reaches the browser as a fixed reason", async () => {
-	agent.watchFailures.add(`/${slug}`);
+	world.agent.watchFailures.add(`/${slug}`);
 	const socket = await openEvents(workspaceId, projectId, alice);
 	// The agent's error frame comes through first, then the mapped close.
 	expect(JSON.parse(await socket.next())).toEqual({
@@ -295,16 +262,16 @@ dbTest("the browser's close reason never reaches the agent", async () => {
 	const socket = await openEvents(workspaceId, projectId, alice);
 	expect(JSON.parse(await socket.next())).toEqual(READY);
 
-	const before = agent.eventCloses.length;
+	const before = world.agent.eventCloses.length;
 	socket.ws.close(4000, "secret-browser-bytes");
-	await expect.poll(() => agent.eventCloses.length).toBeGreaterThan(before);
-	const seen = agent.eventCloses[before];
+	await expect.poll(() => world.agent.eventCloses.length).toBeGreaterThan(before);
+	const seen = world.agent.eventCloses[before];
 	expect(seen?.reason).toBe("browser closed");
 });
 
 dbTest("another student cannot open the socket", async () => {
 	const bob = new CookieJar();
-	await loginAs(app, "bob", bob);
+	await loginAs(world.app, "bob", bob);
 	await expect(openEvents(workspaceId, projectId, bob)).rejects.toMatchObject({
 		status: 404,
 	});
@@ -312,7 +279,7 @@ dbTest("another student cannot open the socket", async () => {
 
 dbTest("a stopped workspace is refused with 409", async () => {
 	// A student has one workspace, so this is the same one, stopped.
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({ state: "stopped", updated_at: new Date().toISOString() })
 		.where("id", "=", workspaceId)
@@ -330,7 +297,7 @@ dbTest("a project that is not this workspace's is refused", async () => {
 
 dbTest("the agent's close code reaches the browser", async () => {
 	// The directory is gone, so the agent closes with 4404 (SPEC.md §11.4).
-	agent.projects.delete(slug);
+	world.agent.projects.delete(slug);
 	const socket = await openEvents(workspaceId, projectId, alice);
 	// The error frame comes first, then a reason the control plane owns.
 	expect(JSON.parse(await socket.next())).toEqual({
@@ -343,7 +310,7 @@ dbTest("the agent's close code reaches the browser", async () => {
 });
 
 dbTest("the agent's socket cap reaches the browser", async () => {
-	agent.eventLimit = true;
+	world.agent.eventLimit = true;
 	const socket = await openEvents(workspaceId, projectId, alice);
 	const closed = await socket.closed;
 	expect(closed.code).toBe(1008);
@@ -354,32 +321,34 @@ dbTest("the agent's socket cap reaches the browser", async () => {
 dbTest("the agent socket closes when the browser does", async () => {
 	const socket = await openEvents(workspaceId, projectId, alice);
 	expect(JSON.parse(await socket.next())).toEqual(READY);
-	expect(agent.pushEvent("", slug, READY)).toBe(1);
+	expect(world.agent.pushEvent("", slug, READY)).toBe(1);
 
 	await socket.close();
-	await expect.poll(() => agent.pushEvent("", slug, READY)).toBe(0);
+	await expect.poll(() => world.agent.pushEvent("", slug, READY)).toBe(0);
 });
 
 dbTest("a revoked session closes the socket with 4401", async () => {
 	// Only intervals are faked, so the sockets and the database keep real IO.
 	vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval"] });
-	const fresh = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	const previous = app;
+	const fresh = buildTestServer(world.db, world.mock.issuer, {
+		AGENT_PORT: world.agent.port,
+	});
+	const previous = world.app;
 	try {
 		await fresh.listen({ port: 0, host: "127.0.0.1" });
-		app = fresh;
+		world.app = fresh;
 
 		const socket = await openEvents(workspaceId, projectId, alice);
 		expect(JSON.parse(await socket.next())).toEqual(READY);
 
-		await testDb.db.deleteFrom("sessions").execute();
+		await world.db.deleteFrom("sessions").execute();
 		// Revocation takes effect within a second (SPEC.md §5.3).
 		vi.advanceTimersByTime(1500);
 		expect((await socket.closed).code).toBe(4401);
 	} finally {
 		// The shared server must come back even when an expectation fails,
 		// or the teardown closes the wrong one.
-		app = previous;
+		world.app = previous;
 		await fresh.close();
 		vi.useRealTimers();
 	}
@@ -389,17 +358,19 @@ dbTest("a revoked session closes the socket with 4401", async () => {
 async function withRecheck(act: () => Promise<void>): Promise<void> {
 	// Only intervals are faked, so the sockets and the database keep real IO.
 	vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval"] });
-	const fresh = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	const previous = app;
+	const fresh = buildTestServer(world.db, world.mock.issuer, {
+		AGENT_PORT: world.agent.port,
+	});
+	const previous = world.app;
 	try {
 		await fresh.listen({ port: 0, host: "127.0.0.1" });
-		app = fresh;
+		world.app = fresh;
 		await act();
 	} finally {
-		app = previous;
+		world.app = previous;
 		await fresh.close();
 		vi.useRealTimers();
-		await testDb.db.deleteFrom("settings").execute();
+		await world.db.deleteFrom("settings").execute();
 	}
 }
 
@@ -409,7 +380,7 @@ dbTest(
 		await withRecheck(async () => {
 			const socket = await openEvents(workspaceId, projectId, alice);
 			expect(JSON.parse(await socket.next())).toEqual(READY);
-			await testDb.db
+			await world.db
 				.insertInto("settings")
 				.values({ id: 1, shutdown_grace_seconds: 900, staff_only: true })
 				.execute();
@@ -429,8 +400,8 @@ dbTest(
 			const socket = await openEvents(workspaceId, projectId, alice);
 			expect(JSON.parse(await socket.next())).toEqual(READY);
 			const carol = new CookieJar();
-			await loginAs(app, "carol", carol);
-			const ended = await app.inject({
+			await loginAs(world.app, "carol", carol);
+			const ended = await world.app.inject({
 				method: "POST",
 				url: "/admin/incident/end-sessions",
 				headers: csrfHeaders(carol, PUBLIC_URL),
@@ -447,27 +418,29 @@ dbTest(
 	async () => {
 		// Only intervals are faked, so the sockets and the database keep real IO.
 		vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval"] });
-		const fresh = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-		const previous = app;
+		const fresh = buildTestServer(world.db, world.mock.issuer, {
+			AGENT_PORT: world.agent.port,
+		});
+		const previous = world.app;
 		try {
 			await fresh.listen({ port: 0, host: "127.0.0.1" });
-			app = fresh;
+			world.app = fresh;
 
 			const socket = await openEvents(workspaceId, projectId, alice);
 			expect(JSON.parse(await socket.next())).toEqual(READY);
 
 			// A new version gates every open session (SPEC.md section 5.1).
-			await testDb.db
+			await world.db
 				.insertInto("settings")
 				.values({ id: 1, shutdown_grace_seconds: 900, acceptable_use_version: 2 })
 				.execute();
 			vi.advanceTimersByTime(1500);
 			expect((await socket.closed).code).toBe(4401);
 		} finally {
-			app = previous;
+			world.app = previous;
 			await fresh.close();
 			vi.useRealTimers();
-			await testDb.db.deleteFrom("settings").execute();
+			await world.db.deleteFrom("settings").execute();
 		}
 	},
 );

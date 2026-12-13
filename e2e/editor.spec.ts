@@ -110,6 +110,7 @@ test.describe("file editor", () => {
 		await page.keyboard.press("End");
 		for (const word of [" // one", " two", " three", " four"]) {
 			await page.keyboard.type(word);
+			// Real time on purpose: each word has to outlast an autosave round trip.
 			await page.waitForTimeout(3000);
 			await expect(page.getByTestId("file-conflict")).toHaveCount(0);
 		}
@@ -790,6 +791,7 @@ test.describe("file editor", () => {
 		await page.keyboard.press("End");
 		for (const word of [" Yay!", " Really", " Truly"]) {
 			await page.keyboard.type(word);
+			// Real time on purpose: each word has to outlast the 1 s autosave delay set above.
 			await page.waitForTimeout(2000);
 			await expect(page.getByTestId("file-conflict")).toHaveCount(0);
 		}

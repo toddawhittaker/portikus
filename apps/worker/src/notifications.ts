@@ -26,12 +26,13 @@ export async function pruneNotifications(
 		// A kept notice stays until its holder has seen it (SPEC.md section 24.13).
 		.where("kept", "=", false)
 		.executeTakeFirst();
+	// Kept notices count toward the cap but are never removed, as in the API's trim.
 	const extra = await sql`delete from notifications where id in (
 		select id from (
-			select id, row_number() over (
+			select id, kept, row_number() over (
 				partition by user_id order by created_at desc, id desc
-			) as n from notifications where not kept
-		) ranked where n > ${MAX_NOTIFICATIONS_PER_USER}
+			) as n from notifications
+		) ranked where n > ${MAX_NOTIFICATIONS_PER_USER} and not kept
 	)`.execute(db);
 	return Number(old.numDeletedRows) + Number(extra.numAffectedRows ?? 0n);
 }

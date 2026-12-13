@@ -163,6 +163,8 @@ test("the browser's own clock hides the buttons at the card's time, hands focus 
 	await element?.evaluate((node, value) => node.setAttribute("data-probe", value), tag);
 	await backdateApproval(student.workspaceId);
 	await expect.poll(() => closedByServer, { timeout: 100_000 }).toBe(1);
+	// Real time on purpose: the card must stay as it is, so there is no event to
+	// wait for; a re-render triggered by the close lands within this.
 	await page.waitForTimeout(500);
 	await expect(card.getByTestId("approval-expired")).toHaveCount(1);
 	await expect(expired).toHaveAttribute("data-probe", tag);

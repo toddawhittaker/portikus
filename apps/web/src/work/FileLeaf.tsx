@@ -412,7 +412,11 @@ function FileTab({
 			kind !== null &&
 			(listing.isPending || lookingUp)
 		) {
-			return <p className="pk-file-note">Loading…</p>;
+			return (
+				<p className="pk-file-note" role="status">
+					Loading…
+				</p>
+			);
 		}
 		if (viewer && data) return viewerBody(data);
 		return null;

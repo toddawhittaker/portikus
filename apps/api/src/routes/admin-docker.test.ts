@@ -15,13 +15,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import {
 	DockerAdminResponse,
 	DockerUsageResponse,
@@ -34,19 +28,17 @@ import {
 	USAGE_WINDOW_DAYS,
 } from "@portikus/contracts";
 import { recordAudit } from "@portikus/db";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 import { applyDefaultSeed } from "../docker/default-seed.js";
 import { failAuditFor } from "../testing/fail-audit.js";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { usageReport, usageWindowStart } from "./admin-docker.js";
 
 const TOKEN = "dckr_pat_SECRET-token-123";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let app: FastifyInstance;
 let jobsDir: string;
 let alice: CookieJar;
@@ -78,7 +70,7 @@ async function requests(): Promise<RegistryJobRequestFile[]> {
 }
 
 async function dockerAudits() {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "like", "docker.%")
@@ -101,24 +93,15 @@ function status(over: Partial<RegistryStatusFile> = {}): RegistryStatusFile {
 	};
 }
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	await testDb.db
+	await world.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 600 })
 		.execute();
 	jobsDir = await mkdtemp(join(tmpdir(), "portikus-registry-"));
-	app = buildTestServer(testDb.db, mock.issuer, { REGISTRY_JOBS_DIR: jobsDir });
+	app = buildTestServer(world.db, world.mock.issuer, { REGISTRY_JOBS_DIR: jobsDir });
 	await app.listen({ port: 0, host: "127.0.0.1" });
 	alice = new CookieJar();
 	carol = new CookieJar();
@@ -170,7 +153,7 @@ dbDescribe("GET /admin/docker", () => {
 
 	test("reads the helper's status and the seed row; a bad status file is null", async () => {
 		await writeFile(join(jobsDir, "status.json"), JSON.stringify(status()));
-		await testDb.db
+		await world.db
 			.insertInto("docker_seed")
 			.values({
 				images: JSON.stringify(["redis:7"]),
@@ -233,7 +216,7 @@ dbDescribe("sizes and the cache-off line (issue #931)", () => {
 			join(jobsDir, "status.json"),
 			JSON.stringify(status({ imageSizes: SIZES, cacheOff: null })),
 		);
-		await testDb.db
+		await world.db
 			.updateTable("settings")
 			.set({ docker_seed_images: JSON.stringify(["python:3.12", "node:22"]) })
 			.where("id", "=", 1)
@@ -260,7 +243,7 @@ dbDescribe("sizes and the cache-off line (issue #931)", () => {
 				}),
 			),
 		);
-		await testDb.db
+		await world.db
 			.updateTable("settings")
 			.set({ docker_seed_images: JSON.stringify([`python:3.12@${digest}`]) })
 			.where("id", "=", 1)
@@ -293,16 +276,16 @@ dbDescribe("sizes and the cache-off line (issue #931)", () => {
 	});
 
 	test("usage rows carry their download size, or null", async () => {
-		const user = await testDb.db
+		const user = await world.db
 			.selectFrom("users")
 			.select("id")
 			.executeTakeFirstOrThrow();
-		const ws = await testDb.db
+		const ws = await world.db
 			.insertInto("workspaces")
 			.values({ owner_user_id: user.id, label: "ws-s", state: "running" })
 			.returning("id")
 			.executeTakeFirstOrThrow();
-		await testDb.db
+		await world.db
 			.insertInto("docker_image_presence")
 			.values([
 				{
@@ -328,17 +311,17 @@ dbDescribe("sizes and the cache-off line (issue #931)", () => {
 	});
 
 	test("a tagged, digest-pinned usage row finds the size recorded by manifest digest", async () => {
-		const user = await testDb.db
+		const user = await world.db
 			.selectFrom("users")
 			.select("id")
 			.executeTakeFirstOrThrow();
-		const ws = await testDb.db
+		const ws = await world.db
 			.insertInto("workspaces")
 			.values({ owner_user_id: user.id, label: "ws-d", state: "running" })
 			.returning("id")
 			.executeTakeFirstOrThrow();
 		const digest = `sha256:${"c".repeat(64)}`;
-		await testDb.db
+		await world.db
 			.insertInto("docker_image_presence")
 			.values({
 				workspace_id: ws.id,
@@ -353,7 +336,7 @@ dbDescribe("sizes and the cache-off line (issue #931)", () => {
 				seenAt: "2026-09-30T10:00:00.000Z",
 			},
 		};
-		const body = await usageReport(testDb.db, new Date(), sizes);
+		const body = await usageReport(world.db, new Date(), sizes);
 		expect(body.notInSeed.map((u) => u.downloadBytes)).toEqual([55_000_000]);
 	});
 });
@@ -403,18 +386,26 @@ dbDescribe("PUT /admin/docker/settings", () => {
 	});
 
 	test("the switch goes back when the set-ghcr request cannot be written", async () => {
+		const { docker_seed_max_gib: seedBefore } = await world.db
+			.selectFrom("settings")
+			.select("docker_seed_max_gib")
+			.where("id", "=", 1)
+			.executeTakeFirstOrThrow();
+		expect(seedBefore).not.toBe(12);
 		await rm(jobsDir, { recursive: true, force: true });
 		const res = await send(carol, "PUT", "/admin/docker/settings", {
 			ghcrEnabled: false,
 			seedMaxGiB: 12,
 		});
 		expect(res.statusCode).toBe(500);
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("settings")
 			.select(["docker_ghcr_enabled", "docker_seed_max_gib"])
 			.where("id", "=", 1)
 			.executeTakeFirstOrThrow();
 		expect(row.docker_ghcr_enabled).toBe(true);
+		// The whole save goes back, not only the switch.
+		expect(row.docker_seed_max_gib).toBe(seedBefore);
 		// The row came first, so a failed row under the same action says it did not run.
 		const audits = await dockerAudits();
 		expect(audits.map((a) => a.result)).toEqual(["ok", "failed"]);
@@ -599,7 +590,7 @@ dbDescribe("the seed list and jobs (ruling S8)", () => {
 		expect(second.statusCode).toBe(409);
 		expect(second.json().code).toBe("SEED_JOB_RUNNING");
 
-		await testDb.db
+		await world.db
 			.updateTable("docker_seed_jobs")
 			.set({ state: "succeeded", finished_at: new Date().toISOString() })
 			.execute();
@@ -615,7 +606,7 @@ dbDescribe("the seed list and jobs (ruling S8)", () => {
 	test("the job list shows the newest ten", async () => {
 		const base = Date.parse("2026-09-01T00:00:00Z");
 		for (let i = 0; i < 12; i++) {
-			await testDb.db
+			await world.db
 				.insertInto("docker_seed_jobs")
 				.values({
 					state: "failed",
@@ -635,14 +626,14 @@ dbDescribe("the seed list and jobs (ruling S8)", () => {
 dbDescribe("GET /admin/docker/usage (ruling S7)", () => {
 	// One workspace per user: alice's and carol's.
 	async function workspace(label: string, offset: number): Promise<string> {
-		const user = await testDb.db
+		const user = await world.db
 			.selectFrom("users")
 			.select("id")
 			.orderBy("id")
 			.offset(offset)
 			.limit(1)
 			.executeTakeFirstOrThrow();
-		const row = await testDb.db
+		const row = await world.db
 			.insertInto("workspaces")
 			.values({ owner_user_id: user.id, label, state: "running" })
 			.returning("id")
@@ -658,7 +649,7 @@ dbDescribe("GET /admin/docker/usage (ruling S7)", () => {
 		const old = new Date(now.getTime() - 130 * 86_400_000).toISOString();
 		const recentDay = recent.slice(0, 10);
 		const oldDay = old.slice(0, 10);
-		await testDb.db
+		await world.db
 			.insertInto("docker_seed")
 			.values({
 				images: JSON.stringify(["python:3.12", "node:22", "postgres:16"]),
@@ -667,7 +658,7 @@ dbDescribe("GET /admin/docker/usage (ruling S7)", () => {
 				built_at: recent,
 			})
 			.execute();
-		await testDb.db
+		await world.db
 			.insertInto("docker_image_pulls")
 			.values([
 				{
@@ -709,7 +700,7 @@ dbDescribe("GET /admin/docker/usage (ruling S7)", () => {
 				},
 			])
 			.execute();
-		await testDb.db
+		await world.db
 			.insertInto("docker_image_presence")
 			.values([
 				{
@@ -763,7 +754,7 @@ dbDescribe("GET /admin/docker/usage (ruling S7)", () => {
 		// 2026-06-03 to 2026-09-30 inclusive: 28 + 31 + 31 + 30 days.
 		expect(28 + 31 + 31 + 30).toBe(USAGE_WINDOW_DAYS);
 		const dayBefore = new Date(start.getTime() - 1);
-		await testDb.db
+		await world.db
 			.insertInto("docker_image_pulls")
 			.values([
 				{
@@ -782,7 +773,7 @@ dbDescribe("GET /admin/docker/usage (ruling S7)", () => {
 				},
 			])
 			.execute();
-		await testDb.db
+		await world.db
 			.insertInto("docker_image_presence")
 			.values([
 				{
@@ -801,7 +792,7 @@ dbDescribe("GET /admin/docker/usage (ruling S7)", () => {
 				},
 			])
 			.execute();
-		const body = await usageReport(testDb.db, now);
+		const body = await usageReport(world.db, now);
 		expect(body.notInSeed.map((u) => u.image).sort()).toEqual([
 			"docker.io/library/first:1",
 			"docker.io/library/seenfirst:1",
@@ -809,7 +800,7 @@ dbDescribe("GET /admin/docker/usage (ruling S7)", () => {
 	});
 
 	test("with no seed nothing is unused, and the report is empty", async () => {
-		expect(await usageReport(testDb.db, new Date())).toEqual({
+		expect(await usageReport(world.db, new Date())).toEqual({
 			windowDays: 120,
 			notInSeed: [],
 			notInSeedTotal: 0,
@@ -821,7 +812,7 @@ dbDescribe("GET /admin/docker/usage (ruling S7)", () => {
 	test("returns at most USAGE_ROWS_MAX rows with the full count", async () => {
 		const a = await workspace("ws-a", 0);
 		const n = USAGE_ROWS_MAX + 5;
-		await testDb.db
+		await world.db
 			.insertInto("docker_image_presence")
 			.values(
 				Array.from({ length: n }, (_, i) => ({
@@ -832,7 +823,7 @@ dbDescribe("GET /admin/docker/usage (ruling S7)", () => {
 				})),
 			)
 			.execute();
-		const body = await usageReport(testDb.db, new Date());
+		const body = await usageReport(world.db, new Date());
 		expect(body.notInSeed).toHaveLength(USAGE_ROWS_MAX);
 		expect(body.notInSeedTotal).toBe(n);
 	});
@@ -884,7 +875,7 @@ dbDescribe("seed images matching the workspace image (issue #932)", () => {
 	}
 
 	async function jobCount(): Promise<number> {
-		return (await testDb.db.selectFrom("docker_seed_jobs").select("id").execute())
+		return (await world.db.selectFrom("docker_seed_jobs").select("id").execute())
 			.length;
 	}
 
@@ -894,7 +885,7 @@ dbDescribe("seed images matching the workspace image (issue #932)", () => {
 		imageRoot = await mkdtemp(join(tmpdir(), "portikus-images-"));
 		await mkdir(join(imageRoot, "image-jobs"));
 		await app.close();
-		app = buildTestServer(testDb.db, mock.issuer, {
+		app = buildTestServer(world.db, world.mock.issuer, {
 			REGISTRY_JOBS_DIR: jobsDir,
 			IMAGE_JOBS_DIR: join(imageRoot, "image-jobs"),
 		});
@@ -906,13 +897,13 @@ dbDescribe("seed images matching the workspace image (issue #932)", () => {
 
 	/** What the API does at start and on its retry timer. */
 	function startup(): Promise<boolean> {
-		return applyDefaultSeed(testDb.db, join(imageRoot, "images"));
+		return applyDefaultSeed(world.db, join(imageRoot, "images"));
 	}
 
 	/** A host sample with the pool `usedGiB` full out of `totalGiB`. */
 	async function poolSample(usedGiB: number, totalGiB: number) {
 		samples += 1;
-		await testDb.db
+		await world.db
 			.insertInto("health_samples")
 			.values({
 				observed_at: new Date(Date.UTC(2026, 8, 30, 10, samples)).toISOString(),
@@ -939,7 +930,7 @@ dbDescribe("seed images matching the workspace image (issue #932)", () => {
 	}
 
 	async function jobs() {
-		return testDb.db.selectFrom("docker_seed_jobs").selectAll().execute();
+		return world.db.selectFrom("docker_seed_jobs").selectAll().execute();
 	}
 
 	test("reading the Docker tab writes nothing", async () => {
@@ -974,7 +965,7 @@ dbDescribe("seed images matching the workspace image (issue #932)", () => {
 		// A Node major too long for an image tag (128 characters at most).
 		await activeImage("2026.09.15", `v24${"9".repeat(130)}.0.0`, "Python 3.13.5");
 		expect(await startup()).toBe(false);
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("settings")
 			.select(["docker_seed_images", "docker_seed_images_set"])
 			.where("id", "=", 1)
@@ -1090,7 +1081,7 @@ dbDescribe("seed images matching the workspace image (issue #932)", () => {
 			),
 		);
 		// Unpacked, redis is past the 1 GiB limit though its download is not.
-		await testDb.db
+		await world.db
 			.insertInto("docker_seed")
 			.values({
 				images: JSON.stringify(["redis:7"]),
@@ -1109,7 +1100,7 @@ dbDescribe("seed images matching the workspace image (issue #932)", () => {
 
 	test("while a rebuild runs the button changes nothing", async () => {
 		await send(carol, "PUT", "/admin/docker/seed/images", { images: ["node:24-slim"] });
-		await testDb.db
+		await world.db
 			.insertInto("docker_seed_jobs")
 			.values({ images: JSON.stringify(["node:24-slim"]) })
 			.execute();
@@ -1175,7 +1166,7 @@ dbDescribe("seed images matching the workspace image (issue #932)", () => {
 		expect(await startup()).toBe(true);
 		expect(await jobs()).toHaveLength(1);
 		// The worker prunes finished jobs after 120 days; the audit row stays.
-		await testDb.db.deleteFrom("docker_seed_jobs").execute();
+		await world.db.deleteFrom("docker_seed_jobs").execute();
 		expect(await startup()).toBe(true);
 		expect(await jobs()).toEqual([]);
 		const requests = (await dockerAudits()).filter(
@@ -1187,7 +1178,7 @@ dbDescribe("seed images matching the workspace image (issue #932)", () => {
 	test("a build an administrator requested before stops the platform from queueing its own", async () => {
 		await activeImage("2026.09.15", "v24.11.1", "Python 3.13.5");
 		expect(await startup()).toBe(false);
-		await recordAudit(testDb.db, {
+		await recordAudit(world.db, {
 			actor: "carol@example.org",
 			target: "docker",
 			action: "docker.seed_job_requested",
@@ -1203,7 +1194,7 @@ dbDescribe("seed images matching the workspace image (issue #932)", () => {
 		await activeImage("2026.09.15", "v24.11.1", "Python 3.13.5");
 		await poolSample(10, 100);
 		// A job already queued holds the one-active-job slot.
-		await testDb.db
+		await world.db
 			.insertInto("docker_seed_jobs")
 			.values({ images: JSON.stringify(["redis:7"]) })
 			.execute();
@@ -1224,7 +1215,7 @@ dbDescribe("seed images matching the workspace image (issue #932)", () => {
 	});
 
 	test("before the worker writes the settings row nothing happens", async () => {
-		await testDb.db.deleteFrom("settings").execute();
+		await world.db.deleteFrom("settings").execute();
 		await activeImage("2026.09.15", "v24.11.1", "Python 3.13.5");
 		expect(await startup()).toBe(false);
 		expect(await dockerAudits()).toEqual([]);
@@ -1269,7 +1260,7 @@ dbDescribe("the audit row comes before the helper's request file", () => {
 	test.each(REQUEST_ROUTES)(
 		"$name: a lost audit row leaves no request file behind",
 		async ({ method, url, payload, action }) => {
-			const undo = await failAuditFor(testDb.db, action);
+			const undo = await failAuditFor(world.db, action);
 			try {
 				const res = await send(carol, method, url, payload);
 				expect(res.statusCode).toBeGreaterThanOrEqual(500);
@@ -1282,7 +1273,7 @@ dbDescribe("the audit row comes before the helper's request file", () => {
 	);
 
 	test("a lost audit row on the GHCR switch puts the switch back", async () => {
-		const undo = await failAuditFor(testDb.db, "docker.settings_changed");
+		const undo = await failAuditFor(world.db, "docker.settings_changed");
 		try {
 			const res = await send(carol, "PUT", "/admin/docker/settings", {
 				ghcrEnabled: false,
@@ -1291,7 +1282,7 @@ dbDescribe("the audit row comes before the helper's request file", () => {
 		} finally {
 			await undo();
 		}
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("settings")
 			.select("docker_ghcr_enabled")
 			.where("id", "=", 1)
@@ -1300,7 +1291,7 @@ dbDescribe("the audit row comes before the helper's request file", () => {
 	});
 
 	test("a lost audit row leaves no request file for the helper to run", async () => {
-		const undo = await failAuditFor(testDb.db, "docker.hub_credential");
+		const undo = await failAuditFor(world.db, "docker.hub_credential");
 		try {
 			const res = await send(carol, "PUT", "/admin/docker/hub-credential", {
 				username: "portikuslab",
@@ -1351,10 +1342,10 @@ dbDescribe("the audit row comes before the helper's request file", () => {
 	test("a second request while one is being written is refused with 409, and the lock is then free", async () => {
 		// Hold the first request inside its audit insert for a moment.
 		await sql`create or replace function slow_audit() returns trigger language plpgsql as $$
-			begin perform pg_sleep(0.6); return new; end $$`.execute(testDb.db);
+			begin perform pg_sleep(0.6); return new; end $$`.execute(world.db);
 		await sql`create trigger slow_audit before insert on audit_events
 			for each row when (new.action = 'docker.hub_credential')
-			execute function slow_audit()`.execute(testDb.db);
+			execute function slow_audit()`.execute(world.db);
 		try {
 			const results = await Promise.all([
 				send(carol, "DELETE", "/admin/docker/hub-credential"),
@@ -1367,8 +1358,8 @@ dbDescribe("the audit row comes before the helper's request file", () => {
 			expect(results[1]?.json().code).toBe("BUSY");
 			expect(await requests()).toHaveLength(1);
 		} finally {
-			await sql`drop trigger if exists slow_audit on audit_events`.execute(testDb.db);
-			await sql`drop function if exists slow_audit()`.execute(testDb.db);
+			await sql`drop trigger if exists slow_audit on audit_events`.execute(world.db);
+			await sql`drop function if exists slow_audit()`.execute(world.db);
 		}
 		const after = await send(carol, "POST", "/admin/docker/cache/clear");
 		expect(after.statusCode).toBe(202);

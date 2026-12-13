@@ -62,6 +62,8 @@ export function EntryDialog({
 	const labelError = checked ? entryLabelError(label) : null;
 
 	function save() {
+		// Enter in a field calls this directly, past the busy button.
+		if (write.isPending) return;
 		setChecked(true);
 		if (entryValueError(kind, value) || entryLabelError(label)) return;
 		const entry = { version, kind, value, label };
@@ -108,7 +110,13 @@ export function EntryDialog({
 							loading={write.isPending}
 							onClick={save}
 						>
-							{editing ? "Save" : "Add"}
+							{write.isPending
+								? editing
+									? "Saving…"
+									: "Adding…"
+								: editing
+									? "Save"
+									: "Add"}
 						</Button>
 					</>
 				}

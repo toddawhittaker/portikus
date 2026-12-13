@@ -668,6 +668,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 					"0090_alert_kept_forwarded",
 					"0091_kept_alert_forwarded_mark",
 					"0092_reapply_workspace_limits",
+					"0093_workspace_errored_at",
 				]);
 				throw rollback;
 			}),
@@ -1691,6 +1692,36 @@ describe("orphaned test database sweep", () => {
 		// Two real CREATE DATABASE calls on a shared server.
 		30_000,
 	);
+
+	dbTest(
+		"drops a dead orphan whose base name itself looks like a pid",
+		async () => {
+			const sharedUrl = process.env.TEST_DATABASE_URL as string;
+			// A base such as "ci_p1_db" holds "_p1_", and pid 1 is always alive.
+			const suffix = crypto.randomUUID().slice(0, 8);
+			const base = `ci_p1_${suffix}`;
+			const orphan = `${base}_h${hostId()}_p999999_${suffix}`;
+
+			const client = new pg.Client({ connectionString: sharedUrl });
+			await client.connect();
+			try {
+				await client.query(`DROP DATABASE IF EXISTS "${orphan}" WITH (FORCE)`);
+				await client.query(`CREATE DATABASE "${orphan}"`);
+
+				await dropOrphanedDbs(sharedUrl, base);
+
+				const { rows } = await client.query(
+					"SELECT datname FROM pg_database WHERE datname = $1",
+					[orphan],
+				);
+				expect(rows).toEqual([]);
+			} finally {
+				await client.query(`DROP DATABASE IF EXISTS "${orphan}" WITH (FORCE)`);
+				await client.end();
+			}
+		},
+		30_000,
+	);
 });
 
 // --- migration 0020: resource guard and acceptable use (ADR 0032) ---
@@ -2078,10 +2109,12 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0090_alert_kept_forwarded",
 						"0091_kept_alert_forwarded_mark",
 						"0092_reapply_workspace_limits",
+						"0093_workspace_errored_at",
 					]);
 					// It takes 0019 when it arrives.
 					expect(await migrateToLatest(trx, migrations)).toEqual(["0019_local_admin"]);
-					// Undo 0019, 0092 down to 0020, and 0018 (applied 0018, 0020 to 0092, 0019).
+					// Undo 0019, 0093 down to 0020, and 0018 (applied 0018, 0020 to 0093, 0019).
+					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
@@ -2228,6 +2261,7 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0090_alert_kept_forwarded",
 						"0091_kept_alert_forwarded_mark",
 						"0092_reapply_workspace_limits",
+						"0093_workspace_errored_at",
 					]);
 					throw rollback;
 				}),

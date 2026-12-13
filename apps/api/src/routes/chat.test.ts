@@ -53,8 +53,6 @@ async function createChat(
 
 beforeEach(async () => {
 	if (skip) return;
-	apiWorld.agent.requests.length = 0;
-	apiWorld.agent.creates.length = 0;
 	presence.touched = 0;
 	presence.dropped = 0;
 	await apiWorld.app.listen({ port: 0, host: "127.0.0.1" });

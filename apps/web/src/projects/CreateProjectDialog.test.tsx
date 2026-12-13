@@ -210,8 +210,8 @@ test("warns while the typed name would clash with an existing project", async ()
 
 	const warning = await screen.findByTestId("name-clash");
 	expect(warning.textContent).toBe("A project called todo-api already exists");
-	expect((screen.getByTestId("dialog-confirm") as HTMLButtonElement).disabled).toBe(
-		true,
+	expect(screen.getByTestId("dialog-confirm").getAttribute("aria-disabled")).toBe(
+		"true",
 	);
 
 	fireEvent.change(screen.getByTestId("field-name"), {
@@ -219,9 +219,7 @@ test("warns while the typed name would clash with an existing project", async ()
 	});
 
 	await waitFor(() => expect(screen.queryByTestId("name-clash")).toBeNull());
-	expect((screen.getByTestId("dialog-confirm") as HTMLButtonElement).disabled).toBe(
-		false,
-	);
+	expect(screen.getByTestId("dialog-confirm").getAttribute("aria-disabled")).toBeNull();
 });
 
 test("an archived project still holds its folder, so its slug clashes", async () => {
@@ -251,8 +249,8 @@ test("a name filled from a clone URL warns about a clash too", async () => {
 	});
 
 	await screen.findByTestId("name-clash");
-	expect((screen.getByTestId("dialog-confirm") as HTMLButtonElement).disabled).toBe(
-		true,
+	expect(screen.getByTestId("dialog-confirm").getAttribute("aria-disabled")).toBe(
+		"true",
 	);
 });
 
@@ -302,4 +300,108 @@ test("a second submit while the first is still running sends no second request",
 	answer(json(201, created));
 	await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
 	expect(posts).toBe(1);
+});
+
+test("Enter does not create while Create is off", async () => {
+	let posts = 0;
+	stubFetch((url, init) => {
+		if (url.endsWith("/templates")) return json(200, { templates: [] });
+		if (init?.method === "POST") posts += 1;
+		if (url.includes("state=archived")) return json(200, { projects: [] });
+		return json(200, { projects: [project({ slug: "lab", name: "lab" })] });
+	});
+	open();
+	const name = screen.getByTestId("field-name");
+	const form = name.closest("form") as HTMLFormElement;
+
+	// An empty name, then a name that clashes: Create is off for both.
+	fireEvent.submit(form);
+	fireEvent.change(name, { target: { value: "lab" } });
+	await screen.findByTestId("name-clash");
+	fireEvent.submit(form);
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(posts).toBe(0);
+});
+
+/** The text an input is described by, through aria-describedby. */
+function describedBy(input: HTMLElement): string {
+	return (input.getAttribute("aria-describedby") ?? "")
+		.split(" ")
+		.map((id) => document.getElementById(id)?.textContent ?? "")
+		.join(" ");
+}
+
+test("Create pressed with no name says why, announced and tied to the name field", async () => {
+	let posts = 0;
+	stubFetch((url, init) => {
+		if (init?.method === "POST") posts += 1;
+		if (url.endsWith("/templates")) return json(200, { templates: [] });
+		return json(200, { projects: [] });
+	});
+	open();
+	const name = screen.getByTestId("field-name");
+	expect(screen.queryByRole("alert")).toBeNull();
+
+	const button = screen.getByTestId("dialog-confirm");
+	// Not natively disabled, so the press reaches the dialog.
+	expect((button as HTMLButtonElement).disabled).toBe(false);
+	fireEvent.click(button);
+
+	expect((await screen.findByRole("alert")).textContent).toBe("Enter a project name.");
+	expect(name.getAttribute("aria-invalid")).toBe("true");
+	expect(describedBy(name)).toContain("Enter a project name.");
+	expect(document.activeElement).toBe(name);
+	expect(posts).toBe(0);
+
+	fireEvent.change(name, { target: { value: "Lab" } });
+	expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("Enter with no name says why too", async () => {
+	stubLists();
+	open();
+	fireEvent.submit(screen.getByTestId("field-name").closest("form") as HTMLFormElement);
+	expect((await screen.findByRole("alert")).textContent).toBe("Enter a project name.");
+});
+
+test("a name with no letters or numbers says what to add", async () => {
+	stubLists();
+	open();
+	fireEvent.change(screen.getByTestId("field-name"), { target: { value: "!!!" } });
+	fireEvent.click(screen.getByTestId("dialog-confirm"));
+	expect((await screen.findByRole("alert")).textContent).toBe(
+		"Use at least one letter or number in the name.",
+	);
+});
+
+test("a clone with no URL points at the URL, not the name", async () => {
+	stubLists();
+	open("clone");
+	fireEvent.click(screen.getByTestId("dialog-confirm"));
+
+	const alerts = await screen.findAllByRole("alert");
+	expect(alerts.map((alert) => alert.textContent)).toEqual([
+		"Enter the repository URL.",
+	]);
+	const url = screen.getByTestId("field-url");
+	expect(describedBy(url)).toContain("Enter the repository URL.");
+	expect(document.activeElement).toBe(url);
+});
+
+test("a template project with nothing chosen says to choose one", async () => {
+	stubFetch((url) => {
+		if (url.endsWith("/templates")) {
+			return json(200, { templates: [{ name: "Starter", url: "https://x/y.git" }] });
+		}
+		return json(200, { projects: [] });
+	});
+	open();
+	fireEvent.click(await screen.findByRole("button", { name: "From template" }));
+	fireEvent.change(screen.getByTestId("field-name"), { target: { value: "Lab" } });
+	fireEvent.click(screen.getByTestId("dialog-confirm"));
+
+	expect((await screen.findByRole("alert")).textContent).toBe("Choose a template.");
+	const trigger = screen.getByRole("combobox", { name: "Template" });
+	expect(trigger.getAttribute("aria-invalid")).toBe("true");
+	expect(describedBy(trigger)).toContain("Choose a template.");
 });

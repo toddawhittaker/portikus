@@ -13,6 +13,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { createQueryClient } from "../api/queryClient.js";
 import { editorSettingsKey } from "../editor/settingsQueries.js";
 import { REFUSED_LINK_MESSAGE } from "../links.js";
+import { json } from "../test-fetch.js";
+import { FakeWebSocket } from "../test-socket.js";
 import { queueTerminalInput, takeTerminalInput } from "./pendingInput.js";
 import {
 	decodeOsc52,
@@ -60,35 +62,15 @@ const terminal: Terminal = {
 	kind: "terminal",
 };
 
-const sockets: FakeWebSocket[] = [];
-
-class FakeWebSocket {
-	static readonly OPEN = 1;
-	readonly url: string;
-	readyState = FakeWebSocket.OPEN;
-	binaryType = "arraybuffer";
-	sent: string[] = [];
-	onopen: (() => void) | null = null;
-	onmessage: ((event: { data: unknown }) => void) | null = null;
-	onclose: ((event: { code: number }) => void) | null = null;
-
-	constructor(url: string) {
-		this.url = url;
-		sockets.push(this);
-	}
-
-	send(data: string) {
-		this.sent.push(data);
-	}
-
-	close() {
-		this.readyState = 3;
-	}
+/** Open from the start, as a terminal socket the page has already reached. */
+class OpenSocket extends FakeWebSocket {
+	override readyState = FakeWebSocket.OPEN;
+	override binaryType = "arraybuffer";
 }
 
 afterEach(() => {
 	cleanup();
-	sockets.length = 0;
+	FakeWebSocket.reset();
 	opened.terminals.length = 0;
 	vi.unstubAllGlobals();
 });
@@ -127,7 +109,7 @@ function renderPane(
 	client = createQueryClient(),
 ) {
 	stubBrowserApis();
-	vi.stubGlobal("WebSocket", FakeWebSocket);
+	vi.stubGlobal("WebSocket", OpenSocket);
 	const view = render(
 		<QueryClientProvider client={client}>
 			<ToastProvider>
@@ -159,13 +141,13 @@ function focusPane(view: ReturnType<typeof render>) {
 
 test("the pane opens a socket for its terminal and reports it as connected", async () => {
 	const { view } = renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
-	expect(sockets[0]?.url).toContain(
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
+	expect(FakeWebSocket.all[0]?.url).toContain(
 		`/workspaces/${WORKSPACE}/terminals/${terminal.id}/ws`,
 	);
 
 	act(() => {
-		sockets[0]?.onopen?.();
+		FakeWebSocket.all[0]?.onopen?.();
 	});
 	const pane = view.getByTestId(`terminal-pane-${terminal.id}`);
 	await waitFor(() => expect(pane.getAttribute("data-connected")).toBe("true"));
@@ -173,22 +155,22 @@ test("the pane opens a socket for its terminal and reports it as connected", asy
 
 test("an exit frame tells the work area the terminal is gone", async () => {
 	const { onExited } = renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 
 	act(() => {
-		sockets[0]?.onopen?.();
-		sockets[0]?.onmessage?.({ data: JSON.stringify({ type: "exit" }) });
+		FakeWebSocket.all[0]?.onopen?.();
+		FakeWebSocket.all[0]?.onmessage?.({ data: JSON.stringify({ type: "exit" }) });
 	});
 	expect(onExited).toHaveBeenCalledWith(terminal.id);
 });
 
 test("a terminal lost to a restart closes its pane and says why in a toast", async () => {
 	const { view, onExited } = renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 
 	act(() => {
-		sockets[0]?.onopen?.();
-		sockets[0]?.onmessage?.({
+		FakeWebSocket.all[0]?.onopen?.();
+		FakeWebSocket.all[0]?.onmessage?.({
 			data: JSON.stringify({
 				type: "error",
 				code: "TERMINAL_NOT_FOUND",
@@ -231,8 +213,8 @@ function firstOutput(socket: FakeWebSocket) {
 // another browser showing it (SPEC.md §9.7).
 test("a hidden pane never sends a size", async () => {
 	const { view } = renderPane(vi.fn(), vi.fn(), false);
-	await waitFor(() => expect(sockets).toHaveLength(1));
-	const socket = sockets[0];
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
+	const socket = FakeWebSocket.all[0];
 	if (!socket) throw new Error("no socket");
 	const surface = measure(view);
 	firstOutput(socket);
@@ -244,8 +226,8 @@ test("a hidden pane never sends a size", async () => {
 
 test("a pane with no box to measure never sends a size", async () => {
 	renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
-	const socket = sockets[0];
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
+	const socket = FakeWebSocket.all[0];
 	if (!socket) throw new Error("no socket");
 	firstOutput(socket);
 	expect(resizesSent(socket)).toHaveLength(0);
@@ -253,8 +235,8 @@ test("a pane with no box to measure never sends a size", async () => {
 
 test("focusing or clicking the terminal says its size again so it wins", async () => {
 	const { view } = renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
-	const socket = sockets[0];
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
+	const socket = FakeWebSocket.all[0];
 	if (!socket) throw new Error("no socket");
 	const surface = measure(view);
 	act(() => socket.onopen?.());
@@ -271,8 +253,8 @@ test("focusing or clicking the terminal says its size again so it wins", async (
 // output, so a click that also focuses the terminal says its size once.
 test("one click on an unfocused terminal sends exactly one size frame", async () => {
 	const { view } = renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
-	const socket = sockets[0];
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
+	const socket = FakeWebSocket.all[0];
 	if (!socket) throw new Error("no socket");
 	const surface = measure(view);
 	act(() => socket.onopen?.());
@@ -287,9 +269,9 @@ test("one click on an unfocused terminal sends exactly one size frame", async ()
 
 test("the first output frame makes the pane say its size again", async () => {
 	const { view } = renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 	measure(view);
-	const socket = sockets[0];
+	const socket = FakeWebSocket.all[0];
 	if (!socket) throw new Error("no socket");
 	const announced = new URL(socket.url, "http://localhost").searchParams;
 
@@ -322,8 +304,8 @@ test("the first output frame makes the pane say its size again", async () => {
 test("a queued line is typed once, when the first output arrives", async () => {
 	queueTerminalInput(terminal.id, "sudo apt install -y htop\r");
 	renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
-	const socket = sockets[0];
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
+	const socket = FakeWebSocket.all[0];
 	if (!socket) throw new Error("no socket");
 	const inputs = () =>
 		socket.sent
@@ -347,8 +329,8 @@ test("a queued line is typed once, when the first output arrives", async () => {
 
 test("a terminal with nothing queued is sent no input of its own", async () => {
 	renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
-	const socket = sockets[0];
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
+	const socket = FakeWebSocket.all[0];
 	if (!socket) throw new Error("no socket");
 	firstOutput(socket);
 	expect(socket.sent.filter((raw) => raw.includes('"input"'))).toEqual([]);
@@ -356,7 +338,7 @@ test("a terminal with nothing queued is sent no input of its own", async () => {
 
 test("a drag of the pane edge sends one settled size, not every step", async () => {
 	stubBrowserApis();
-	vi.stubGlobal("WebSocket", FakeWebSocket);
+	vi.stubGlobal("WebSocket", OpenSocket);
 	let observed: (() => void) | undefined;
 	vi.stubGlobal(
 		"ResizeObserver",
@@ -389,7 +371,7 @@ test("a drag of the pane edge sends one settled size, not every step", async () 
 				</ToastProvider>
 			</QueryClientProvider>,
 		);
-		const socket = sockets[0];
+		const socket = FakeWebSocket.all[0];
 		if (!socket || !observed) throw new Error("pane did not mount");
 		const surface = view.container.querySelector(".pk-terminal-surface");
 		if (!surface) throw new Error("no surface");
@@ -413,26 +395,28 @@ test("a drag of the pane edge sends one settled size, not every step", async () 
 
 test("a close before any exit is retried, not reported as an exit", async () => {
 	const { onExited } = renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 
 	act(() => {
-		sockets[0]?.onclose?.({ code: 1006 });
+		FakeWebSocket.all[0]?.onclose?.({ code: 1006 });
 	});
 	expect(onExited).not.toHaveBeenCalled();
 });
 
 test("a cwd frame is reported to the owner of the pane", async () => {
 	const { onCwd } = renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 
 	act(() => {
-		sockets[0]?.onmessage?.({ data: JSON.stringify({ type: "cwd", path: "/tmp" }) });
+		FakeWebSocket.all[0]?.onmessage?.({
+			data: JSON.stringify({ type: "cwd", path: "/tmp" }),
+		});
 	});
 	expect(onCwd).toHaveBeenCalledWith("/tmp");
 
 	// A frame with no path is not a directory report and is ignored.
 	act(() => {
-		sockets[0]?.onmessage?.({ data: JSON.stringify({ type: "cwd" }) });
+		FakeWebSocket.all[0]?.onmessage?.({ data: JSON.stringify({ type: "cwd" }) });
 	});
 	expect(onCwd).toHaveBeenCalledTimes(1);
 });
@@ -449,7 +433,7 @@ function wheelOver(pane: HTMLElement, deltaY: number): boolean {
 
 /** The input frames this pane's socket has sent. */
 function inputs(): string[] {
-	return (sockets[0]?.sent ?? [])
+	return (FakeWebSocket.all[0]?.sent ?? [])
 		.map((frame) => JSON.parse(frame) as { type: string; data?: string })
 		.filter((frame) => frame.type === "input")
 		.map((frame) => frame.data ?? "");
@@ -461,7 +445,7 @@ test("the wheel scrolls the terminal's own output at a shell prompt", async () =
 	expect(SCROLLBACK_LINES).toBeGreaterThanOrEqual(5_000);
 
 	const { view } = renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 	const pane = view.getByTestId(`terminal-pane-${terminal.id}`);
 
 	expect(wheelOver(pane, -300)).toBe(false);
@@ -470,11 +454,11 @@ test("the wheel scrolls the terminal's own output at a shell prompt", async () =
 
 test("the wheel becomes arrow keys while a full-screen program has the terminal", async () => {
 	const { view } = renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 	const pane = view.getByTestId(`terminal-pane-${terminal.id}`);
 
 	act(() => {
-		sockets[0]?.onmessage?.({
+		FakeWebSocket.all[0]?.onmessage?.({
 			data: JSON.stringify({ type: "screen", alternate: true }),
 		});
 	});
@@ -490,7 +474,7 @@ test("the wheel becomes arrow keys while a full-screen program has the terminal"
 
 	// And when the program lets the screen go, the wheel scrolls again.
 	act(() => {
-		sockets[0]?.onmessage?.({
+		FakeWebSocket.all[0]?.onmessage?.({
 			data: JSON.stringify({ type: "screen", alternate: false }),
 		});
 	});
@@ -521,12 +505,12 @@ test("an OSC 52 copy from the focused pane reaches the clipboard and says so", a
 	const writeText = vi.fn(async () => undefined);
 	stubClipboard({ writeText });
 	const { view } = renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 	focusPane(view);
 
 	const url = "https://accounts.example.com/oauth?code=abc123";
 	act(() => {
-		sockets[0]?.onmessage?.({ data: osc52(`c;${btoa(url)}`) });
+		FakeWebSocket.all[0]?.onmessage?.({ data: osc52(`c;${btoa(url)}`) });
 	});
 
 	await waitFor(() => expect(writeText).toHaveBeenCalledWith(url));
@@ -542,11 +526,11 @@ test("an OSC 52 copy from a pane that does not have focus is refused", async () 
 	const writeText = vi.fn(async () => undefined);
 	stubClipboard({ writeText });
 	renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 
 	// Nobody is typing here, so nobody asked for a copy (SPEC.md §24.2).
 	act(() => {
-		sockets[0]?.onmessage?.({ data: osc52(`c;${btoa("stolen")}`) });
+		FakeWebSocket.all[0]?.onmessage?.({ data: osc52(`c;${btoa("stolen")}`) });
 	});
 
 	await new Promise((resolve) => setTimeout(resolve, 50));
@@ -557,11 +541,11 @@ test("an OSC 52 copy from a hidden pane is refused even with focus", async () =>
 	const writeText = vi.fn(async () => undefined);
 	stubClipboard({ writeText });
 	const { view } = renderPane(vi.fn(), vi.fn(), false);
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 	focusPane(view);
 
 	act(() => {
-		sockets[0]?.onmessage?.({ data: osc52(`c;${btoa("stolen")}`) });
+		FakeWebSocket.all[0]?.onmessage?.({ data: osc52(`c;${btoa("stolen")}`) });
 	});
 
 	await new Promise((resolve) => setTimeout(resolve, 50));
@@ -572,12 +556,12 @@ test("an OSC 52 payload larger than the cap is dropped", async () => {
 	const writeText = vi.fn(async () => undefined);
 	stubClipboard({ writeText });
 	const { view } = renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 	focusPane(view);
 
 	const huge = "a".repeat(MAX_CLIPBOARD_BYTES + 1);
 	act(() => {
-		sockets[0]?.onmessage?.({ data: osc52(`c;${btoa(huge)}`) });
+		FakeWebSocket.all[0]?.onmessage?.({ data: osc52(`c;${btoa(huge)}`) });
 	});
 
 	await new Promise((resolve) => setTimeout(resolve, 50));
@@ -598,10 +582,10 @@ test("an OSC 52 read request is ignored rather than handing over the clipboard",
 	const readText = vi.fn(async () => "secret");
 	stubClipboard({ writeText, readText });
 	renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 
 	act(() => {
-		sockets[0]?.onmessage?.({ data: osc52("c;?") });
+		FakeWebSocket.all[0]?.onmessage?.({ data: osc52("c;?") });
 	});
 
 	await new Promise((resolve) => setTimeout(resolve, 50));
@@ -784,7 +768,7 @@ test("the terminal enforces a 4.5:1 minimum contrast", async () => {
 /** Tab stays in the shell, so the way out is described on the input. */
 test("the terminal input describes Alt+Shift+Q as the way out", async () => {
 	const { view } = renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 	const textarea = view.container.querySelector("textarea.xterm-helper-textarea");
 	const id = textarea?.getAttribute("aria-describedby");
 	expect(id).toBeTruthy();
@@ -794,17 +778,17 @@ test("the terminal input describes Alt+Shift+Q as the way out", async () => {
 /** Connection changes are announced from a status region. */
 test("the reconnecting and lost flags sit in a status region", async () => {
 	const { view } = renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 	const status = view.getByRole("status");
 	expect(status.textContent).toBe("");
 
 	act(() => {
-		sockets[0]?.onclose?.({ code: 1006 });
+		FakeWebSocket.all[0]?.onclose?.({ code: 1006 });
 	});
 	expect(status.textContent).toContain("Reconnecting");
 
 	act(() => {
-		sockets[0]?.onclose?.({ code: 1008 });
+		FakeWebSocket.all[0]?.onclose?.({ code: 1008 });
 	});
 	await waitFor(() => expect(status.textContent).toContain("lost its connection"));
 });
@@ -818,7 +802,7 @@ function outputBytes(text: string): ArrayBuffer {
 
 /** The input frames this pane's socket has sent. */
 function sentInput(): string {
-	return (sockets[0]?.sent ?? [])
+	return (FakeWebSocket.all[0]?.sent ?? [])
 		.map((frame) => JSON.parse(frame) as { type: string; data?: string })
 		.filter((frame) => frame.type === "input")
 		.map((frame) => frame.data ?? "")
@@ -832,12 +816,12 @@ function sentInput(): string {
  */
 test("a program asking for the background colour is told this terminal's", async () => {
 	renderPane(vi.fn(), vi.fn(), true, { theme: "light" });
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 	act(() => {
-		sockets[0]?.onopen?.();
+		FakeWebSocket.all[0]?.onopen?.();
 	});
 	act(() => {
-		sockets[0]?.onmessage?.({
+		FakeWebSocket.all[0]?.onmessage?.({
 			data: outputBytes(`${String.fromCharCode(27)}]11;?${String.fromCharCode(7)}`),
 		});
 	});
@@ -847,12 +831,12 @@ test("a program asking for the background colour is told this terminal's", async
 
 test("a dark terminal reports the dark background instead", async () => {
 	renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 	act(() => {
-		sockets[0]?.onopen?.();
+		FakeWebSocket.all[0]?.onopen?.();
 	});
 	act(() => {
-		sockets[0]?.onmessage?.({
+		FakeWebSocket.all[0]?.onmessage?.({
 			data: outputBytes(`${String.fromCharCode(27)}]11;?${String.fromCharCode(7)}`),
 		});
 	});
@@ -865,7 +849,7 @@ test("a dark terminal reports the dark background instead", async () => {
  */
 test("a pane created focused takes the keyboard", async () => {
 	const { view } = renderPane(vi.fn(), vi.fn(), true, {}, true);
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 	const textarea = view.container.querySelector("textarea.xterm-helper-textarea");
 	expect(textarea).not.toBeNull();
 	expect(document.activeElement).toBe(textarea);
@@ -873,7 +857,7 @@ test("a pane created focused takes the keyboard", async () => {
 
 test("a pane created unfocused leaves the keyboard alone", async () => {
 	const { view } = renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 	const textarea = view.container.querySelector("textarea.xterm-helper-textarea");
 	expect(document.activeElement).not.toBe(textarea);
 });
@@ -891,7 +875,7 @@ function linesAboveCursor(term: import("@xterm/xterm").Terminal): number {
  */
 test("clear erases the scrollback and ordinary output still keeps it", async () => {
 	renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 	const term = opened.terminals.at(-1);
 	if (!term) throw new Error("no terminal");
 	expect(term.options.scrollback).toBe(SCROLLBACK_LINES);
@@ -899,20 +883,22 @@ test("clear erases the scrollback and ordinary output still keeps it", async () 
 	let filled = "";
 	for (let line = 1; line <= term.rows + 8; line += 1) filled += `line ${line}\r\n`;
 	act(() => {
-		sockets[0]?.onmessage?.({ data: outputBytes(filled) });
+		FakeWebSocket.all[0]?.onmessage?.({ data: outputBytes(filled) });
 	});
 	await waitFor(() => expect(linesAboveCursor(term)).toBeGreaterThan(0));
 
 	// Cursor home, erase the visible screen, erase the saved lines.
 	act(() => {
-		sockets[0]?.onmessage?.({ data: outputBytes("\u001b[H\u001b[2J\u001b[3J") });
+		FakeWebSocket.all[0]?.onmessage?.({
+			data: outputBytes("\u001b[H\u001b[2J\u001b[3J"),
+		});
 	});
 	await waitFor(() => expect(linesAboveCursor(term)).toBe(0));
 
 	// The limit is unchanged, so later output can scroll again.
 	expect(term.options.scrollback).toBe(SCROLLBACK_LINES);
 	act(() => {
-		sockets[0]?.onmessage?.({
+		FakeWebSocket.all[0]?.onmessage?.({
 			data: outputBytes("still here\r\n".repeat(term.rows + 3)),
 		});
 	});
@@ -926,18 +912,18 @@ test("clear erases the scrollback and ordinary output still keeps it", async () 
  */
 test("a clear frame erases the scrollback", async () => {
 	renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
 	const term = opened.terminals.at(-1);
 	if (!term) throw new Error("no terminal");
 	let filled = "";
 	for (let line = 1; line <= term.rows + 8; line += 1) filled += `line ${line}\r\n`;
 	act(() => {
-		sockets[0]?.onmessage?.({ data: outputBytes(filled) });
+		FakeWebSocket.all[0]?.onmessage?.({ data: outputBytes(filled) });
 	});
 	await waitFor(() => expect(term.buffer.active.baseY).toBeGreaterThan(0));
 
 	act(() => {
-		sockets[0]?.onmessage?.({ data: JSON.stringify({ type: "clear" }) });
+		FakeWebSocket.all[0]?.onmessage?.({ data: JSON.stringify({ type: "clear" }) });
 	});
 	// Only the saved lines go; tmux has already redrawn the screen.
 	await waitFor(() => expect(term.buffer.active.baseY).toBe(0));
@@ -988,13 +974,6 @@ interface Call {
 	url: string;
 	headers: Record<string, string>;
 	body: unknown;
-}
-
-function json(status: number, body: unknown): Response {
-	return new Response(JSON.stringify(body), {
-		status,
-		headers: { "content-type": "application/json" },
-	});
 }
 
 /** A fake API: the project list, and a record of every file call. */
@@ -1072,7 +1051,7 @@ function rightClick(view: ReturnType<typeof render>) {
 }
 
 function inputsSent(): string[] {
-	return (sockets[0]?.sent ?? [])
+	return (FakeWebSocket.all[0]?.sent ?? [])
 		.map((raw) => JSON.parse(raw) as { type: string; data?: string })
 		.filter((message) => message.type === "input")
 		.map((message) => message.data ?? "");
@@ -1082,8 +1061,8 @@ function inputsSent(): string[] {
 async function loadedPane(existing: string[] = []) {
 	const calls = stubFileApi(existing);
 	const { view } = renderPane();
-	await waitFor(() => expect(sockets).toHaveLength(1));
-	act(() => sockets[0]?.onopen?.());
+	await waitFor(() => expect(FakeWebSocket.all).toHaveLength(1));
+	act(() => FakeWebSocket.all[0]?.onopen?.());
 	await waitFor(() => expect(fetch).toHaveBeenCalled());
 	await act(async () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1190,7 +1169,7 @@ test("right-click with text on the clipboard types the text", async () => {
 test("right-click text paste is bracketed when the program asks, and reads once", async () => {
 	const { view } = await loadedPane();
 	act(() => {
-		sockets[0]?.onmessage?.({ data: outputBytes("\u001b[?2004h") });
+		FakeWebSocket.all[0]?.onmessage?.({ data: outputBytes("\u001b[?2004h") });
 	});
 	await act(async () => {
 		await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1214,7 +1193,7 @@ test("right-click text paste is bracketed when the program asks, and reads once"
 test("right-click falls back to readText through the same bracketed paste", async () => {
 	const { view } = await loadedPane();
 	act(() => {
-		sockets[0]?.onmessage?.({ data: outputBytes("\u001b[?2004h") });
+		FakeWebSocket.all[0]?.onmessage?.({ data: outputBytes("\u001b[?2004h") });
 	});
 	await act(async () => {
 		await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1275,7 +1254,7 @@ test("the paste sanitizer drops control characters but keeps tab and newlines", 
 async function bracketedPane() {
 	const pane = await loadedPane();
 	act(() => {
-		sockets[0]?.onmessage?.({ data: outputBytes("\u001b[?2004h") });
+		FakeWebSocket.all[0]?.onmessage?.({ data: outputBytes("\u001b[?2004h") });
 	});
 	await act(async () => {
 		await new Promise((resolve) => setTimeout(resolve, 20));

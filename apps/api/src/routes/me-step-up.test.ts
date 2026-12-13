@@ -4,18 +4,16 @@ import {
 	base32Decode,
 	CookieJar,
 	loginAs,
-	type MockOidcProvider,
 	SoftPasskey,
-	startMockOidcProvider,
 	totpCode,
 	totpStep,
 } from "@portikus/auth/testing";
 import { createDb } from "@portikus/db";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
 import { SelectQueryNode, sql, TableNode } from "kysely";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { ROUTE_POLICY } from "../route-policy.js";
 import { buildServer } from "../server.js";
@@ -28,7 +26,7 @@ import {
 	sendAs,
 } from "../testing/step-up.js";
 import { stubDex } from "../testing/stub-dex.js";
-import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
+import { PUBLIC_URL, testConfig, useApiWorld } from "../testing/test-support.js";
 
 /**
  * The step-up rule (SPEC.md section 5.3): a listed sensitive action needs a
@@ -39,30 +37,19 @@ import { PUBLIC_URL, testConfig } from "../testing/test-support.js";
  * section 24.13).
  */
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
 let app: FastifyInstance;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ redirectUris: [`${PUBLIC_URL}/auth/callback`] });
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
+const world = useApiWorld({ server: false });
 
 beforeEach(async () => {
-	await testDb.truncate();
-	await testDb.db
+	await world.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 900 })
 		.onConflict((oc) => oc.doNothing())
 		.execute();
-	const config = testConfig(mock.issuer);
+	const config = testConfig(world.mock.issuer);
 	app = buildServer({
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger: collectingLogger("debug").logger,
 		oidc: createOidcClient(toAuthOptions(config)),
@@ -81,10 +68,10 @@ function get(jar: CookieJar, url: string) {
 }
 
 async function staffTarget(role: "instructor" | "student" = "instructor") {
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("users")
 		.values({
-			oidc_issuer: mock.issuer,
+			oidc_issuer: world.mock.issuer,
 			oidc_subject: `target-${randomUUID()}`,
 			email: `${randomUUID()}@example.edu`,
 			display_name: "Target",
@@ -97,7 +84,7 @@ async function staffTarget(role: "instructor" | "student" = "instructor") {
 }
 
 async function waitingInvitation(role: "instructor" | "student" = "instructor") {
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("account_invitations")
 		.values({
 			email: `${randomUUID()}@example.edu`,
@@ -320,9 +307,9 @@ dbDescribe("each listed action asks for a proof from the last 30 minutes", () =>
 	test.each(WINDOW_ACTIONS)(
 		"$name: refused with no recent proof, done after a fresh one",
 		async (action) => {
-			const admin = await localAdministrator(app, testDb.db);
+			const admin = await localAdministrator(app, world.db);
 			// A sign-in proof two hours old is no proof for this rule.
-			await ageProof(testDb.db, admin.id, 120);
+			await ageProof(world.db, admin.id, 120);
 			const stale = await attempt(admin, action);
 			expect(stale.statusCode, stale.body).toBe(403);
 			expect(stale.json()).toEqual({
@@ -331,7 +318,7 @@ dbDescribe("each listed action asks for a proof from the last 30 minutes", () =>
 				stepUp: { kind: "window" },
 			});
 
-			await ageProof(testDb.db, admin.id, 31);
+			await ageProof(world.db, admin.id, 31);
 			expect((await attempt(admin, action)).json().code).toBe("STEP_UP_REQUIRED");
 
 			await proveStepUp(app, admin);
@@ -343,7 +330,7 @@ dbDescribe("each listed action asks for a proof from the last 30 minutes", () =>
 
 dbDescribe("removing or renaming your own second factor", () => {
 	async function twoFactors() {
-		const admin = await localAdministrator(app, testDb.db);
+		const admin = await localAdministrator(app, world.db);
 		const start = await sendAs(app, admin.jar, "POST", "/me/second-factor/totp/start");
 		const done = await sendAs(app, admin.jar, "POST", "/me/second-factor/totp", {
 			token: start.json().token,
@@ -353,7 +340,7 @@ dbDescribe("removing or renaming your own second factor", () => {
 		expect(done.statusCode, done.body).toBe(200);
 		// A new factor replaces the recovery codes.
 		admin.codes = done.json().recoveryCodes as string[];
-		const factors = await testDb.db
+		const factors = await world.db
 			.selectFrom("user_second_factors")
 			.select(["id", "label"])
 			.where("user_id", "=", admin.id)
@@ -365,7 +352,7 @@ dbDescribe("removing or renaming your own second factor", () => {
 
 	const labelOf = async (id: string) =>
 		(
-			await testDb.db
+			await world.db
 				.selectFrom("user_second_factors")
 				.select("label")
 				.where("id", "=", id)
@@ -374,7 +361,7 @@ dbDescribe("removing or renaming your own second factor", () => {
 
 	test("without a fresh proof the factor stays and keeps its name", async () => {
 		const { admin, id } = await twoFactors();
-		await ageProof(testDb.db, admin.id);
+		await ageProof(world.db, admin.id);
 		const rename = await sendAs(app, admin.jar, "PATCH", `/me/second-factor/${id}`, {
 			label: "Mine now",
 		});
@@ -388,7 +375,7 @@ dbDescribe("removing or renaming your own second factor", () => {
 
 	test("with a fresh proof the factor is renamed, then removed", async () => {
 		const { admin, id } = await twoFactors();
-		await ageProof(testDb.db, admin.id);
+		await ageProof(world.db, admin.id);
 		await proveStepUp(app, admin);
 		const rename = await sendAs(app, admin.jar, "PATCH", `/me/second-factor/${id}`, {
 			label: "Mine now",
@@ -403,8 +390,8 @@ dbDescribe("removing or renaming your own second factor", () => {
 
 dbDescribe("what is exempt", () => {
 	test("student targets of an invitation, an account or a re-enable need no proof", async () => {
-		const admin = await localAdministrator(app, testDb.db);
-		await ageProof(testDb.db, admin.id);
+		const admin = await localAdministrator(app, world.db);
+		await ageProof(world.db, admin.id);
 		const invite = await sendAs(app, admin.jar, "POST", "/admin/invitations", {
 			email: "sam@example.edu",
 			name: "Sam Student",
@@ -426,8 +413,8 @@ dbDescribe("what is exempt", () => {
 	});
 
 	test("other platform settings, and an unchanged account-email switch, need no proof", async () => {
-		const admin = await localAdministrator(app, testDb.db);
-		await ageProof(testDb.db, admin.id);
+		const admin = await localAdministrator(app, world.db);
+		await ageProof(world.db, admin.id);
 		const grace = await sendAs(app, admin.jar, "PUT", "/admin/settings", {
 			shutdownGraceSeconds: 600,
 		});
@@ -447,8 +434,8 @@ dbDescribe("what is exempt", () => {
 	});
 
 	test("emailing a student invitation needs no proof", async () => {
-		const admin = await localAdministrator(app, testDb.db);
-		await ageProof(testDb.db, admin.id);
+		const admin = await localAdministrator(app, world.db);
+		await ageProof(world.db, admin.id);
 		const res = await sendAs(
 			app,
 			admin.jar,
@@ -492,9 +479,9 @@ dbDescribe("what is exempt", () => {
 	});
 
 	test("an API key of a local-password administrator is never asked", async () => {
-		const admin = await localAdministrator(app, testDb.db);
-		await ageProof(testDb.db, admin.id);
-		const made = await createApiKey(testDb.db, admin.id, {
+		const admin = await localAdministrator(app, world.db);
+		await ageProof(world.db, admin.id);
+		const made = await createApiKey(world.db, admin.id, {
 			name: "Agent",
 			scope: "destructive",
 			periodDays: 30,
@@ -510,17 +497,17 @@ dbDescribe("what is exempt", () => {
 	});
 
 	test("a course-launch session owes no proof", async () => {
-		const admin = await localAdministrator(app, testDb.db);
-		const session = await testDb.db
+		const admin = await localAdministrator(app, world.db);
+		const session = await world.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("user_id", "=", admin.id)
 			.executeTakeFirstOrThrow();
 		// Only a course launch writes this method; the column is never updated in place.
 		await sql`update sessions set method = 'lti' where id = ${session.id}`.execute(
-			testDb.db,
+			world.db,
 		);
-		expect(await stepUpState(testDb.db, session.id)).toEqual({
+		expect(await stepUpState(world.db, session.id)).toEqual({
 			owed: false,
 			windowExpiresAt: null,
 		});
@@ -528,15 +515,15 @@ dbDescribe("what is exempt", () => {
 
 	test("a first enrolment needs no proof", async () => {
 		// localAdministrator enrols from a session that has no factor yet.
-		const admin = await localAdministrator(app, testDb.db);
+		const admin = await localAdministrator(app, world.db);
 		expect(admin.codes).toHaveLength(10);
 	});
 });
 
 dbDescribe("the proof itself", () => {
 	test("a code proof opens a 30-minute window and gives the session a new ID", async () => {
-		const admin = await localAdministrator(app, testDb.db);
-		await ageProof(testDb.db, admin.id);
+		const admin = await localAdministrator(app, world.db);
+		await ageProof(world.db, admin.id);
 		const before = await get(admin.jar, "/me/step-up");
 		expect(before.json()).toEqual({
 			needed: true,
@@ -569,7 +556,7 @@ dbDescribe("the proof itself", () => {
 		const after = await get(admin.jar, "/me/step-up");
 		expect(after.json().windowExpiresAt).toBe(proved.json().windowExpiresAt);
 
-		const audit = await testDb.db
+		const audit = await world.db
 			.selectFrom("audit_events")
 			.select("metadata")
 			.where("action", "=", "auth.second_factor_verified")
@@ -578,7 +565,7 @@ dbDescribe("the proof itself", () => {
 	});
 
 	test("a passkey proof answers its own challenge", async () => {
-		const admin = await localAdministrator(app, testDb.db);
+		const admin = await localAdministrator(app, world.db);
 		const key = new SoftPasskey(PUBLIC_URL);
 		const reg = await sendAs(
 			app,
@@ -591,7 +578,7 @@ dbDescribe("the proof itself", () => {
 			label: "Laptop",
 		});
 		expect(added.statusCode, added.body).toBe(200);
-		await ageProof(testDb.db, admin.id);
+		await ageProof(world.db, admin.id);
 		expect((await get(admin.jar, "/me/step-up")).json().passkey).toBe(true);
 
 		const start = await sendAs(app, admin.jar, "POST", "/me/step-up/passkey/start");
@@ -610,7 +597,7 @@ dbDescribe("the proof itself", () => {
 	});
 
 	test("a body with neither or both proofs is refused", async () => {
-		const admin = await localAdministrator(app, testDb.db);
+		const admin = await localAdministrator(app, world.db);
 		const none = await sendAs(app, admin.jar, "POST", "/me/step-up", {});
 		expect(none.statusCode).toBe(400);
 		const both = await sendAs(app, admin.jar, "POST", "/me/step-up", {
@@ -626,7 +613,7 @@ dbDescribe("the proof itself", () => {
 	});
 
 	test("a proof unlocks only the session that made it", async () => {
-		const first = await localAdministrator(app, testDb.db);
+		const first = await localAdministrator(app, world.db);
 		// A second sign-in of the same account passes the gate with a recovery code.
 		const second: LocalAdministrator = {
 			jar: new CookieJar(),
@@ -638,7 +625,7 @@ dbDescribe("the proof itself", () => {
 			code: second.codes.shift(),
 		});
 		expect(gate.statusCode, gate.body).toBe(204);
-		await ageProof(testDb.db, first.id);
+		await ageProof(world.db, first.id);
 
 		await proveStepUp(app, first);
 		const target = `/admin/users/${NOBODY}/promote`;
@@ -648,9 +635,9 @@ dbDescribe("the proof itself", () => {
 	});
 
 	test("activity does not extend the window", async () => {
-		const admin = await localAdministrator(app, testDb.db);
-		await ageProof(testDb.db, admin.id, 29);
-		const proofAt = await testDb.db
+		const admin = await localAdministrator(app, world.db);
+		await ageProof(world.db, admin.id, 29);
+		const proofAt = await world.db
 			.selectFrom("sessions")
 			.select("second_factor_at")
 			.where("user_id", "=", admin.id)
@@ -660,7 +647,7 @@ dbDescribe("the proof itself", () => {
 			expect((await get(admin.jar, "/auth/me")).statusCode).toBe(200);
 			expect((await sendAs(app, admin.jar, "POST", target)).statusCode).toBe(404);
 		}
-		const still = await testDb.db
+		const still = await world.db
 			.selectFrom("sessions")
 			.select("second_factor_at")
 			.where("user_id", "=", admin.id)
@@ -674,8 +661,8 @@ dbDescribe("the proof itself", () => {
 	});
 
 	test("two proofs racing in one session: one opens the window, the other is refused without an error", async () => {
-		const admin = await localAdministrator(app, testDb.db);
-		await ageProof(testDb.db, admin.id);
+		const admin = await localAdministrator(app, world.db);
+		await ageProof(world.db, admin.id);
 		const copy = () => {
 			const jar = new CookieJar();
 			jar.capture(admin.jar.cookieHeader().split("; "));
@@ -689,7 +676,7 @@ dbDescribe("the proof itself", () => {
 	});
 
 	test("a second-factor check racing another in one session is refused without an error", async () => {
-		const admin = await localAdministrator(app, testDb.db);
+		const admin = await localAdministrator(app, world.db);
 		const jar = new CookieJar();
 		await loginAs(app, "admin", jar);
 		const copy = () => {
@@ -705,14 +692,14 @@ dbDescribe("the proof itself", () => {
 	});
 
 	test("a session still at the sign-in gate cannot step up", async () => {
-		const first = await localAdministrator(app, testDb.db);
+		const first = await localAdministrator(app, world.db);
 		const jar = new CookieJar();
 		await loginAs(app, "admin", jar);
 		const res = await sendAs(app, jar, "POST", "/me/step-up", { code: first.codes[0] });
 		expect(res.statusCode).toBe(403);
 		expect(res.json().code).toBe("SECOND_FACTOR_REQUIRED");
 		const id = hashSessionToken(jar.get("portikus_session") ?? "");
-		expect((await stepUpState(testDb.db, id)).owed).toBe(false);
+		expect((await stepUpState(world.db, id)).owed).toBe(false);
 	});
 });
 
@@ -725,11 +712,11 @@ dbDescribe("a session that vanishes before the step-up check", () => {
 	 * preHandler (SPEC.md section 5.3).
 	 */
 	async function appThatRevokesMidRequest(userId: string) {
-		const config = testConfig(mock.issuer);
+		const config = testConfig(world.mock.issuer);
 		const sessionReads = new Set<unknown>();
 		let revoked = false;
 		const racing = buildServer({
-			db: testDb.db.withPlugin({
+			db: world.db.withPlugin({
 				transformQuery({ node, queryId }) {
 					if (
 						SelectQueryNode.is(node) &&
@@ -744,7 +731,7 @@ dbDescribe("a session that vanishes before the step-up check", () => {
 				async transformResult({ result, queryId }) {
 					if (!revoked && sessionReads.has(queryId)) {
 						revoked = true;
-						await testDb.db
+						await world.db
 							.deleteFrom("sessions")
 							.where("user_id", "=", userId)
 							.execute();
@@ -762,7 +749,7 @@ dbDescribe("a session that vanishes before the step-up check", () => {
 	}
 
 	test("a session revoked mid-request is refused, not let through", async () => {
-		const admin = await localAdministrator(app, testDb.db);
+		const admin = await localAdministrator(app, world.db);
 		const racing = await appThatRevokesMidRequest(admin.id);
 		try {
 			const res = await sendAs(racing, admin.jar, "DELETE", REVOKE);
@@ -774,7 +761,7 @@ dbDescribe("a session that vanishes before the step-up check", () => {
 	});
 
 	test("a session that is present and stepped up still passes", async () => {
-		const admin = await localAdministrator(app, testDb.db);
+		const admin = await localAdministrator(app, world.db);
 		await proveStepUp(app, admin);
 		const res = await sendAs(app, admin.jar, "DELETE", REVOKE);
 		expect(res.statusCode, res.body).toBe(404);
@@ -782,8 +769,8 @@ dbDescribe("a session that vanishes before the step-up check", () => {
 	});
 
 	test("a session that is present and not stepped up gets the step-up answer", async () => {
-		const admin = await localAdministrator(app, testDb.db);
-		await ageProof(testDb.db, admin.id);
+		const admin = await localAdministrator(app, world.db);
+		await ageProof(world.db, admin.id);
 		const res = await sendAs(app, admin.jar, "DELETE", REVOKE);
 		expect(res.statusCode, res.body).toBe(403);
 		expect(res.json().code).toBe("STEP_UP_REQUIRED");
@@ -792,10 +779,10 @@ dbDescribe("a session that vanishes before the step-up check", () => {
 
 dbDescribe("a re-enable that races a role change (SPEC.md section 5.3, #2761)", () => {
 	test("the step-up check reads on the re-enable's own connection, so one free connection is enough", async () => {
-		const admin = await localAdministrator(app, testDb.db);
-		await ageProof(testDb.db, admin.id);
+		const admin = await localAdministrator(app, world.db);
+		await ageProof(world.db, admin.id);
 		const target = await staffTarget();
-		const config = testConfig(mock.issuer);
+		const config = testConfig(world.mock.issuer);
 		const oneConnection = createDb(process.env.TEST_DATABASE_URL as string, 1);
 		const narrow = buildServer({
 			db: oneConnection,
@@ -821,11 +808,11 @@ dbDescribe("a re-enable that races a role change (SPEC.md section 5.3, #2761)", 
 	});
 
 	test("a student made staff while the re-enable waits still needs a proof", async () => {
-		const admin = await localAdministrator(app, testDb.db);
-		await ageProof(testDb.db, admin.id);
+		const admin = await localAdministrator(app, world.db);
+		await ageProof(world.db, admin.id);
 		const target = await staffTarget("student");
 		let res: Awaited<ReturnType<typeof sendAs>> | undefined;
-		await testDb.db.transaction().execute(async (trx) => {
+		await world.db.transaction().execute(async (trx) => {
 			await trx
 				.selectFrom("users")
 				.select("id")
@@ -842,7 +829,7 @@ dbDescribe("a re-enable that races a role change (SPEC.md section 5.3, #2761)", 
 					const { rows } = await sql<{ n: number }>`select count(*)::int as n
 						from pg_stat_activity
 						where datname = current_database() and wait_event_type = 'Lock'`.execute(
-						testDb.db,
+						world.db,
 					);
 					expect(rows[0]?.n ?? 0).toBeGreaterThan(0);
 				},
@@ -856,7 +843,7 @@ dbDescribe("a re-enable that races a role change (SPEC.md section 5.3, #2761)", 
 		});
 		await vi.waitFor(() => expect(res).toBeDefined(), { timeout: 5000 });
 		expect(res?.json().code, res?.body).toBe("STEP_UP_REQUIRED");
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("users")
 			.select("disabled_at")
 			.where("id", "=", target)

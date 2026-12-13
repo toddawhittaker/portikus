@@ -12,7 +12,7 @@ import {
 import type { Database } from "@portikus/db";
 import { createOutboundFetch, OUTBOUND_DESTINATIONS } from "@portikus/observability";
 import type { Kysely, Updateable } from "kysely";
-import { readProxyHostsFile } from "../site/page-files.js";
+import { type PageFileLog, readProxyHostsFile } from "../site/page-files.js";
 import { createModelClient, type ModelClient } from "./model.js";
 import { usedThisMonth } from "./usage.js";
 
@@ -216,9 +216,10 @@ export function isSiteOwnHost(
  */
 export async function readProxyHosts(
 	config: Pick<ApiConfig, "PROXY_HOSTS_FILE" | "OPERATOR_PROXY_HOSTS_FILE">,
+	log: PageFileLog,
 ): Promise<{ page: string[]; listed: Set<string> }> {
-	const operator = await readProxyHostsFile(config.OPERATOR_PROXY_HOSTS_FILE);
-	const page = await readProxyHostsFile(config.PROXY_HOSTS_FILE);
+	const operator = await readProxyHostsFile(config.OPERATOR_PROXY_HOSTS_FILE, log);
+	const page = await readProxyHostsFile(config.PROXY_HOSTS_FILE, log);
 	const listed = new Set(
 		[...operator, ...page].flatMap((entry) => {
 			const host = entry.toLowerCase();

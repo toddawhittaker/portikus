@@ -12,6 +12,7 @@ import {
 	createStudent,
 	expectConnected,
 	newTerminal,
+	printLines,
 	query,
 	seedFile,
 	terminalIds,
@@ -86,18 +87,6 @@ async function waitForAttachments(terminalId: string, count: number): Promise<vo
 			return ((await response.json()) as { attachments: number }).attachments;
 		})
 		.toBeGreaterThanOrEqual(count);
-}
-
-async function printLines(terminalId: string, lines: string[]): Promise<void> {
-	const response = await fetch(
-		`${FAKE_AGENT_URL}/__test/terminals/${terminalId}/output`,
-		{
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ lines }),
-		},
-	);
-	if (!response.ok) throw new Error(`could not print lines: ${response.status}`);
 }
 
 async function startLiveHelp(

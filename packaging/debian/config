@@ -152,9 +152,15 @@ root_free_gib() {
 	df -B1G --output=avail / 2>/dev/null | tail -n 1 | tr -d ' '
 }
 
-# The most a storage file may take: leave 10 GiB or a tenth, whichever is more.
+# The most a storage file may take: leave 10 GiB or a tenth, whichever is
+# more, counting the space a file from an earlier run already holds, since
+# setup grows it in place (infra/ansible/roles/lvm/tasks/file.yml).
 max_file_gib() {
+	img=/var/lib/portikus-storage/workspace-data.img
 	free=$(root_free_gib)
+	existing=0
+	[ -f "$img" ] && existing=$(($(stat -c %b "$img") * $(stat -c %B "$img") / 1073741824))
+	free=$((${free:-0} + existing))
 	spare=$((free / 10))
 	[ "$spare" -ge 10 ] || spare=10
 	echo $((free - spare))

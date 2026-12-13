@@ -1,58 +1,29 @@
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
 import { recordNotification } from "@portikus/db";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
-import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { buildTestServer, PUBLIC_URL } from "../testing/test-support.js";
+import { dbDescribe } from "@portikus/db/testing";
+import { expect, test } from "vitest";
+import { PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 // SPEC.md sections 8.5 and 24.1: notification bodies are strict, and the form
 // parser refuses what the JSON parser refuses.
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let app: FastifyInstance;
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		redirectUris: [`${PUBLIC_URL}/auth/callback`],
-	});
-});
-
-afterAll(async () => {
-	await testDb.close();
-	await mock.close();
-});
-
-beforeEach(async () => {
-	await testDb.truncate();
-	app = buildTestServer(testDb.db, mock.issuer);
-	await app.ready();
-	return async () => {
-		await app.close();
-	};
-});
+const world = useApiWorld();
 
 async function signIn(name: string): Promise<CookieJar> {
 	const jar = new CookieJar();
-	await loginAs(app, name, jar);
+	await loginAs(world.app, name, jar);
 	return jar;
 }
 
 async function userId(name: string): Promise<string> {
-	const rows = await testDb.db.selectFrom("users").select(["id", "email"]).execute();
+	const rows = await world.db.selectFrom("users").select(["id", "email"]).execute();
 	const row = rows.find((r) => r.email?.startsWith(name));
 	if (!row) throw new Error(`no user ${name}`);
 	return row.id;
 }
 
 async function count(): Promise<number> {
-	const rows = await testDb.db.selectFrom("notifications").select("id").execute();
+	const rows = await world.db.selectFrom("notifications").select("id").execute();
 	return rows.length;
 }
 
@@ -62,7 +33,7 @@ function send(
 	url: string,
 	body: { json?: unknown; raw?: string; type?: string } = {},
 ) {
-	return app.inject({
+	return world.app.inject({
 		method,
 		url,
 		headers: {
@@ -117,7 +88,7 @@ dbDescribe("notification request bodies are strict", () => {
 			json: { tone: "success", title: "Saved", body: "All done" },
 		});
 		expect(res.statusCode).toBe(201);
-		const rows = await testDb.db.selectFrom("notifications").selectAll().execute();
+		const rows = await world.db.selectFrom("notifications").selectAll().execute();
 		expect(rows).toHaveLength(1);
 		expect(rows[0]?.user_id).toBe(await userId("alice"));
 		expect(rows[0]?.kept).toBe(false);
@@ -125,7 +96,7 @@ dbDescribe("notification request bodies are strict", () => {
 
 	test("patch refuses an unknown field and changes nothing", async () => {
 		const jar = await signIn("alice");
-		const row = await recordNotification(testDb.db, await userId("alice"), {
+		const row = await recordNotification(world.db, await userId("alice"), {
 			tone: "neutral",
 			title: "One",
 			body: "",
@@ -134,7 +105,7 @@ dbDescribe("notification request bodies are strict", () => {
 			json: { read: true, userId: "someone-else" },
 		});
 		expect(res.statusCode).toBe(400);
-		const after = await testDb.db
+		const after = await world.db
 			.selectFrom("notifications")
 			.select("read_at")
 			.where("id", "=", row.id)
@@ -145,7 +116,7 @@ dbDescribe("notification request bodies are strict", () => {
 	test("read-all and clear accept an empty body or {} and nothing else", async () => {
 		const jar = await signIn("alice");
 		const me = await userId("alice");
-		await recordNotification(testDb.db, me, {
+		await recordNotification(world.db, me, {
 			tone: "neutral",
 			title: "One",
 			body: "",
@@ -162,7 +133,7 @@ dbDescribe("notification request bodies are strict", () => {
 				raw: '{"__proto__":{"user_id":"x"}}',
 			});
 			expect(reserved.statusCode, `${method} ${url} reserved`).toBe(400);
-			const row = await testDb.db
+			const row = await world.db
 				.selectFrom("notifications")
 				.select("read_at")
 				.executeTakeFirst();
@@ -192,7 +163,7 @@ dbDescribe("the form-body parser applies the reserved-key policy", () => {
 		});
 		expect(res.statusCode).toBe(400);
 		// The session was not ended.
-		expect(await testDb.db.selectFrom("sessions").select("id").execute()).toHaveLength(
+		expect(await world.db.selectFrom("sessions").select("id").execute()).toHaveLength(
 			1,
 		);
 	});

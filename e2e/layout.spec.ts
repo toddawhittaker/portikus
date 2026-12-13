@@ -912,6 +912,39 @@ test.describe("work area layout", () => {
 		await expect(tab("b.ts")).toHaveAttribute("data-state", "active");
 	});
 
+	test("closing a terminal after a reload selects its left neighbour", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		const { projectId } = await openProjectWithTerminal(
+			page,
+			student.workspaceId,
+			"Restored close",
+		);
+		for (const count of [2, 3]) {
+			await newTerminal(page);
+			await expect
+				.poll(async () => (await terminalIds(student.workspaceId, projectId)).length)
+				.toBe(count);
+		}
+		const [, second, third] = await terminalIds(student.workspaceId, projectId);
+		const tab = (id: string | undefined) => page.getByTestId(`tab-${id}`);
+		await tab(third).click();
+		await expect(tab(third)).toHaveAttribute("data-state", "active");
+		await waitForSavedLeaf(projectId, third as string);
+
+		// After a reload only the selected tab is remembered, so the neighbour
+		// rule decides, as it does for a tab closed with nothing selected before.
+		await page.reload();
+		await expect(tab(third)).toHaveAttribute("data-state", "active", {
+			timeout: 15_000,
+		});
+		await page.getByTestId(`tab-${third}-close`).click();
+		await expect(page.getByTestId("work-tabs").getByRole("tab")).toHaveCount(2);
+		await expect(tab(second)).toHaveAttribute("data-state", "active");
+	});
+
 	test("switching projects never flashes the empty work area", async ({
 		page,
 		context,

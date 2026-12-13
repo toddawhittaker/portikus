@@ -13,6 +13,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { createQueryClient } from "../../api/queryClient.js";
 import { editorSettingsKey } from "../../editor/settingsQueries.js";
 import { enableWebglRenderer } from "../../terminal/webglRenderer.js";
+import { FakeWebSocket } from "../../test-socket.js";
 import {
 	HelperTerminal,
 	type HelperTerminalProps,
@@ -44,35 +45,16 @@ vi.mock("@xterm/xterm", async () => {
 
 const PATH = "/courses/c1/live-help/s1/terminals/t1/ws";
 
-const sockets: FakeWebSocket[] = [];
-
-class FakeWebSocket {
-	static readonly OPEN = 1;
-	readonly url: string;
-	readyState = FakeWebSocket.OPEN;
-	binaryType = "blob";
-	sent: string[] = [];
-	closed = false;
-	onopen: (() => void) | null = null;
-	onmessage: ((event: { data: unknown }) => void) | null = null;
-	onclose: ((event: { code: number }) => void) | null = null;
-	constructor(url: string) {
-		this.url = url;
-		sockets.push(this);
-	}
-	send(data: string) {
-		this.sent.push(data);
-	}
-	close() {
-		this.closed = true;
-	}
+/** Open from the start, as a terminal socket the page has already reached. */
+class OpenSocket extends FakeWebSocket {
+	override readyState = FakeWebSocket.OPEN;
 }
 
 afterEach(() => {
 	opened.options.length = 0;
 	cleanup();
 	vi.clearAllMocks();
-	sockets.length = 0;
+	FakeWebSocket.reset();
 	vi.unstubAllGlobals();
 	vi.useRealTimers();
 });
@@ -97,7 +79,7 @@ function stubBrowserApis() {
 			disconnect() {}
 		},
 	);
-	vi.stubGlobal("WebSocket", FakeWebSocket);
+	vi.stubGlobal("WebSocket", OpenSocket);
 }
 
 function renderTerminal(overrides: Partial<HelperTerminalProps> = {}) {
@@ -120,7 +102,7 @@ function renderTerminal(overrides: Partial<HelperTerminalProps> = {}) {
 			<HelperTerminal {...props} />
 		</QueryClientProvider>,
 	);
-	const socket = sockets.at(-1);
+	const socket = FakeWebSocket.all.at(-1);
 	if (!socket) throw new Error("no socket opened");
 	/** Render again with some props changed, as the page does. */
 	function update(changes: Partial<HelperTerminalProps>) {
@@ -205,14 +187,14 @@ test("a mode change, an end and the student leaving each stop the socket and tel
 	] as const) {
 		vi.useFakeTimers();
 		const { socket, props } = renderTerminal();
-		const count = sockets.length;
+		const count = FakeWebSocket.all.length;
 		act(() => socket.onclose?.({ code }));
 		expect(props.onClosed).toHaveBeenCalledWith(action);
 		act(() => {
 			vi.advanceTimersByTime(60_000);
 		});
 		// No retry of its own: the page decides when to attach again.
-		expect(sockets).toHaveLength(count);
+		expect(FakeWebSocket.all).toHaveLength(count);
 		cleanup();
 		vi.useRealTimers();
 	}
@@ -221,7 +203,7 @@ test("a mode change, an end and the student leaving each stop the socket and tel
 test("another tab taking the terminal over says so and never reattaches on its own", () => {
 	vi.useFakeTimers();
 	const { socket, props } = renderTerminal();
-	const count = sockets.length;
+	const count = FakeWebSocket.all.length;
 	act(() => socket.onclose?.({ code: CloseCode.LIVE_HELP_REPLACED }));
 	expect(screen.getByRole("status").textContent).toBe(
 		"This terminal was opened in another tab.",
@@ -230,7 +212,7 @@ test("another tab taking the terminal over says so and never reattaches on its o
 	act(() => {
 		vi.advanceTimersByTime(60_000);
 	});
-	expect(sockets).toHaveLength(count);
+	expect(FakeWebSocket.all).toHaveLength(count);
 	fireEvent.click(screen.getByRole("button", { name: "Open here" }));
 	expect(props.onRetry).toHaveBeenCalledTimes(1);
 });
@@ -243,7 +225,7 @@ test("any other close is retried as an ordinary drop", () => {
 	act(() => {
 		vi.advanceTimersByTime(3_000);
 	});
-	expect(sockets).toHaveLength(2);
+	expect(FakeWebSocket.all).toHaveLength(2);
 });
 
 test("helperCloseAction maps only the live help close codes", () => {
@@ -350,18 +332,18 @@ test("a mode change opens one new socket under the same terminal and keeps the k
 	const { view, update, socket } = renderTerminal({ typing: false });
 	const textarea = textareaOf(view);
 	textarea.focus();
-	const count = sockets.length;
+	const count = FakeWebSocket.all.length;
 
 	update({ typing: true });
 
-	expect(sockets).toHaveLength(count + 1);
+	expect(FakeWebSocket.all).toHaveLength(count + 1);
 	expect(socket.closed).toBe(true);
 	expect(textareaOf(view)).toBe(textarea);
 	expect(document.activeElement).toBe(textarea);
 	expect(view.getByTestId("helper-terminal").dataset.mode).toBe("type");
 
 	// The new socket takes what is typed; the old one never does.
-	const next = sockets.at(-1);
+	const next = FakeWebSocket.all.at(-1);
 	if (!next) throw new Error("no new socket");
 	paste(view, "ls");
 	expect(inputsSent(next).join("")).toContain("ls");
@@ -369,8 +351,8 @@ test("a mode change opens one new socket under the same terminal and keeps the k
 
 	// Back to view mode: one more socket, and input stops again.
 	update({ typing: false });
-	expect(sockets).toHaveLength(count + 2);
-	const last = sockets.at(-1);
+	expect(FakeWebSocket.all).toHaveLength(count + 2);
+	const last = FakeWebSocket.all.at(-1);
 	if (!last) throw new Error("no socket");
 	paste(view, "pwd");
 	expect(inputsSent(last)).toEqual([]);
@@ -379,9 +361,9 @@ test("a mode change opens one new socket under the same terminal and keeps the k
 
 test("a render with nothing changed opens no new socket", () => {
 	const { update } = renderTerminal();
-	const count = sockets.length;
+	const count = FakeWebSocket.all.length;
 	update({ name: "Terminal 1" });
-	expect(sockets).toHaveLength(count);
+	expect(FakeWebSocket.all).toHaveLength(count);
 });
 
 test("in view mode Tab is left to the browser, so focus moves on", () => {
@@ -428,9 +410,9 @@ test("Reconnect puts the keyboard back in the terminal and the next attach reuse
 	const textarea = textareaOf(view);
 	expect(document.activeElement).toBe(textarea);
 
-	const count = sockets.length;
+	const count = FakeWebSocket.all.length;
 	update({ attach: 1 });
-	expect(sockets).toHaveLength(count + 1);
+	expect(FakeWebSocket.all).toHaveLength(count + 1);
 	expect(textareaOf(view)).toBe(textarea);
 	expect(document.activeElement).toBe(textarea);
 	expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();

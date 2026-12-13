@@ -5,7 +5,7 @@ import {
 	slugify,
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
-import type { FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from "fastify";
 import type { Kysely } from "kysely";
 import { AgentCallError, type AgentClient } from "../agent-client.js";
 import { sendError } from "../http.js";
@@ -131,6 +131,41 @@ export async function planProject(
 	return { agent, slug, url, input };
 }
 
+async function slugHasRow(
+	trx: Kysely<Database>,
+	workspaceId: string,
+	slug: string,
+): Promise<boolean> {
+	const row = await trx
+		.selectFrom("projects")
+		.select("id")
+		.where("workspace_id", "=", workspaceId)
+		.where("slug", "=", slug)
+		.executeTakeFirst();
+	return row !== undefined;
+}
+
+async function removeRefusedFolder(
+	agent: AgentClient,
+	directoryId: string | undefined,
+	slug: string,
+	workspaceId: string,
+	log: FastifyBaseLogger,
+): Promise<void> {
+	await agent
+		.forDirectory(directoryId ?? null)
+		.deleteProject(slug)
+		.catch((error: unknown) => {
+			log.error(
+				{
+					workspaceId,
+					code: error instanceof AgentCallError ? error.code : "INTERNAL",
+				},
+				"folder of a project the budget refused could not be removed",
+			);
+		});
+}
+
 /**
  * The slow half of a create: the agent makes the directory, which it
  * refuses when one is already there so nothing is overwritten, then the row
@@ -142,6 +177,7 @@ async function makeProject(
 	workspaceId: string,
 	reply: FastifyReply,
 	plan: ProjectPlan,
+	log: FastifyBaseLogger,
 ): Promise<{ row: ProjectRow; isGitRepo: boolean } | null> {
 	const { input, slug, url } = plan;
 	const created = await createFolder(plan.agent, reply, {
@@ -153,7 +189,22 @@ async function makeProject(
 	if (!created) return null;
 
 	const row = await db.transaction().execute(async (trx) => {
-		if ((await lockedProjectRoom(trx, workspaceId)) <= 0) return null;
+		if ((await lockedProjectRoom(trx, workspaceId)) <= 0) {
+			// A create racing this one took the last place after the early
+			// check; the folder just made must not stay on disk without a row
+			// (SPEC.md §24.2). Discovery takes the same lock, so a row it wrote
+			// for this folder is seen here and the folder is then left alone.
+			if (!(await slugHasRow(trx, workspaceId, slug))) {
+				await removeRefusedFolder(
+					plan.agent,
+					created.directoryId,
+					slug,
+					workspaceId,
+					log,
+				);
+			}
+			return null;
+		}
 		return await trx
 			.insertInto("projects")
 			.values({
@@ -204,7 +255,13 @@ export function replyWithBackgroundCreate(
 	);
 	if (!claimed) return reply;
 	const operation = claimed.start(async (background) => {
-		const created = await makeProject(db, scope.workspaceId, background, plan);
+		const created = await makeProject(
+			db,
+			scope.workspaceId,
+			background,
+			plan,
+			request.log,
+		);
 		if (!created) return null;
 		await afterCreate();
 		return toProject(created.row, created.isGitRepo, false);
@@ -230,7 +287,7 @@ export async function createProject(
 	const slow = isSlowCreate(input);
 	if (slow && !claimLongOperation(scope.workspaceId, reply)) return null;
 	try {
-		return await makeProject(db, scope.workspaceId, reply, plan);
+		return await makeProject(db, scope.workspaceId, reply, plan, reply.log);
 	} finally {
 		if (slow) releaseLongOperation(scope.workspaceId);
 	}
