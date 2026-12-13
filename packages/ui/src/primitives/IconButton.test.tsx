@@ -62,6 +62,31 @@ describe("IconButton", () => {
 		expect(button.getAttribute("aria-describedby")).not.toBeNull();
 	});
 
+	it("keeps its resting colours on hover while aria-disabled, and changes them otherwise", () => {
+		render(
+			<>
+				<IconButton icon="more" label="Off" aria-disabled="true" />
+				<IconButton
+					icon="more"
+					label="Off secondary"
+					variant="secondary"
+					aria-disabled="true"
+				/>
+				<IconButton icon="more" label="On" />
+			</>,
+		);
+		const off = screen.getByRole("button", { name: "Off" }).className;
+		expect(off).toContain("aria-disabled:hover:bg-transparent");
+		expect(off).toContain("aria-disabled:hover:text-ink-muted");
+		expect(screen.getByRole("button", { name: "Off secondary" }).className).toContain(
+			"aria-disabled:hover:bg-surface-raised",
+		);
+		// The enabled hover fill is still there for every button.
+		expect(screen.getByRole("button", { name: "On" }).className).toContain(
+			"hover:bg-surface-hover",
+		);
+	});
+
 	it("a decorative tooltip leaves the description blank", async () => {
 		render(
 			<IconButton
