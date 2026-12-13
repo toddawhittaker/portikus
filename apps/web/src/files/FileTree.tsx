@@ -21,10 +21,8 @@ import {
 } from "@portikus/ui";
 import { type Ref, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLayout, useLayoutStore } from "../layout/store.js";
-import { filePaths } from "../layout/tree.js";
 import { useTerminals } from "../terminal/useTerminals.js";
 import { openedFilesText, openTreeFiles, paneName } from "../work/moveInto.js";
-import { DeleteFileConfirm } from "./DeleteFileConfirm.js";
 import { ExtractProgress } from "./ExtractProgress.js";
 import {
 	downloadErrorToast,
@@ -38,17 +36,8 @@ import "./files.css";
 import { useStore } from "zustand";
 import { ChangesList } from "./ChangesList.js";
 import { decorations as buildDecorations, NO_DECORATIONS } from "./gitStatus.js";
-import { MoveDialog } from "./MoveDialog.js";
-import { NameDialog } from "./NameDialog.js";
 import { useWatchLimited } from "./ProjectEvents.js";
-import {
-	baseName,
-	displayName,
-	isDescendant,
-	joinPath,
-	parentOf,
-	visibleEntries,
-} from "./paths.js";
+import { baseName, displayName, visibleEntries } from "./paths.js";
 import {
 	directoryDownloadUrl,
 	downloadCheckUrl,
@@ -61,13 +50,14 @@ import {
 } from "./queries.js";
 import { useMoveAskingToReplace } from "./ReplaceFileConfirm.js";
 import { createRowStateStore } from "./rowState.js";
-import { EMPTY_SELECTION, type FileNode } from "./selection.js";
+import type { FileNode } from "./selection.js";
 import { openAgentSession, sessionReviewLabel } from "./sessionReview.js";
 import { useExpanded, useFileViewStore, useShowHidden } from "./store.js";
 import { CreateMenuItems, RootDropZone, TreeListing } from "./TreeRows.js";
 import { type TreeApi, TreeContext } from "./treeApi.js";
 import { useAnnouncement } from "./useAnnouncement.js";
 import { useGitStatus } from "./useGitStatus.js";
+import { useTreeDialogs } from "./useTreeDialogs.js";
 import { useTreeDragAndDrop } from "./useTreeDragAndDrop.js";
 import { useTreeSelection } from "./useTreeSelection.js";
 import { useUpload } from "./useUpload.js";
@@ -143,7 +133,7 @@ export function FileTreePane({
 	const toggleExpanded = useFileViewStore((state) => state.toggleExpanded);
 	const setExpandedIn = useFileViewStore((state) => state.setExpanded);
 	const toggleShowHidden = useFileViewStore((state) => state.toggleShowHidden);
-	const pruneExpanded = useFileViewStore((state) => state.pruneExpanded);
+	const _pruneExpanded = useFileViewStore((state) => state.pruneExpanded);
 	const rewriteExpanded = useFileViewStore((state) => state.rewriteExpanded);
 	const layoutStore = useLayoutStore(project.id);
 	const openFileTab = useLayout(layoutStore, (state) => state.openFile);
@@ -170,45 +160,16 @@ export function FileTreePane({
 	const { setFocusedPath, setSelection } = rowState.getState();
 	const [menuPath, setMenuPath] = useState<string | null>(null);
 	const [announcement, announce] = useAnnouncement();
-	const [dialog, setDialog] = useState<
-		| { kind: "none" }
-		| { kind: "new"; dir: string; type: "file" | "dir" }
-		| { kind: "rename"; node: FileNode }
-		| { kind: "delete"; nodes: FileNode[] }
-		| { kind: "move"; nodes: FileNode[] }
-	>({ kind: "none" });
 	// The mutations object is new on every render, so the handlers read it
 	// through a ref and stay stable themselves.
 	const mutationsRef = useRef<FileMutations>(mutations);
 	mutationsRef.current = mutations;
-
-	/** Take a finished node out of an open delete or move dialog. */
-	function dropFromDialog(path: string) {
-		setDialog((current) =>
-			current.kind === "delete" || current.kind === "move"
-				? { ...current, nodes: current.nodes.filter((node) => node.path !== path) }
-				: current,
-		);
-	}
 
 	const fail = useCallback(
 		(error: unknown) => {
 			toast.show(fileErrorToast(error));
 		},
 		[toast],
-	);
-
-	/** A deleted file or folder closes the panes of everything in it, in splits too. */
-	const afterRemove = useCallback(
-		(path: string) => {
-			pruneExpanded(project.id, path);
-			const state = layoutStore.getState();
-			const open = state.layout.tabs.flatMap((tab) => filePaths(tab.root));
-			for (const file of open) {
-				if (file === path || isDescendant(file, path)) state.closeFile(file);
-			}
-		},
-		[layoutStore, project.id, pruneExpanded],
 	);
 
 	/** A file moved from here keeps its tab and its unsaved text (SPEC.md §11.2). */
@@ -280,6 +241,19 @@ export function FileTreePane({
 		mutations.move.mutateAsync,
 	);
 
+	const { newIn, rename, move, remove, dialogs } = useTreeDialogs({
+		workspaceId,
+		project,
+		layoutStore,
+		mutations,
+		showHidden,
+		moveAsking,
+		afterMove,
+		fail,
+		setSelection,
+		targetsFor,
+	});
+
 	const { uploadDrag, startMove, endMove, paneHandlers } = useTreeDragAndDrop({
 		rowState,
 		moveFile: moveAsking,
@@ -346,10 +320,10 @@ export function FileTreePane({
 			setOpen: (path, open) => setExpandedIn(project.id, path, open),
 			openFile,
 			openFiles,
-			newIn: (dir, kind) => setDialog({ kind: "new", dir, type: kind }),
-			rename: (node) => setDialog({ kind: "rename", node }),
-			move: (node) => setDialog({ kind: "move", nodes: targetsFor(node) }),
-			remove: (node) => setDialog({ kind: "delete", nodes: targetsFor(node) }),
+			newIn,
+			rename,
+			move,
+			remove,
 			uploadInto,
 			pickUpload,
 			rowState,
@@ -380,6 +354,10 @@ export function FileTreePane({
 			setExpandedIn,
 			openFile,
 			openFiles,
+			newIn,
+			rename,
+			move,
+			remove,
 			uploadInto,
 			pickUpload,
 			rowState,
@@ -542,109 +520,8 @@ export function FileTreePane({
 					{...uploadInputProps}
 				/>
 
-				{dialog.kind === "new" && (
-					<NameDialog
-						title={dialog.type === "file" ? "New file" : "New folder"}
-						description={
-							dialog.dir === "" ? "In the project root." : `In ${dialog.dir}.`
-						}
-						label="Name"
-						confirmLabel="Create"
-						pending={mutations.pending}
-						onClose={() => setDialog({ kind: "none" })}
-						onSubmit={(name) => {
-							const path = joinPath(dialog.dir, name);
-							const run =
-								dialog.type === "file"
-									? mutations.createFile.mutateAsync(path)
-									: mutations.createDirectory.mutateAsync(path);
-							void run
-								.then(() => {
-									if (dialog.dir !== "") api.setOpen(dialog.dir, true);
-									setDialog({ kind: "none" });
-								})
-								.catch(fail);
-						}}
-					/>
-				)}
-				{dialog.kind === "rename" && (
-					<NameDialog
-						title={`Rename ${displayName(dialog.node.name)}`}
-						label="New name"
-						confirmLabel="Rename"
-						initial={dialog.node.name}
-						pending={mutations.pending}
-						onClose={() => setDialog({ kind: "none" })}
-						onSubmit={(name) => {
-							const from = dialog.node.path;
-							const to = joinPath(parentOf(from), name);
-							void moveAsking(from, to, dialog.node.isDir)
-								.then((moved) => {
-									if (!moved) return;
-									afterMove(from, to);
-									setDialog({ kind: "none" });
-								})
-								.catch(fail);
-						}}
-					/>
-				)}
-				{dialog.kind === "move" && (
-					<MoveDialog
-						workspaceId={workspaceId}
-						projectId={project.id}
-						slug={project.slug}
-						nodes={dialog.nodes}
-						showHidden={showHidden}
-						pending={mutations.pending}
-						onClose={() => setDialog({ kind: "none" })}
-						onMove={(destination) => {
-							// One at a time, so a failure stops the rest and is reported once.
-							// A node that went leaves the dialog, so confirming again tries the rest.
-							void (async () => {
-								try {
-									for (const node of dialog.nodes) {
-										const to = joinPath(destination, node.name);
-										if (await moveAsking(node.path, to, node.isDir)) {
-											afterMove(node.path, to);
-											dropFromDialog(node.path);
-										}
-									}
-									if (destination !== "") api.setOpen(destination, true);
-									setSelection(EMPTY_SELECTION);
-									setDialog({ kind: "none" });
-								} catch (error) {
-									fail(error);
-								}
-							})();
-						}}
-					/>
-				)}
+				{dialogs}
 				{replaceConfirm}
-				{dialog.kind === "delete" && (
-					<DeleteFileConfirm
-						nodes={dialog.nodes}
-						pending={mutations.pending}
-						onClose={() => setDialog({ kind: "none" })}
-						onConfirm={() => {
-							const paths = dialog.nodes.map((node) => node.path);
-							// One at a time, so a failure stops the rest and is reported once.
-							// A node that went leaves the dialog, so confirming again tries the rest.
-							void (async () => {
-								try {
-									for (const path of paths) {
-										await mutations.remove.mutateAsync(path);
-										afterRemove(path);
-										dropFromDialog(path);
-									}
-									setSelection(EMPTY_SELECTION);
-									setDialog({ kind: "none" });
-								} catch (error) {
-									fail(error);
-								}
-							})();
-						}}
-					/>
-				)}
 			</aside>
 		</TreeContext.Provider>
 	);
