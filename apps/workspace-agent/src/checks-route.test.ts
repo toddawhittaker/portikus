@@ -161,6 +161,16 @@ test("reading the checks of a project that does not exist is a 404", async () =>
 	expect(response.json().error.code).toBe("PROJECT_NOT_FOUND");
 });
 
+test("a plain file under ~/projects has no checks and cannot run one", async () => {
+	await writeFile(join(homeDir, "projects", "plain"), "not a folder");
+	const read = await call("GET", "/projects/plain/checks");
+	expect(read.statusCode).toBe(404);
+	expect(read.json().error.code).toBe("PROJECT_NOT_FOUND");
+	const run = await call("POST", "/projects/plain/checks/tests/runs");
+	expect(run.statusCode).toBe(404);
+	expect(run.json().error.code).toBe("PROJECT_NOT_FOUND");
+});
+
 test("a command that succeeds passes and one that fails carries its exit code", async () => {
 	await writeChecks(JSON.stringify(CHECKS));
 	const started = await call("POST", `/projects/${SLUG}/checks/tests/runs`);

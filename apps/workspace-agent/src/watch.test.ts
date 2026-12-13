@@ -226,6 +226,14 @@ test("a missing project is rejected", async () => {
 	);
 });
 
+test("a plain file under ~/projects is not a project", async () => {
+	await mkdir(join(homeDir, "projects"), { recursive: true });
+	await writeFile(join(homeDir, "projects", "plain"), "not a folder");
+	await expect(watchers.subscribe(homeDir, "plain", () => {})).rejects.toMatchObject({
+		code: "PROJECT_NOT_FOUND",
+	});
+});
+
 test("changes through a symlink that leaves the project produce nothing", async () => {
 	const outside = join(homeDir, "outside");
 	await mkdir(outside, { recursive: true });

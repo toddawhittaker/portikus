@@ -30,7 +30,7 @@ import { type Hold, holdWhileBackedUp } from "./backpressure.js";
 import { type BoundedRead, readBounded } from "./bounded-read.js";
 import { AgentFailure, isMissing, sendError } from "./errors.js";
 import { killProcessTree, readStartTime } from "./process-tree.js";
-import { resolveProject } from "./projects.js";
+import { projectPath } from "./projects.js";
 import { studentEnv } from "./student-env.js";
 
 /** Close code for a socket asking about a run that does not exist. */
@@ -378,16 +378,10 @@ export async function readChecksFile(
 	homeDir: string,
 	slug: string,
 ): Promise<{ checks: CheckDefinition[]; error: string | null }> {
-	const project = await resolveProject(slug, homeDir);
-	if (!project.exists) {
-		throw new AgentFailure("PROJECT_NOT_FOUND", "no such project");
-	}
+	const path = await projectPath(slug, homeDir);
 	let read: BoundedRead;
 	try {
-		read = await readBounded(
-			join(project.path, CHECKS_FILE_PATH),
-			MAX_CHECKS_FILE_BYTES,
-		);
+		read = await readBounded(join(path, CHECKS_FILE_PATH), MAX_CHECKS_FILE_BYTES);
 	} catch (error) {
 		if (isMissing(error)) return { checks: [], error: null };
 		return { checks: [], error: `${CHECKS_FILE_PATH} could not be read.` };
@@ -495,14 +489,11 @@ export async function checksRoute(
 	instance.post("/projects/:slug/checks/:id/runs", async (request, reply) => {
 		const { slug, id } = request.params as { slug: string; id: string };
 		try {
-			const project = await resolveProject(slug, options.homeDir);
-			if (!project.exists) {
-				throw new AgentFailure("PROJECT_NOT_FOUND", "no such project");
-			}
+			const path = await projectPath(slug, options.homeDir);
 			const file = await readChecksFile(options.homeDir, slug);
 			const check = file.checks.find((candidate) => candidate.id === id);
 			if (!check) throw new AgentFailure("CHECK_NOT_FOUND", "no such check");
-			const run = runner.start({ slug, check, cwd: project.path });
+			const run = runner.start({ slug, check, cwd: path });
 			return reply.code(201).send(run);
 		} catch (error) {
 			return sendError(request, reply, error, "INTERNAL");

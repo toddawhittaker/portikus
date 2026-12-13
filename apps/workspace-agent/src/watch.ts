@@ -11,7 +11,7 @@ import { type FSWatcher, watch } from "chokidar";
 import type { FastifyBaseLogger } from "fastify";
 import { AgentFailure } from "./errors.js";
 import { isInside, relativeInside } from "./inside.js";
-import { resolveProject } from "./projects.js";
+import { projectPath } from "./projects.js";
 
 /**
  * A subscriber. `null` means the watcher has failed and will send nothing
@@ -129,16 +129,13 @@ export class ProjectWatchers {
 		listener: FsListener,
 		options: { hidden?: boolean } = {},
 	): Promise<() => void> {
-		const project = await resolveProject(slug, homeDir);
-		if (!project.exists) {
-			throw new AgentFailure("PROJECT_NOT_FOUND", "no such project");
-		}
-		const attached = [await this.attach(project.path, false, listener)];
+		const path = await projectPath(slug, homeDir);
+		const attached = [await this.attach(path, false, listener)];
 		if (options.hidden) {
 			// Best effort: without it the tree still updates, only not inside
 			// generated folders, which is how it behaves with hidden files off.
 			try {
-				attached.push(await this.attach(project.path, true, listener));
+				attached.push(await this.attach(path, true, listener));
 			} catch (error) {
 				this.log.info(
 					{ code: error instanceof AgentFailure ? error.code : "WATCH_LIMITED" },

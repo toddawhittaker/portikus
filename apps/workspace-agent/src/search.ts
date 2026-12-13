@@ -8,7 +8,7 @@ import {
 } from "@portikus/contracts";
 import { AgentFailure } from "./errors.js";
 import { relativeInside } from "./inside.js";
-import { resolveProject } from "./projects.js";
+import { projectPath } from "./projects.js";
 
 export interface SearchOptions {
 	hidden: boolean;
@@ -66,10 +66,7 @@ export async function searchProject(
 	query: string,
 	options: SearchOptions,
 ): Promise<SearchResponse> {
-	const project = await resolveProject(slug, homeDir);
-	if (!project.exists) {
-		throw new AgentFailure("PROJECT_NOT_FOUND", "no such project");
-	}
+	const path = await projectPath(slug, homeDir);
 	if (options.signal?.aborted) {
 		return { matches: [], truncated: false };
 	}
@@ -78,7 +75,7 @@ export async function searchProject(
 	if (options.hidden) {
 		args.push("-uu");
 	}
-	args.push("--", query, project.path);
+	args.push("--", query, path);
 
 	// One agent serves one workspace, so this counter is the per-workspace cap.
 	if (runningSearches >= MAX_RUNNING_SEARCHES) {
@@ -109,7 +106,7 @@ export async function searchProject(
 	const onAbort = () => stop();
 	options.signal?.addEventListener("abort", onAbort, { once: true });
 
-	const collector = new MatchCollector(project.path);
+	const collector = new MatchCollector(path);
 	const handle = (raw: string) => {
 		if (collector.accept(raw)) {
 			truncated = true;

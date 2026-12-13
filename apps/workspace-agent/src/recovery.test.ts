@@ -251,6 +251,13 @@ describe("making a point", () => {
 			createRecoveryPoint(paths, { slug: "nope", projectId, pointId: randomUUID() }),
 		).rejects.toMatchObject({ code: "PROJECT_NOT_FOUND" });
 	});
+
+	test("refuses a plain file under ~/projects", async () => {
+		await writeFile(join(paths.homeDir, "projects", "plain"), "not a folder");
+		await expect(
+			createRecoveryPoint(paths, { slug: "plain", projectId, pointId: randomUUID() }),
+		).rejects.toMatchObject({ code: "PROJECT_NOT_FOUND" });
+	});
 });
 
 describe("restoring a point", () => {
