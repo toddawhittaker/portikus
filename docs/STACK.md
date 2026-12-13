@@ -846,6 +846,8 @@ of its added or changed lines that the vitest coverage config measures are
 covered. It runs in the `unit` job on pull requests only, against the merge
 commit's first parent, and push runs skip it.
 
+`scripts/check-ui-drift.mjs`, which `pnpm lint` runs (section 14), keeps the unified chip, switch and type scale from drifting back: it fails on a font size off the type scale, in a stylesheet, an arbitrary Tailwind size or an inline `fontSize` style, on a returned `pk-tag` class and on a hand-made switch. `scripts/check-ui-drift.test.ts` pins each rule.
+
 ### Browser end-to-end tests
 
 Use **Playwright**.
@@ -914,6 +916,7 @@ If a framework/library requires ESLint-specific rules that materially improve sa
 
 - **Biome**, with its recommended rules plus cognitive complexity at a limit of 30 for product code (tests, e2e and the test fakes are exempt), and import rules: no import cycles (`noImportCycles`); no app or package importing an app; no server-side package (`db`, `auth`, `config`, `observability`) in `apps/web`; and test helpers (`testing` modules) imported only from tests (`noRestrictedImports` in the `biome.json` overrides). A relative import cannot reach into another package because each TypeScript project sets `rootDir`, so matching `@portikus/...` names covers the boundaries. Biome was chosen over dependency-cruiser because it needs no new dependency and runs in the same pass; dependency-cruiser cannot parse TypeScript 7 sources without adding `@swc/core` or a second TypeScript;
 - `scripts/check-comment-history.mjs`, a small in-repo check that code comments and test titles carry no project history (issue, epic, ruling references); it also prints a warning, never a failure, for a source file over 800 lines (tests, test scripts and `.d.ts` files are exempt);
+- `scripts/check-ui-drift.mjs`, a small in-repo check that fails when a stylesheet or component brings back a shape that was unified on purpose: the removed `pk-tag` chip class, a hand-made switch (`role="switch"` outside `Switch`, or a checkbox with `appearance: none`), or a font size off the type scale (a `font-size`, arbitrary Tailwind `text-[...]` size or inline `fontSize` style that is not a `--text-*` token, `inherit` or `em`); it scans `apps`, `packages` and `e2e`, and the design mockups under `design/` are left alone;
 - **Knip**, for unused files, exports and dependencies across the workspace — Biome cannot see across package boundaries;
 - **jscpd**, for copied blocks of 70 tokens and 8 lines or more; a deliberate copy carries an ignore comment with its reason.
 
