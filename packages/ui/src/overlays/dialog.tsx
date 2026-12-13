@@ -14,7 +14,6 @@ export interface DialogProps {
 	size?: "md" | "lg";
 	/** Extra classes on the dialog frame. */
 	className?: string;
-	onClose?: () => void;
 	role?: "dialog" | "alertdialog";
 	/** Test hook: set as `data-testid` on the dialog surface. */
 	testId?: string;
@@ -165,7 +164,6 @@ export function Dialog({
 	footer,
 	size,
 	className,
-	onClose,
 	role,
 	testId,
 	returnFocusTo,
@@ -210,13 +208,7 @@ export function Dialog({
 						)}
 					</div>
 					<RadixDialog.Close asChild>
-						<IconButton
-							icon="x"
-							label="Close"
-							size="sm"
-							className="ml-auto"
-							onClick={onClose}
-						/>
+						<IconButton icon="x" label="Close" size="sm" className="ml-auto" />
 					</RadixDialog.Close>
 				</div>
 				{/* Without a footer the body carries the bottom padding itself. */}
