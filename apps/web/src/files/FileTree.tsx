@@ -133,7 +133,6 @@ export function FileTreePane({
 	const toggleExpanded = useFileViewStore((state) => state.toggleExpanded);
 	const setExpandedIn = useFileViewStore((state) => state.setExpanded);
 	const toggleShowHidden = useFileViewStore((state) => state.toggleShowHidden);
-	const _pruneExpanded = useFileViewStore((state) => state.pruneExpanded);
 	const rewriteExpanded = useFileViewStore((state) => state.rewriteExpanded);
 	const layoutStore = useLayoutStore(project.id);
 	const openFileTab = useLayout(layoutStore, (state) => state.openFile);
