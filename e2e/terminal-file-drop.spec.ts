@@ -285,6 +285,55 @@ test.describe("file drop on a terminal", () => {
 		await waitForTerminalEcho(page, terminalId);
 		expect(await typedInto(terminalId)).not.toContain("notes.md");
 	});
+	test("keys typed while the split's new socket is still connecting arrive in order", async ({
+		page,
+		context,
+	}) => {
+		// Once `held` is set, a new terminal socket waits here until the test
+		// lets it connect, so the page's socket stays in its connecting state.
+		let held = false;
+		let heldSockets = 0;
+		let release: () => void = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await page.routeWebSocket(/\/terminals\/[^/]+\/ws/, async (socket) => {
+			if (held) {
+				heldSockets += 1;
+				await gate;
+			}
+			socket.connectToServer();
+		});
+		const student = await createStudent(context);
+		const { terminalId } = await setUp(page, student);
+		held = true;
+
+		await carryRow(page, "notes.md", await pointIn(page, terminalId, 0.9, 0.5));
+		await expect(page.getByTestId(`drop-zone-${terminalId}`)).toHaveAttribute(
+			"data-edge",
+			"right",
+		);
+		await page.mouse.up();
+		await expect(page.getByTestId("file-frame-notes.md")).toBeVisible({
+			timeout: 15_000,
+		});
+		await expect.poll(() => heldSockets).toBeGreaterThan(0);
+		const pane = page.locator(`[data-testid=terminal-pane-${terminalId}]`);
+		await expect(pane).not.toHaveAttribute("data-connected", "true");
+
+		const marker = `early-${crypto.randomUUID().slice(0, 8)}`;
+		await pane.locator(".xterm-screen").click();
+		await page.keyboard.type(`${marker}-a`);
+		await page.keyboard.insertText(`${marker}-b`);
+		await expect(pane).not.toHaveAttribute("data-connected", "true");
+		release();
+
+		await expectConnected(page, terminalId);
+		await expect
+			.poll(() => typedInto(terminalId), { timeout: 15_000 })
+			.toContain(`${marker}-a${marker}-b`);
+	});
+
 	test("a drop that only claims to be a tree drag types nothing", async ({
 		page,
 		context,
