@@ -30,9 +30,24 @@ dex_font_matches() {
     || { echo "Dex's theme font differs from packages/ui/src/fonts; copy it over"; return 1; }
 }
 
+# Every tracked or new file that is a shell script by name or by shebang,
+# and the scripts embedded in the workspace image. Ansible templates are
+# Jinja, not shell, until rendered.
+shell_scripts() {
+  find . \( -name node_modules -o -name dist -o -name .git -o -path ./.claude -o -path ./.cache \
+      -o -path ./apps/workspace-agent/scripts \) -prune \
+    -o -type f -not -name '*.j2' -print0 |
+    xargs -0 awk 'FNR == 1 { if (FILENAME ~ /\.sh$/ || /^#!.*[\/ ](ba)?sh$/) print FILENAME; nextfile }'
+}
+
 shellcheck_all() {
-  find . -name '*.sh' -not -path './node_modules/*' -not -path './dist/*' -not -path './.claude/*' -not -path './.cache/*' -print0 | xargs -0 shellcheck \
-    && shellcheck packaging/debian/config packaging/scripts/* packaging/bin/portikus packaging/incus/incus-check packaging/backup/backup-key infra/host/portikus-backup-export
+  local image_dir status
+  image_dir="$(mktemp -d)"
+  python3 -B infra/tests/image-scripts.py "$image_dir" || { rm -rf "$image_dir"; return 1; }
+  shell_scripts | tr '\n' '\0' | xargs -0 shellcheck && shellcheck --shell=sh "$image_dir"/*
+  status=$?
+  rm -rf "$image_dir"
+  return "$status"
 }
 
 run_group() {
