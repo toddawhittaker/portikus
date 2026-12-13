@@ -162,6 +162,11 @@ export function toWorkspace(
 /** The one setting a presence count reads. */
 export type PresenceConfig = Pick<ApiConfig, "PRESENCE_TTL_SECONDS">;
 
+/** The moment before which a connection no longer counts as present (SPEC.md §6.4). */
+function presenceCutoff(config: PresenceConfig): string {
+	return new Date(Date.now() - config.PRESENCE_TTL_SECONDS * 1000).toISOString();
+}
+
 /**
  * The workspace's connections seen within the presence TTL (SPEC.md §6.4):
  * the one statement of who is present. The caller adds the select, a count
@@ -174,9 +179,7 @@ export function presentConnections(
 	workspaceId: Expression<string | null>,
 	config: PresenceConfig,
 ) {
-	const cutoff = new Date(
-		Date.now() - config.PRESENCE_TTL_SECONDS * 1000,
-	).toISOString();
+	const cutoff = presenceCutoff(config);
 	return from
 		.selectFrom("workspace_connections")
 		.where("workspace_id", "=", workspaceId)
@@ -236,13 +239,13 @@ export async function findWorkspaceOwnedBy(
 /** Connections seen within the presence TTL, per workspace, in one query (SPEC.md §6.4). */
 export async function countActiveByWorkspace(
 	db: Kysely<Database>,
-	config: ApiConfig,
+	config: PresenceConfig,
 ): Promise<Map<string, number>> {
-	const cutoff = new Date(Date.now() - config.PRESENCE_TTL_SECONDS * 1000);
+	const cutoff = presenceCutoff(config);
 	const counts = await db
 		.selectFrom("workspace_connections")
 		.select(["workspace_id", sql<number>`count(*)::int`.as("count")])
-		.where("last_seen_at", ">", sql<Date>`${cutoff.toISOString()}::timestamptz`)
+		.where("last_seen_at", ">", sql<Date>`${cutoff}::timestamptz`)
 		.groupBy("workspace_id")
 		.execute();
 	return new Map(counts.map((row) => [row.workspace_id, row.count]));
