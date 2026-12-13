@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { createQueryClient } from "../api/queryClient.js";
 import { FileHeader, FilePane } from "./FilePane.js";
 
@@ -180,4 +180,33 @@ test("the actions menu offers the color scheme only when the pane shows the edit
 		"Color scheme",
 		"Reset pane sizes",
 	]);
+});
+
+test("Move into asks for its targets only when the menu opens, and moves the pane there", () => {
+	const moveTargets = vi.fn(() => [{ tabId: "tab-2", label: "Second" }]);
+	const onMoveInto = vi.fn();
+	render(
+		<FilePane
+			path="src/app.ts"
+			alone={false}
+			focused={false}
+			dropEdge={null}
+			moveTargets={moveTargets}
+			onFocus={() => {}}
+			onMoveToNewTab={() => {}}
+			onMoveInto={onMoveInto}
+			onResetSizes={() => {}}
+			onClose={() => {}}
+		>
+			<FileHeader path="src/app.ts" />
+		</FilePane>,
+	);
+	expect(moveTargets).not.toHaveBeenCalled();
+	fireEvent.pointerDown(screen.getByTestId("file-frame-actions-src/app.ts"), {
+		button: 0,
+		ctrlKey: false,
+	});
+	fireEvent.keyDown(screen.getByTestId("file-frame-move-into"), { key: "ArrowRight" });
+	fireEvent.click(screen.getByTestId("file-frame-move-into-tab-2"));
+	expect(onMoveInto).toHaveBeenCalledWith("file:src/app.ts", "tab-2");
 });
