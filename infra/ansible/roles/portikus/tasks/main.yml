@@ -27,83 +27,32 @@
 
 # ── Controller token (generated once) ────────────────────────────
 
-- name: Generate controller token
-  ansible.builtin.shell:
-    cmd: umask 077 && openssl rand -hex 32 > /etc/portikus/controller.token
-    creates: /etc/portikus/controller.token
-  no_log: true
-
-- name: Set controller token file permissions
-  ansible.builtin.file:
-    path: /etc/portikus/controller.token
-    owner: root
-    group: root
-    mode: "0600"
-
-- name: Read controller token
-  ansible.builtin.slurp:
-    src: /etc/portikus/controller.token
-  register: portikus_token_file
-  no_log: true
-
-- name: Set controller token fact
-  ansible.builtin.set_fact:
-    portikus_controller_token: "{{ portikus_token_file.content | b64decode | trim }}"
-  no_log: true
+- name: Generate the controller token
+  ansible.builtin.import_tasks: ../../generated_secret/tasks/main.yml
+  vars:
+    generated_secret_name: the controller token
+    generated_secret_path: /etc/portikus/controller.token
+    generated_secret_fact: portikus_controller_token
 
 # ── Session cookie secret (generated once) ───────────────────────
 # Generated on the VM rather than checked in, and never regenerated, so
 # existing sessions survive a re-run of this playbook.
 
-- name: Generate session cookie secret
-  ansible.builtin.shell:
-    cmd: umask 077 && openssl rand -hex 32 > /etc/portikus/session.secret
-    creates: /etc/portikus/session.secret
-  no_log: true
-
-- name: Set session secret file permissions
-  ansible.builtin.file:
-    path: /etc/portikus/session.secret
-    owner: root
-    group: root
-    mode: "0600"
-
-- name: Read session cookie secret
-  ansible.builtin.slurp:
-    src: /etc/portikus/session.secret
-  register: portikus_session_secret_file
-  no_log: true
-
-- name: Set session cookie secret fact
-  ansible.builtin.set_fact:
-    portikus_session_cookie_secret: "{{ portikus_session_secret_file.content | b64decode | trim }}"
-  no_log: true
+- name: Generate the session cookie secret
+  ansible.builtin.import_tasks: ../../generated_secret/tasks/main.yml
+  vars:
+    generated_secret_name: the session cookie secret
+    generated_secret_path: /etc/portikus/session.secret
+    generated_secret_fact: portikus_session_cookie_secret
 
 # Seals second factors (SPEC.md section 24.13). Never regenerated: backups
 # carry it and a restore puts it back, so a new server opens old factors.
 - name: Generate the second-factor key
-  ansible.builtin.shell:
-    cmd: umask 077 && openssl rand -hex 32 > /etc/portikus/second-factor.key
-    creates: /etc/portikus/second-factor.key
-  no_log: true
-
-- name: Set second-factor key file permissions
-  ansible.builtin.file:
-    path: /etc/portikus/second-factor.key
-    owner: root
-    group: root
-    mode: "0600"
-
-- name: Read the second-factor key
-  ansible.builtin.slurp:
-    src: /etc/portikus/second-factor.key
-  register: portikus_second_factor_key_file
-  no_log: true
-
-- name: Set second-factor key fact
-  ansible.builtin.set_fact:
-    portikus_second_factor_key: "{{ portikus_second_factor_key_file.content | b64decode | trim }}"
-  no_log: true
+  ansible.builtin.import_tasks: ../../generated_secret/tasks/main.yml
+  vars:
+    generated_secret_name: the second-factor key
+    generated_secret_path: /etc/portikus/second-factor.key
+    generated_secret_fact: portikus_second_factor_key
 
 # ── Identity provider ────────────────────────────────────────────
 

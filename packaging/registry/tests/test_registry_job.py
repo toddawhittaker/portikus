@@ -245,6 +245,7 @@ class AddressTest(unittest.TestCase):
         self.assertIn(f"registry_cache_gateway: {rj.GATEWAY}\n", role)
         self.assertIn(f"registry_cache_hub_port: {rj.CACHES['hub']['port']}\n", site)
         self.assertIn(f"registry_cache_ghcr_port: {rj.CACHES['ghcr']['port']}\n", site)
+        self.assertIn(f"    portikus_registry_jobs_dir: {rj.JOBS_DIR}\n", site)
 
 
 class ValidationTest(unittest.TestCase):

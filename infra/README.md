@@ -520,8 +520,9 @@ first run needs GitHub and the Go module proxy and takes a few minutes. A
 later run builds nothing unless the pin changed, and a failed build leaves
 the running binary in place. The build uses the Go release named by
 `dex_go_toolchain` (go1.27.5), not the oldest one Dex's `go.mod` allows,
-so its standard library is current; Caddy's build is pinned the same way
-with `caddy_go_toolchain`. Changing only a
+so its standard library is current, and CI's Dex build uses the same
+release; Caddy's build is pinned the same way with `caddy_go_toolchain`.
+Changing only a
 Go pin rebuilds that program, since setup records the toolchain beside the
 commit. Dex listens on `127.0.0.1:5556` and Caddy
 serves it at `https://<public-host>:<port>/dex`, which is also its issuer.

@@ -1,17 +1,8 @@
 ---
-- name: Restart portikus-api
-  ansible.builtin.systemd:
-    name: portikus-api
-    state: restarted
-
-# Handlers run in the order listed: the controller before the worker, whose
-# first sweep calls it.
+# Runs before the worker restart, which is in the registry_cache role, because
+# the worker's first sweep calls the controller. Restart portikus-api and
+# Restart portikus-worker are defined there, after the egress handlers.
 - name: Restart portikus-controller
   ansible.builtin.systemd:
     name: portikus-controller
-    state: restarted
-
-- name: Restart portikus-worker
-  ansible.builtin.systemd:
-    name: portikus-worker
     state: restarted

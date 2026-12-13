@@ -33,7 +33,7 @@ check_output "the thin pool status file is world-readable" "644" \
 # shellcheck disable=SC2016  # jq expressions, not shell
 check "the thin pool status file is under five minutes old and holds both figures" \
   ssh_cmd 'jq -e "(now - (.observedAt | fromdateiso8601)) < 300 and (.dataPercent | type) == \"number\" and (.metadataPercent | type) == \"number\"" /run/portikus-thinpool.json'
-net_limit=$(awk '$1 == "workspace_network_limit:" { gsub(/"/, "", $2); print $2; exit }' "${TESTS_DIR}/../ansible/site.yml")
+net_limit=$("${TESTS_DIR}/../scripts/site-var.sh" workspace_network_limit)
 for dir in ingress egress; do
   check_output "the workspace profile limits eth0 ${dir} to ${net_limit}" "$net_limit" \
     ssh_cmd "sudo -n incus profile device get workspace eth0 limits.${dir} --project portikus"

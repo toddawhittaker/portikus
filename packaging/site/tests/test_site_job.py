@@ -16,6 +16,7 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -28,6 +29,8 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+
+import yaml
 
 sys.dont_write_bytecode = True
 # The unit runs the job under UMask=0077; test under it too so no mode leans on the umask.
@@ -300,6 +303,33 @@ class ValueRules(unittest.TestCase):
         source = (REPO / "packages/contracts/src/site.ts").read_text()
         block = re.search(r"SITE_RESERVED_PORTS[^=]*=\s*\[([^\]]*)\]", source).group(1)
         self.assertEqual(tuple(int(p) for p in re.findall(r"\d+", block)), values.RESERVED_PORTS)
+
+    def test_reserved_ports_are_the_plays_own(self):
+        # Every port the play gives a platform service, from site.yml and the role
+        # defaults, plus PostgreSQL's, which the play leaves at its default.
+        not_local = {"portikus_backup_offsite_port", "egress_proxy_site_port"}
+        sources = [yaml.safe_load((REPO / "infra/ansible/site.yml").read_text())[0]["vars"]]
+        sources += [yaml.safe_load(path.read_text()) or {}
+                    for path in sorted((REPO / "infra/ansible/roles").glob("*/defaults/main.yml"))]
+        ports = {5432}
+        for variables in sources:
+            for name, value in variables.items():
+                if name in not_local:
+                    continue
+                if name.endswith("_port") and type(value) is int:
+                    ports.add(value)
+                elif name.endswith("_addr") and isinstance(value, str) and re.fullmatch(r"127\.0\.0\.1:\d+", value):
+                    ports.add(int(value.rsplit(":", 1)[1]))
+        self.assertEqual(sorted(ports), sorted(values.RESERVED_PORTS))
+
+    def test_limits_match_the_contract(self):
+        source = (REPO / "packages/contracts/src/site.ts").read_text()
+        source += (REPO / "packages/contracts/src/certificate.ts").read_text()
+        for name in ("MAX_PROXY_HOSTS", "MAX_ADMIN_LTI_PLATFORMS", "MAX_SERVICE_ORIGINS", "MAX_DEPLOYMENT_IDS",
+                     "MAX_GOOGLE_DOMAINS", "MAX_SERVICE_ACCOUNT_JSON"):
+            with self.subTest(name=name):
+                factors = re.search(rf"export const {name} = ([0-9 *]+);", source).group(1).split("*")
+                self.assertEqual(math.prod(int(f) for f in factors), getattr(values, name))
 
     def test_codes_match_the_contract(self):
         source = (REPO / "packages/contracts/src/site.ts").read_text()
