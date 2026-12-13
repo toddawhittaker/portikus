@@ -18,11 +18,14 @@ export const FATAL_CLOSE_CODES = new Set<number>([
 ]);
 
 /**
- * Input typed while the socket connects is kept, in order, up to this many
- * UTF-8 bytes; the input that would pass it, and all after it, is dropped
- * (SPEC.md §9.6).
+ * Input typed while the socket connects is sent as one frame when it opens,
+ * and that frame is kept to this many UTF-8 bytes of JSON; the input that
+ * would pass it, and all after it, is dropped (SPEC.md §9.6). The API holds
+ * at most 64 KiB and 256 frames of input until it reaches the agent, and
+ * closes the terminal past that (SPEC.md §24.1), so half of it is left for
+ * what is typed after this socket opens.
  */
-export const QUEUED_INPUT_MAX_BYTES = 64 * 1024;
+export const QUEUED_INPUT_MAX_FRAME_BYTES = 32 * 1024;
 
 type TerminalGoneFrame = { reason: TerminalGoneReason; at?: string };
 
@@ -83,29 +86,35 @@ export function openTerminalSocket(
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let backoffMs = RECONNECT_MS;
 	let attempts = 0;
-	let queued: string[] = [];
-	let queuedBytes = 0;
+	let queued = "";
+	let queueFull = false;
 	const encoder = new TextEncoder();
+	const frameBytes = (data: string) => encoder.encode(inputFrame(data)).length;
 
 	function queueInput(data: string) {
-		const size = encoder.encode(data).length;
-		if (queuedBytes + size > QUEUED_INPUT_MAX_BYTES) {
+		if (queueFull) return;
+		const next = queued + data;
+		if (frameBytes(next) > QUEUED_INPUT_MAX_FRAME_BYTES) {
 			// Later, shorter input must not land after a gap in what was typed.
-			queuedBytes = QUEUED_INPUT_MAX_BYTES;
+			queueFull = true;
 			return;
 		}
-		queued.push(data);
-		queuedBytes += size;
+		queued = next;
 	}
 
 	function dropQueue() {
-		queued = [];
-		queuedBytes = 0;
+		queued = "";
+		queueFull = false;
+	}
+
+	/** Stop for good: nothing queued can be sent any more. */
+	function halt() {
+		stopped = true;
+		dropQueue();
 	}
 
 	function giveUp() {
-		stopped = true;
-		dropQueue();
+		halt();
 		events.onLost();
 	}
 
@@ -120,7 +129,7 @@ export function openTerminalSocket(
 		next.onopen = () => {
 			backoffMs = RECONNECT_MS;
 			attempts = 0;
-			for (const data of queued) next.send(JSON.stringify({ type: "input", data }));
+			if (queued !== "") next.send(inputFrame(queued));
 			dropQueue();
 			events.onOpen();
 		};
@@ -136,7 +145,7 @@ export function openTerminalSocket(
 					}
 					return;
 				case "exit":
-					stopped = true;
+					halt();
 					events.onExit();
 					next.close();
 					return;
@@ -145,7 +154,7 @@ export function openTerminalSocket(
 						events.onError(frame.code);
 						return;
 					}
-					stopped = true;
+					halt();
 					events.onGone({ reason: frame.reason, at: frame.at });
 					next.close();
 					return;
@@ -171,17 +180,17 @@ export function openTerminalSocket(
 			events.onClose();
 			if (stopped) return;
 			if (event.code === CloseCode.SESSION_ENDED) {
-				stopped = true;
+				halt();
 				sessionEnded();
 				return;
 			}
 			if (events.onCloseCode?.(event.code)) {
-				stopped = true;
+				halt();
 				return;
 			}
 			if (event.code === CloseCode.TOO_MANY_SOCKETS) {
 				// Retrying would only be refused again until another socket closes.
-				stopped = true;
+				halt();
 				events.onTooMany();
 				return;
 			}
@@ -212,12 +221,15 @@ export function openTerminalSocket(
 			}
 		},
 		stop() {
-			stopped = true;
-			dropQueue();
+			halt();
 			if (retry !== undefined) clearTimeout(retry);
 			socket?.close();
 		},
 	};
+}
+
+function inputFrame(data: string): string {
+	return JSON.stringify({ type: "input", data });
 }
 
 function isInput(message: unknown): message is { type: "input"; data: string } {
