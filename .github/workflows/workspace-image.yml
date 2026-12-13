@@ -61,8 +61,9 @@ jobs:
         if: steps.version.outputs.build == 'true'
         id: distrobuilder
         run: |
-          COMMIT="$(sed -n 's/^ *image_builder_distrobuilder_commit: *"\([0-9a-f]\{40\}\)".*/\1/p' infra/ansible/site.yml)"
-          [[ -n "$COMMIT" ]] || { echo "distrobuilder commit not found in infra/ansible/site.yml" >&2; exit 1; }
+          set -euo pipefail
+          COMMIT="$(infra/scripts/site-var.sh image_builder_distrobuilder_commit)"
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "the distrobuilder commit in infra/ansible/site.yml is not a full commit id" >&2; exit 1; }
           echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
       - name: Install build dependencies
         if: steps.version.outputs.build == 'true'

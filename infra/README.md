@@ -519,12 +519,11 @@ builds it on the VM from the upstream commit pinned in `site.yml`
 first run needs GitHub and the Go module proxy and takes a few minutes. A
 later run builds nothing unless the pin changed, and a failed build leaves
 the running binary in place. The build uses the Go release named by
-`dex_go_toolchain` (go1.27.5), not the oldest one Dex's `go.mod` allows,
-so its standard library is current, and CI's Dex build uses the same
-release; Caddy's build is pinned the same way with `caddy_go_toolchain`.
-Changing only a
-Go pin rebuilds that program, since setup records the toolchain beside the
-commit. Dex listens on `127.0.0.1:5556` and Caddy
+`go_toolchain` in `site.yml` (go1.27.5), not the oldest one Dex's
+`go.mod` allows, so its standard library is current. Caddy's build and
+CI's Dex build use the same release. Changing only the Go pin rebuilds
+both programs, since setup records the toolchain beside each build.
+Dex listens on `127.0.0.1:5556` and Caddy
 serves it at `https://<public-host>:<port>/dex`, which is also its issuer.
 Before a password form post reaches Dex, its own or the LDAP connector's,
 Caddy asks the API's sign-in throttle, because Dex has no lockout of its

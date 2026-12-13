@@ -34,8 +34,7 @@ dex_font_matches() {
 # and the scripts embedded in the workspace image. Ansible templates are
 # Jinja, not shell, until rendered.
 shell_scripts() {
-  find . \( -name node_modules -o -name dist -o -name .git -o -path ./.claude -o -path ./.cache \
-      -o -path ./apps/workspace-agent/scripts \) -prune \
+  find . \( -name node_modules -o -name dist -o -name .git -o -path ./.claude -o -path ./.cache \) -prune \
     -o -type f -not -name '*.j2' -print0 |
     xargs -0 awk 'FNR == 1 { if (FILENAME ~ /\.sh$/ || /^#!.*[\/ ](ba)?sh$/) print FILENAME; nextfile }'
 }
