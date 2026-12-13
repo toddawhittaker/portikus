@@ -9,7 +9,6 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Kysely } from "kysely";
 import type { RawData } from "ws";
 import type { AgentClient } from "../agent-client.js";
-import { dropPresence, PRESENCE_INTERVAL_MS, touchPresence } from "./presence.js";
 import { startRelay } from "./socket-relay.js";
 
 /**
@@ -57,8 +56,6 @@ interface PipeOptions {
 	 * Live help uses it for a session that ended or changed mode elsewhere.
 	 */
 	stillAllowed?: () => Promise<{ code: number; reason: string } | null>;
-	/** False for a helper, whose socket must not keep the workspace awake (SPEC.md §6.4). */
-	presence?: boolean;
 	/** Hands over a way to end this pipe at once; the returned undo runs when it closes. */
 	register?: (end: (code: number, reason: string) => void) => () => void;
 }
@@ -172,7 +169,6 @@ async function explainedFrame(
 export async function pipeTerminal(options: PipeOptions): Promise<void> {
 	const { db, socket, agent, workspaceId, terminalId, connectionId, log, mode } =
 		options;
-	const presence = options.presence ?? true;
 
 	log.debug({ workspaceId, terminalId, connectionId }, "terminal pipe opened");
 
@@ -180,7 +176,6 @@ export async function pipeTerminal(options: PipeOptions): Promise<void> {
 	// The agent is student-controlled, so it gets one record lookup per
 	// connection and no more (SPEC.md §24).
 	let ending = false;
-	let presenceTimer: NodeJS.Timeout | null = null;
 	let unregister: (() => void) | undefined;
 
 	function endTerminal(kind: "gone" | "exit" | "server-gone"): void {
@@ -235,16 +230,9 @@ export async function pipeTerminal(options: PipeOptions): Promise<void> {
 		failureMessage: "terminal agent socket failed",
 		logFields: { workspaceId, terminalId, connectionId },
 		onFinish: () => {
-			if (presenceTimer) clearInterval(presenceTimer);
 			unregister?.();
 		},
 	});
-
-	if (presence) {
-		presenceTimer = setInterval(() => {
-			void touchPresence(db, connectionId).catch(() => {});
-		}, PRESENCE_INTERVAL_MS);
-	}
 
 	unregister = options.register?.((code, reason) => {
 		if (!relay.inputStopped) relay.endBrowser(code, reason);
@@ -252,12 +240,6 @@ export async function pipeTerminal(options: PipeOptions): Promise<void> {
 
 	await relay.done;
 	log.debug({ workspaceId, terminalId, connectionId }, "terminal pipe closed");
-	if (!presence) return;
-	try {
-		await dropPresence(db, connectionId);
-	} catch (error) {
-		log.error({ err: error, connectionId }, "failed to delete workspace connection");
-	}
 }
 
 function toBuffer(data: RawData): Buffer {

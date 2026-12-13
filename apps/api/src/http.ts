@@ -32,6 +32,19 @@ export function sendError(
 	return reply.status(statusCode).send(body);
 }
 
+/**
+ * A route whose root helper is not installed answers 404, as if it did not
+ * exist; true when `dir` (a directory or socket path) is configured.
+ */
+export function requireDirOr404<T>(
+	dir: T | null | undefined,
+	reply: FastifyReply,
+): dir is T {
+	if (dir) return true;
+	sendError(reply, 404, "NOT_FOUND", "Not found.");
+	return false;
+}
+
 /** The 404 for a workspace that does not exist or that the caller may not see. */
 export function sendWorkspaceNotFound(reply: FastifyReply): FastifyReply {
 	return sendError(reply, 404, "WORKSPACE_NOT_FOUND", "Workspace not found");

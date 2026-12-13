@@ -6,7 +6,7 @@ import {
 } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
 import type { ServerDeps } from "../deps.js";
-import { parseFieldsOr400, sendError } from "../http.js";
+import { parseFieldsOr400, requireDirOr404 } from "../http.js";
 import { currentJob } from "../job-files.js";
 import { allSiteJobs, noteSiteJobsFinished } from "../site/jobs.js";
 import { readProxyHostsFile } from "../site/page-files.js";
@@ -27,7 +27,7 @@ export function registerAdminProxyHostRoutes(
 	const jobsDir = config.SITE_JOBS_DIR;
 
 	app.get("/admin/proxy-hosts", adminOnly, async (request, reply) => {
-		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const jobs = await allSiteJobs(jobsDir);
 		await noteSiteJobsFinished(db, jobs);
 		const out: AdminProxyHosts = {
@@ -42,7 +42,7 @@ export function registerAdminProxyHostRoutes(
 	});
 
 	app.put("/admin/proxy-hosts", adminOnly, async (request, reply) => {
-		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const admin = requireUser(request);
 		const body = parseFieldsOr400(ProxyHostsUpdate, request.body ?? {}, reply);
 		if (!body) return reply;

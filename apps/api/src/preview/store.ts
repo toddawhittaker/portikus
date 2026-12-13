@@ -391,12 +391,12 @@ export function previewAccess(
 	return open ? "helper" : null;
 }
 
-/** Every lookup cache in this process, so ending live help can clear them all. */
-const liveCaches = new Set<{ clear(): void }>();
+/** How to empty each open lookup cache in this process, so one revocation clears them all. */
+const liveCaches = new Set<() => void>();
 
 /** Forget every cached preview lookup, after a revocation made in this process. */
 export function clearPreviewLookups(): void {
-	for (const cache of liveCaches) cache.clear();
+	for (const clear of liveCaches) clear();
 }
 
 /** How long a found set of rows is reused (ADR 0034 rulings 10 and 11). */
@@ -601,6 +601,11 @@ export function createPreviewLookupCache(
 		}
 	}
 
+	function clear(): void {
+		generation += 1;
+		entries.clear();
+	}
+
 	const cache = {
 		async get(token: string): Promise<PreviewLookup> {
 			const key = hashSessionToken(token);
@@ -617,16 +622,16 @@ export function createPreviewLookupCache(
 			entries.set(key, { at, lookup });
 			return lookup;
 		},
-		/** Forget everything, after a revocation made in this process. */
-		clear(): void {
-			generation += 1;
-			entries.clear();
+		/** Stop holding rows and leave the process-wide set, when the server closes. */
+		close(): void {
+			clear();
+			liveCaches.delete(clear);
 		},
 		/** How many entries are held; for tests. */
 		get size(): number {
 			return entries.size;
 		},
 	};
-	liveCaches.add(cache);
+	liveCaches.add(clear);
 	return cache;
 }

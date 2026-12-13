@@ -104,3 +104,51 @@ test("duplicates move up beside the first of them, and the rest keep their order
 		"Dee",
 	]);
 });
+
+test("twins who signed in at the same moment, or never, are not stale for each other", () => {
+	const same = daysAgo(1);
+	const flags = accountFlags(
+		[
+			{ id: "a", email: "t@x", lastLoginAt: same, createdAt: OLD },
+			{ id: "b", email: "t@x", lastLoginAt: same, createdAt: OLD },
+			{ id: "c", email: "n@x", lastLoginAt: null, createdAt: daysAgo(1) },
+			{ id: "d", email: "n@x", lastLoginAt: null, createdAt: daysAgo(1) },
+		],
+		NOW,
+	);
+	for (const id of ["a", "b", "c", "d"]) {
+		expect(flags.get(id)?.duplicateEmail, id).toBe(true);
+		expect(flags.get(id)?.stale, id).toBe(false);
+	}
+});
+
+test("in a group of three only the newest sign-in is not stale", () => {
+	const flags = accountFlags(
+		[
+			{ id: "mid", email: "g@x", lastLoginAt: daysAgo(2), createdAt: OLD },
+			{ id: "top", email: "g@x", lastLoginAt: daysAgo(1), createdAt: OLD },
+			{ id: "low", email: "g@x", lastLoginAt: daysAgo(3), createdAt: OLD },
+		],
+		NOW,
+	);
+	expect(flags.get("top")?.stale).toBe(false);
+	expect(flags.get("mid")?.stale).toBe(true);
+	expect(flags.get("low")?.stale).toBe(true);
+});
+
+test("three accounts sharing an email sit together, in their first order", () => {
+	const rows = [
+		{ name: "A1", email: "a@x" },
+		{ name: "B1", email: "b@x" },
+		{ name: "A2", email: "a@x" },
+		{ name: "B2", email: "B@x " },
+		{ name: "A3", email: " A@X" },
+	];
+	expect(groupByEmail(rows).map((row) => row.name)).toEqual([
+		"A1",
+		"A2",
+		"A3",
+		"B1",
+		"B2",
+	]);
+});

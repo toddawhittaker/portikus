@@ -1,4 +1,3 @@
-import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
 	ImageVersion,
@@ -8,6 +7,7 @@ import {
 import type { Database } from "@portikus/db";
 import { errorMessage, type Logger } from "@portikus/observability";
 import type { Kysely } from "kysely";
+import { listDir, readJson } from "../job-files.js";
 import { notifyOnce } from "../notifications/notify-once.js";
 import { startTicker } from "../ticker.js";
 
@@ -20,24 +20,12 @@ export function imagesDirOf(jobsDir: string): string {
 export async function readPublished(
 	imagesDir: string,
 ): Promise<PublishedReleasesFile | null> {
-	try {
-		const parsed = PublishedReleasesFile.safeParse(
-			JSON.parse(await readFile(join(imagesDir, "published.json"), "utf8")),
-		);
-		return parsed.success ? parsed.data : null;
-	} catch {
-		return null;
-	}
+	return readJson(join(imagesDir, "published.json"), PublishedReleasesFile);
 }
 
 /** Every image version with a directory in the store. */
 async function versionsOnServer(imagesDir: string): Promise<ImageVersion[]> {
-	let names: string[];
-	try {
-		names = await readdir(imagesDir);
-	} catch {
-		return [];
-	}
+	const names = await listDir(imagesDir);
 	return names.filter((name) => ImageVersion.safeParse(name).success);
 }
 

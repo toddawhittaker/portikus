@@ -53,6 +53,7 @@ import {
 } from "../preview/policy.js";
 import type { ListeningRegistry } from "../preview/registry.js";
 import {
+	clearPreviewLookups,
 	type createPreviewLookupCache,
 	exchangeGrant,
 	loadPreviewLookupsByIds,
@@ -152,9 +153,8 @@ function frameCodeOf(uri: unknown): string | null {
  * origin and the authorization subrequest Caddy makes for every request to
  * it (SPEC.md §14.3, §24.2-24.3, §24.7; BROWSER-HANDLING.md §9, §10, §11,
  * §16, §17; ADR 0018). Everything here answers a request that carries no
- * Portikus main-origin cookie. `lookups` and `bridge` are the only state
- * shared with the main-origin routes in preview.ts, and both come in as
- * dependencies.
+ * Portikus main-origin cookie. `bridge` is the only state shared with the
+ * main-origin routes in preview.ts, and it comes in as a dependency.
  */
 export function registerPreviewEdgeRoutes(
 	app: FastifyInstance,
@@ -321,7 +321,7 @@ export function registerPreviewEdgeRoutes(
 			const session = await loadPreviewSession(db, token);
 			if (session) {
 				await revokePreviewSession(db, session.id);
-				lookups.clear();
+				clearPreviewLookups();
 				await bridge.closeForSession(session.id);
 			}
 		}

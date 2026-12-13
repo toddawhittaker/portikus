@@ -133,7 +133,6 @@ const terminalPipe: Pipe = (url, log) => (socket) =>
 		log,
 		cols: 80,
 		rows: 24,
-		presence: false,
 	});
 
 const pipes: Record<string, Pipe> = {

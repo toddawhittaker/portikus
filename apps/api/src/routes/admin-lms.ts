@@ -8,7 +8,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import { alertKeyStaffChange } from "../api-keys/staff-changes.js";
 import type { ServerDeps } from "../deps.js";
-import { parseFieldsOr400, sendError } from "../http.js";
+import { parseFieldsOr400, requireDirOr404, sendError } from "../http.js";
 import { currentJob } from "../job-files.js";
 import { issuerHolder, repeatsName } from "../lti/deps.js";
 import { allSiteJobs, noteSiteJobsFinished } from "../site/jobs.js";
@@ -31,7 +31,7 @@ export function registerAdminLmsRoutes(
 	const site = new URL(config.PUBLIC_URL).origin;
 
 	app.get("/admin/lms", adminOnly, async (request, reply) => {
-		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const jobs = await allSiteJobs(jobsDir);
 		await noteSiteJobsFinished(db, jobs);
 		const out: AdminLmsPlatforms = {
@@ -52,7 +52,7 @@ export function registerAdminLmsRoutes(
 	});
 
 	app.put("/admin/lms", adminOnly, async (request, reply) => {
-		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const admin = requireUser(request);
 		const body = parseFieldsOr400(LtiPlatformsUpdate, request.body ?? {}, reply);
 		if (!body) return reply;

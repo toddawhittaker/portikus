@@ -20,10 +20,10 @@ import {
 	isJobActive,
 	newerPublishedImage,
 } from "@portikus/contracts";
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { recordAuditOnce } from "../audit-once.js";
 import type { ServerDeps } from "../deps.js";
-import { parseOr400, sendError } from "../http.js";
+import { parseOr400, requireDirOr404, sendError } from "../http.js";
 import {
 	allImageJobs,
 	imageJobLock,
@@ -76,13 +76,6 @@ export function registerAdminImageRoutes(
 	{ db, config }: ServerDeps,
 ): void {
 	const jobsDir = config.IMAGE_JOBS_DIR;
-	const imagesDir = jobsDir ? imagesDirOf(jobsDir) : null;
-
-	function off(reply: FastifyReply): boolean {
-		if (jobsDir) return false;
-		sendError(reply, 404, "NOT_FOUND", "Not found.");
-		return true;
-	}
 
 	/** Write image.job_finished the first time the API sees a job finished. */
 	async function noteFinished(job: ImageJobView): Promise<void> {
@@ -121,7 +114,8 @@ export function registerAdminImageRoutes(
 	}
 
 	app.get("/admin/image", adminOnly, async (_request, reply) => {
-		if (off(reply) || !jobsDir || !imagesDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
+		const imagesDir = imagesDirOf(jobsDir);
 		// Jobs first: the root job moves the aliases before it writes "succeeded",
 		// so a finished job is never paired with the aliases from before it.
 		const job = currentJob(await allImageJobs(jobsDir), IMAGE_JOB_STALE_MS);
@@ -185,7 +179,8 @@ export function registerAdminImageRoutes(
 	});
 
 	app.get("/admin/image/diff", adminOnly, async (request, reply) => {
-		if (off(reply) || !imagesDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
+		const imagesDir = imagesDirOf(jobsDir);
 		const query = parseOr400(
 			ImageDiffQuery,
 			request.query,
@@ -209,7 +204,7 @@ export function registerAdminImageRoutes(
 
 	// jscpd:ignore-start -- certificate and image jobs have their own readers and types.
 	app.get("/admin/image/jobs/:id", adminOnly, async (request, reply) => {
-		if (off(reply) || !jobsDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const id = ImageJobId.safeParse((request.params as { id: string }).id);
 		if (!id.success)
 			return sendError(reply, 400, "VALIDATION_FAILED", "invalid job id");
@@ -311,7 +306,8 @@ export function registerAdminImageRoutes(
 	}
 
 	app.post("/admin/image/jobs", adminOnly, async (request, reply) => {
-		if (off(reply) || !jobsDir || !imagesDir) return;
+		if (!requireDirOr404(jobsDir, reply)) return;
+		const imagesDir = imagesDirOf(jobsDir);
 		const admin = requireUser(request);
 		const wanted = parseOr400(
 			ImageJobRequest,

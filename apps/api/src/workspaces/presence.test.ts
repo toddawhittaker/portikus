@@ -5,8 +5,10 @@ import {
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
+import { silentLogger } from "@portikus/observability";
 import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
-import { holdPresenceWhile, openPresence, PRESENCE_INTERVAL_MS } from "./presence.js";
+import { openPresence, PRESENCE_INTERVAL_MS } from "./presence.js";
+import { holdPresenceWhile } from "./presence-hold.js";
 
 /**
  * A streaming download counts as presence for as long as it streams, so the
@@ -14,6 +16,7 @@ import { holdPresenceWhile, openPresence, PRESENCE_INTERVAL_MS } from "./presenc
  */
 
 let testDb: TestDb;
+const log = silentLogger();
 
 beforeAll(async () => {
 	testDb = await createTestDb();
@@ -60,7 +63,7 @@ async function until(check: () => Promise<boolean>): Promise<void> {
 dbTest("a stream holds presence until it ends", async () => {
 	const workspaceId = await makeWorkspace();
 	const stream = new PassThrough();
-	await holdPresenceWhile(testDb.db, workspaceId, stream);
+	await holdPresenceWhile(testDb.db, workspaceId, stream, log);
 	expect(await connections(workspaceId)).toBe(1);
 	stream.end("zip bytes");
 	stream.resume();
@@ -70,7 +73,7 @@ dbTest("a stream holds presence until it ends", async () => {
 dbTest("an aborted stream gives presence back", async () => {
 	const workspaceId = await makeWorkspace();
 	const stream = new PassThrough();
-	await holdPresenceWhile(testDb.db, workspaceId, stream);
+	await holdPresenceWhile(testDb.db, workspaceId, stream, log);
 	expect(await connections(workspaceId)).toBe(1);
 	stream.destroy(new Error("browser went away"));
 	await until(async () => (await connections(workspaceId)) === 0);
@@ -79,7 +82,7 @@ dbTest("an aborted stream gives presence back", async () => {
 dbTest("a stream that ends while presence opens leaves no row", async () => {
 	const workspaceId = await makeWorkspace();
 	const stream = new PassThrough();
-	const held = holdPresenceWhile(testDb.db, workspaceId, stream);
+	const held = holdPresenceWhile(testDb.db, workspaceId, stream, log);
 	stream.destroy();
 	await held;
 	await until(async () => (await connections(workspaceId)) === 0);
@@ -123,7 +126,7 @@ dbTest("a streaming download counts as activity until it ends", async () => {
 		const workspaceId = await makeWorkspace();
 		await makeIdle(workspaceId);
 		const stream = new PassThrough();
-		await holdPresenceWhile(testDb.db, workspaceId, stream);
+		await holdPresenceWhile(testDb.db, workspaceId, stream, log);
 		expect(await isActive(workspaceId)).toBe(true);
 
 		// Hours into the download, every refresh keeps it active.

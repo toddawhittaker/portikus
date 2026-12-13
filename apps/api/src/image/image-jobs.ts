@@ -16,10 +16,9 @@ import {
 	listDir,
 	type RootJobRequest,
 	readJson,
+	requestFiles,
 	type WriteLock,
 } from "../job-files.js";
-
-const REQUEST_FILE = /^request-([0-9a-f-]{36})\.json$/;
 
 /**
  * Held while a request file is checked for and written. The route and the
@@ -45,9 +44,8 @@ function queuedView(file: ImageJobRequestFile): ImageJobView {
 
 export async function queuedImageJobs(dir: string): Promise<ImageJobView[]> {
 	const jobs: ImageJobView[] = [];
-	for (const name of await listDir(dir)) {
-		if (!REQUEST_FILE.test(name)) continue;
-		const file = await readJson(join(dir, name), ImageJobRequestFile);
+	for (const { path } of await requestFiles(dir)) {
+		const file = await readJson(path, ImageJobRequestFile);
 		if (!file) continue;
 		jobs.push(queuedView(file));
 	}
