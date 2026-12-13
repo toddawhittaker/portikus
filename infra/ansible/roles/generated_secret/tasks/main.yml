@@ -1,0 +1,32 @@
+---
+# A random secret written once to a root-only file, never regenerated, and
+# read into a fact. Callers use import_tasks by path, as with go_build, so
+# the tasks keep the caller's tags, conditions and notifications.
+#
+#   generated_secret_path  the file
+#   generated_secret_name  names the tasks
+#   generated_secret_fact  the fact that holds the secret afterwards
+
+- name: Generate {{ generated_secret_name }}
+  ansible.builtin.shell:
+    cmd: umask 077 && openssl rand -hex 32 > {{ generated_secret_path }}
+    creates: "{{ generated_secret_path }}"
+  no_log: true
+
+- name: Set the file permissions of {{ generated_secret_name }}
+  ansible.builtin.file:
+    path: "{{ generated_secret_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Read {{ generated_secret_name }}
+  ansible.builtin.slurp:
+    src: "{{ generated_secret_path }}"
+  register: generated_secret_file
+  no_log: true
+
+- name: Set the fact for {{ generated_secret_name }}
+  ansible.builtin.set_fact:
+    "{{ generated_secret_fact }}": "{{ generated_secret_file.content | b64decode | trim }}"
+  no_log: true
