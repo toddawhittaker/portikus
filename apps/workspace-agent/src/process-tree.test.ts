@@ -3,7 +3,7 @@
  * descendants, its session when it leads one, and never the agent itself.
  */
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -13,8 +13,11 @@ import {
 	processesWithEnv,
 	readStartTime,
 	stopProcesses,
-	type TreeProcess,
 } from "./process-tree.js";
+import {
+	spawnLeaderlessProcess,
+	spawnZombie,
+} from "./test-support/exited-processes.js";
 
 test("a root that does not lead a session never pulls in the agent's session", async () => {
 	// A plain child shares this process's session; only it is collected.
@@ -30,6 +33,29 @@ test("a root that does not lead a session never pulls in the agent's session", a
 test("the agent itself is never part of a tree", async () => {
 	const tree = await collectProcessTree(process.pid);
 	expect(tree.map((entry) => entry.pid)).not.toContain(process.pid);
+});
+
+test("a name holding spaces and brackets does not shift the fields", async () => {
+	// The parser must find the last `)`, or the parent link would be misread.
+	const root = await mkdtemp(join(tmpdir(), "portikus-tree-"));
+	try {
+		const write = async (pid: number, name: string, ppid: number, start: number) => {
+			await mkdir(join(root, String(pid)), { recursive: true });
+			await writeFile(
+				join(root, String(pid), "stat"),
+				`${pid} (${name}) S ${ppid} 0 0 ${Array(15).fill("0").join(" ")} ${start} 0 0\n`,
+			);
+		};
+		await write(500, "a) b (c", 1, 77);
+		await write(501, "child", 500, 78);
+		const tree = await collectProcessTree(500, "77", root);
+		expect(tree).toEqual([
+			{ pid: 500, startTime: "77" },
+			{ pid: 501, startTime: "78" },
+		]);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
 });
 
 test("a missing root is an empty tree", async () => {
@@ -62,18 +88,27 @@ test("a root whose start time does not match is left alone", async () => {
 });
 
 test("a zombie counts as gone, so no SIGKILL waits on it", async () => {
-	// The parent never reaps its child, so the child stays a zombie.
-	const parent = spawn("bash", ["-c", "sleep 0.05 & exec sleep 30"]);
+	const { parent, zombie } = await spawnZombie();
 	try {
-		await new Promise((resolve) => setTimeout(resolve, 300));
-		const tree = await collectProcessTree(parent.pid as number);
-		const zombie = tree.find((entry) => entry.pid !== parent.pid);
-		expect(zombie).toBeDefined();
 		const started = Date.now();
-		await stopProcesses([zombie as TreeProcess], 2000);
+		await stopProcesses(
+			[{ pid: zombie, startTime: (await readStartTime(zombie)) as string }],
+			2000,
+		);
 		expect(Date.now() - started).toBeLessThan(1000);
 	} finally {
 		parent.kill("SIGKILL");
+	}
+});
+
+test("a process whose main thread exited but whose threads run is still stopped", async () => {
+	const child = await spawnLeaderlessProcess();
+	try {
+		const exited = new Promise((resolve) => child.on("exit", resolve));
+		await killProcessTree(child.pid as number, undefined, 500);
+		await expect(exited).resolves.toBeDefined();
+	} finally {
+		child.kill("SIGKILL");
 	}
 });
 
