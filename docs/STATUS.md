@@ -209,7 +209,6 @@ that is not a gap in something built goes in a GitHub issue instead.
 - `e2e/terminal-webgl.spec.ts` "box-drawing characters fill their cells" failed in two full runs but passes 10 of 10 alone and in its project at 4 workers; it reads as a load flake. `e2e/admin-backup-key.spec.ts` now holds the backup channel lock, since a host report from another spec mid-test closed its upload dialog.
 - Only the per-key rate limiter's 429 writes no audit row (accepted).
 - The rehearsal smoke skips one check, because a packaged host has no `workspace.sh`.
-- `make install-test KEEP_VM=1` leaves the restored backup's workspace on the kept VM.
 - `infra/tests/first-signin-remote.sh` has not run against a VM; the nightly run cannot sign in to a release older than the first that ships it, and its GitHub report needs the desktop keyring unlocked.
 - Nothing checks that the guides and the in-app Help agree, and the documentation images show scripted data.
 - The build script for `design/mockups/portikus-console.css` is not committed, and `design/system/components/index.d.ts` still declares the deleted `DialogTrigger`.
