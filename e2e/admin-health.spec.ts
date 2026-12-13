@@ -678,6 +678,8 @@ test.describe("admin health", () => {
 		);
 
 		await openAdmin(page);
+		// The list shows 50 accounts a page; a shared run has hundreds.
+		await page.getByTestId("admin-filter-text").fill(student.name);
 		const tag = page.getByTestId(`account-image-${student.userId}`);
 		await expect(tag).toHaveText("Old image");
 		const panel = await openDetail(page, student.name);
