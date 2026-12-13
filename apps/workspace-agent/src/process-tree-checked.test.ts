@@ -11,7 +11,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { getPriority, setPriority, tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AgentFailure } from "./errors.js";
 import {
 	lowerCheckedTreePriority,
@@ -20,6 +20,20 @@ import {
 } from "./process-tree-checked.js";
 import { readProcess } from "./processes.js";
 import { processesRoutes } from "./processes-route.js";
+
+/** Runs after each /proc file read, so a test can reuse a PID at an exact read. */
+const reads = vi.hoisted(() => ({ after: null as null | ((path: string) => void) }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+	const real = await importOriginal<typeof import("node:fs/promises")>();
+	return {
+		...real,
+		readFile: async (...args: Parameters<typeof real.readFile>) => {
+			const result = await real.readFile(...args);
+			reads.after?.(String(args[0]));
+			return result;
+		},
+	};
+});
 
 const STUDENT = 1000;
 const SELF = 4242;
@@ -110,6 +124,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	reads.after = null;
 	await rm(fakeProc, { recursive: true, force: true });
 });
 
@@ -288,6 +303,48 @@ test("a priority change the kernel refuses counts as refused", async () => {
 	};
 	const answer = await lowerCheckedTreePriority(400, { startTicks: 4000 }, refusing);
 	expect(answer).toEqual({ pid: 400, lowered: 2, refused: 1 });
+});
+
+/**
+ * Reuse 402's PID right after the stop path's own re-read of it (its second
+ * stat read), so only the start time read just before the kill can catch it.
+ */
+function reuseAfterSecondRead(reuse: boolean): void {
+	let count = 0;
+	reads.after = (path) => {
+		if (path !== join(fakeProc, "402", "stat")) return;
+		count += 1;
+		if (count === 2 && reuse) writeProcess({ pid: 402, ppid: 1, startTicks: 9999 });
+	};
+}
+
+async function stopTreeRoute(): Promise<unknown> {
+	const app = Fastify();
+	await app.register(processesRoutes, options());
+	try {
+		const response = await app.inject({
+			method: "POST",
+			url: "/processes/400/stop-tree",
+			payload: { startTicks: 4000 },
+		});
+		return response.json();
+	} finally {
+		await app.close();
+	}
+}
+
+test("stop-tree skips a member whose start time changed just before its signal", async () => {
+	reuseAfterSecondRead(true);
+	const answer = await stopTreeRoute();
+	expect(signals.map(([pid]) => pid)).toEqual([400, 401]);
+	expect(answer).toMatchObject({ signalled: 2, exited: true });
+});
+
+test("stop-tree signals a member whose start time still matches just before its signal", async () => {
+	reuseAfterSecondRead(false);
+	const answer = await stopTreeRoute();
+	expect(signals.map(([pid]) => pid)).toEqual([400, 401, 402]);
+	expect(answer).toMatchObject({ signalled: 3, exited: true });
 });
 
 test("the routes answer the tree actions and refuse a bad body", async () => {
