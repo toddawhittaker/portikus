@@ -49,7 +49,9 @@ export function registerEgressRoutes(
 			return await readAppliedFile(stateDir);
 		} catch {
 			// The error can quote the file, which names the site's listed hosts.
-			app.log.warn("applied.json is damaged; reporting no applied egress policy");
+			app.log.warn(
+				"applied.json is unreadable or damaged; reporting no applied egress policy",
+			);
 			return null;
 		}
 	}

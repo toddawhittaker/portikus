@@ -325,6 +325,9 @@ describe("GET /egress-policy", () => {
 			expect(await get(), text).toEqual({ ...NONE, error: "bad" });
 			const warned = lines.filter((l) => l.level === "warn");
 			expect(warned, text).toHaveLength(1);
+			expect(warned[0]?.msg).toBe(
+				"applied.json is unreadable or damaged; reporting no applied egress policy",
+			);
 			expect(JSON.stringify(warned)).not.toContain("SECRET");
 		}
 	});

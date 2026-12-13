@@ -178,10 +178,6 @@ async function writeState(
 	await rename(tmp, final);
 }
 
-function readApplied(deps: HelperDeps): Promise<AppliedFile | null> {
-	return readAppliedFile(deps.stateDir);
-}
-
 /** `applied.json` in `stateDir`: null when absent, and throws when it is not a whole valid record. */
 export async function readAppliedFile(stateDir: string): Promise<AppliedFile | null> {
 	let text: string;
@@ -576,7 +572,7 @@ async function defaultOpenMarked(deps: HelperDeps): Promise<boolean> {
 async function restoreAtBoot(deps: HelperDeps, env: EgressEnv): Promise<void> {
 	let applied: AppliedFile | null;
 	try {
-		applied = await readApplied(deps);
+		applied = await readAppliedFile(deps.stateDir);
 	} catch {
 		await loadTable(deps, renderDropAll(env));
 		throw new Error("applied.json could not be read; workspace forwarding is dropped");
@@ -615,7 +611,7 @@ async function dropWithoutEnv(deps: HelperDeps): Promise<string | null> {
 	let applied: AppliedFile | null = null;
 	let unreadable = false;
 	try {
-		applied = await readApplied(deps);
+		applied = await readAppliedFile(deps.stateDir);
 	} catch {
 		unreadable = true;
 	}
@@ -651,7 +647,7 @@ async function rerenderTable(deps: HelperDeps, env: EgressEnv): Promise<void> {
 		);
 		return;
 	}
-	const applied = await readApplied(deps);
+	const applied = await readAppliedFile(deps.stateDir);
 	let policy: EgressApplyPolicy;
 	if (applied) policy = applied.policy;
 	else if (await defaultOpenMarked(deps)) policy = DEFAULT_OPEN_POLICY;
@@ -767,7 +763,7 @@ export async function runHelper(deps: HelperDeps): Promise<number> {
 		let previous: AppliedFile | null = null;
 		let restorable: EgressApplyPolicy | null = null;
 		try {
-			previous = await readApplied(deps);
+			previous = await readAppliedFile(deps.stateDir);
 			restorable =
 				previous?.policy ??
 				((await defaultOpenMarked(deps)) ? DEFAULT_OPEN_POLICY : null);
