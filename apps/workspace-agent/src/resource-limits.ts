@@ -8,7 +8,7 @@
  */
 
 export const MAX_PROCESSES = 1700;
-export const OOM_SCORE_ADJ = "500";
+const OOM_SCORE_ADJ = "500";
 
 // Absolute, because a student's PATH can start with a project folder such
 // as .venv/bin, which must not supply its own prlimit or choom.
