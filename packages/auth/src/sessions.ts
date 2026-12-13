@@ -5,6 +5,7 @@ import { type Kysely, sql } from "kysely";
 import { dexLocalUserId } from "./dex-subject.js";
 import { sha256Hex } from "./hash.js";
 import { secondFactorApplies } from "./second-factor.js";
+import { teachesAnyCourse } from "./teaches.js";
 import { type AuthUser, isStaff, type Role } from "./types.js";
 
 export interface OidcIdentity {
@@ -273,19 +274,7 @@ function sessionRows(db: Kysely<Database>) {
 					)
 					.as("has_second_factor"),
 			)
-			.select((eb) =>
-				eb
-					.exists(
-						eb
-							.selectFrom("lti_memberships")
-							.select("lti_memberships.user_id")
-							// Memberships always live on the account a session belongs to after linking (ADR 0026).
-							.whereRef("lti_memberships.user_id", "=", "users.id")
-							.where("lti_memberships.role", "=", "instructor"),
-					)
-					.$castTo<boolean>()
-					.as("lms_instructor"),
-			)
+			.select((eb) => teachesAnyCourse(eb).as("lms_instructor"))
 			// Post-course (SPEC.md section 5.2): a student whose every course is closed and
 			// who teaches none; closing a course does not freeze instructors.
 			.select((eb) => {
