@@ -18,7 +18,12 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { alertKeyStaffChange } from "../api-keys/staff-changes.js";
 import { toAuthOptions } from "../auth-options.js";
 import type { ServerDeps } from "../deps.js";
-import { parseFieldsOr400, sendError, sendNoStoreError } from "../http.js";
+import {
+	parseFieldsOr400,
+	requireDirOr404,
+	sendError,
+	sendNoStoreError,
+} from "../http.js";
 import { currentJob } from "../job-files.js";
 import { allSiteJobs, noteSiteJobsFinished } from "../site/jobs.js";
 import {
@@ -67,7 +72,7 @@ export function registerAdminSigninRoutes(
 	const auth = toAuthOptions(config);
 
 	app.get("/admin/signin", adminOnly, async (_request, reply) => {
-		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const view = await readSiteView(config.SITE_VIEW_FILE);
 		const jobs = await allSiteJobs(jobsDir);
 		await noteSiteJobsFinished(db, jobs);
@@ -121,7 +126,7 @@ export function registerAdminSigninRoutes(
 	}
 
 	app.post("/admin/signin", adminOnly, async (request, reply) => {
-		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const admin = requireUser(request);
 		const settings = parseFieldsOr400(SigninSettings, request.body ?? {}, reply);
 		if (!settings) return reply;
@@ -156,7 +161,7 @@ export function registerAdminSigninRoutes(
 	});
 
 	app.post("/admin/signin/keep", adminOnly, async (request, reply) => {
-		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const admin = requireUser(request);
 		const trial = await openTrial(jobsDir, request.body, reply, SigninKeep);
 		if (!trial) return reply;
@@ -195,7 +200,7 @@ export function registerAdminSigninRoutes(
 	});
 
 	app.post("/admin/signin/rollback", adminOnly, async (request, reply) => {
-		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const admin = requireUser(request);
 		const trial = await openTrial(jobsDir, request.body, reply);
 		if (!trial) return reply;
@@ -222,7 +227,7 @@ export function registerAdminSigninRoutes(
 	 * until setup applies it (SPEC.md section 24.13).
 	 */
 	app.post("/admin/signin/ldap-carry-over", adminOnly, async (request, reply) => {
-		if (!jobsDir) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+		if (!requireDirOr404(jobsDir, reply)) return;
 		const admin = requireUser(request);
 		const body = parseFieldsOr400(LdapCarryOver, request.body ?? {}, reply);
 		if (!body) return reply;
@@ -257,7 +262,9 @@ export function registerAdminSigninRoutes(
 	 * would stop a form post from following a redirect off the site.
 	 */
 	app.post("/admin/signin/test", adminOnly, async (request, reply) => {
-		if (!jobsDir || !oidc) return sendError(reply, 404, "NOT_FOUND", "Not found.");
+		if (!requireDirOr404(jobsDir, reply)) return;
+		// No sign-in client is configured, so there is nothing to test against.
+		if (!oidc) return sendError(reply, 404, "NOT_FOUND", "Not found.");
 		const admin = requireUser(request);
 		const view = await readSiteView(config.SITE_VIEW_FILE);
 		if (!view?.apt)
