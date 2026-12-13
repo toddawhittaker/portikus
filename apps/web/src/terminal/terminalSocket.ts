@@ -17,6 +17,13 @@ export const FATAL_CLOSE_CODES = new Set<number>([
 	CloseCode.SERVER_ERROR,
 ]);
 
+/**
+ * Input typed while the socket connects is kept, in order, up to this many
+ * UTF-8 bytes; the input that would pass it, and all after it, is dropped
+ * (SPEC.md §9.6).
+ */
+export const QUEUED_INPUT_MAX_BYTES = 64 * 1024;
+
 type TerminalGoneFrame = { reason: TerminalGoneReason; at?: string };
 
 /** What the pane does with each event on its terminal socket (SPEC.md §9.7). */
@@ -55,6 +62,7 @@ export interface TerminalSocketEvents {
 }
 
 export interface TerminalSocket {
+	/** Send a frame now. While the socket connects, input is queued and other frames dropped. */
 	send: (message: unknown) => void;
 	/** Close the socket and never reconnect. */
 	stop: () => void;
@@ -63,7 +71,8 @@ export interface TerminalSocket {
 /**
  * Connects one terminal's socket at `path`, with the size added as its query,
  * and reconnects it with a doubling backoff, up to five attempts in a row. A
- * 4401 close hands over to `sessionEnded()`.
+ * 4401 close hands over to `sessionEnded()`. Input sent while it connects
+ * or waits to retry goes out when it opens, and is dropped if it stops.
  */
 export function openTerminalSocket(
 	path: string,
@@ -74,9 +83,29 @@ export function openTerminalSocket(
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let backoffMs = RECONNECT_MS;
 	let attempts = 0;
+	let queued: string[] = [];
+	let queuedBytes = 0;
+	const encoder = new TextEncoder();
+
+	function queueInput(data: string) {
+		const size = encoder.encode(data).length;
+		if (queuedBytes + size > QUEUED_INPUT_MAX_BYTES) {
+			// Later, shorter input must not land after a gap in what was typed.
+			queuedBytes = QUEUED_INPUT_MAX_BYTES;
+			return;
+		}
+		queued.push(data);
+		queuedBytes += size;
+	}
+
+	function dropQueue() {
+		queued = [];
+		queuedBytes = 0;
+	}
 
 	function giveUp() {
 		stopped = true;
+		dropQueue();
 		events.onLost();
 	}
 
@@ -91,6 +120,8 @@ export function openTerminalSocket(
 		next.onopen = () => {
 			backoffMs = RECONNECT_MS;
 			attempts = 0;
+			for (const data of queued) next.send(JSON.stringify({ type: "input", data }));
+			dropQueue();
 			events.onOpen();
 		};
 
@@ -176,12 +207,21 @@ export function openTerminalSocket(
 		send(message) {
 			if (socket && socket.readyState === WebSocket.OPEN) {
 				socket.send(JSON.stringify(message));
+			} else if (!stopped && isInput(message)) {
+				queueInput(message.data);
 			}
 		},
 		stop() {
 			stopped = true;
+			dropQueue();
 			if (retry !== undefined) clearTimeout(retry);
 			socket?.close();
 		},
 	};
+}
+
+function isInput(message: unknown): message is { type: "input"; data: string } {
+	if (typeof message !== "object" || message === null) return false;
+	const frame = message as { type?: unknown; data?: unknown };
+	return frame.type === "input" && typeof frame.data === "string";
 }

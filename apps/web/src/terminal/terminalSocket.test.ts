@@ -6,6 +6,7 @@ import {
 	MAX_RECONNECT_ATTEMPTS,
 	MAX_RECONNECT_MS,
 	openTerminalSocket,
+	QUEUED_INPUT_MAX_BYTES,
 	RECONNECT_MS,
 	type TerminalSocketEvents,
 } from "./terminalSocket.js";
@@ -184,12 +185,12 @@ test("output is written, and the first output on each socket asks for the size a
 	expect(handlers.onFirstOutput).toHaveBeenCalledTimes(2);
 });
 
-test("send only writes to an open socket, and stop cancels a pending retry", () => {
+test("a frame other than input is dropped before the socket opens, and stop cancels a pending retry", () => {
 	const handlers = events();
 	const channel = openTerminalSocket("/workspaces/w1/terminals/t1/ws", handlers);
-	channel.send({ type: "input", data: "a" });
-	expect(last().sent).toEqual([]);
+	channel.send({ type: "resize", cols: 100, rows: 30 });
 	last().open();
+	expect(last().sent).toEqual([]);
 	channel.send({ type: "input", data: "a" });
 	expect(last().sent).toEqual([JSON.stringify({ type: "input", data: "a" })]);
 	last().drop(1006);
@@ -231,4 +232,77 @@ test("a close the caller takes is not retried, and a 4401 still goes to sign-in"
 	openTerminalSocket("/workspaces/w1/terminals/t1/ws", handlers);
 	last().drop(1006);
 	expect(handlers.onReconnecting).toHaveBeenCalledTimes(1);
+});
+
+function input(data: string): string {
+	return JSON.stringify({ type: "input", data });
+}
+
+test("input typed while the socket connects is sent in order as it opens (SPEC.md §9.6)", () => {
+	const handlers = events();
+	const channel = openTerminalSocket("/workspaces/w1/terminals/t1/ws", handlers);
+	channel.send({ type: "input", data: "l" });
+	channel.send({ type: "input", data: "s" });
+	channel.send({ type: "input", data: "\r" });
+	expect(last().sent).toEqual([]);
+	last().open();
+	channel.send({ type: "input", data: "after" });
+	expect(last().sent).toEqual([input("l"), input("s"), input("\r"), input("after")]);
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+});
+
+test("input typed while a dropped socket waits to retry goes out on the new socket", () => {
+	const channel = openTerminalSocket("/workspaces/w1/terminals/t1/ws", events());
+	last().open();
+	last().drop(1006);
+	channel.send({ type: "input", data: "x" });
+	vi.advanceTimersByTime(RECONNECT_MS);
+	expect(FakeWebSocket.all.length).toBe(2);
+	last().open();
+	expect(last().sent).toEqual([input("x")]);
+	expect(FakeWebSocket.all[0]?.sent).toEqual([]);
+});
+
+test("queued input stops at the cap in UTF-8 bytes, and nothing after the cut is kept", () => {
+	const channel = openTerminalSocket("/workspaces/w1/terminals/t1/ws", events());
+	const half = "a".repeat(QUEUED_INPUT_MAX_BYTES / 2);
+	channel.send({ type: "input", data: half });
+	// Two bytes each in UTF-8: one more than fits beside the half already kept.
+	const tooMuch = "é".repeat(QUEUED_INPUT_MAX_BYTES / 4 + 1);
+	channel.send({ type: "input", data: tooMuch });
+	channel.send({ type: "input", data: "b" });
+	last().open();
+	expect(last().sent).toEqual([input(half)]);
+});
+
+test("input up to exactly the cap is all kept", () => {
+	const channel = openTerminalSocket("/workspaces/w1/terminals/t1/ws", events());
+	const all = "a".repeat(QUEUED_INPUT_MAX_BYTES - 1);
+	channel.send({ type: "input", data: all });
+	channel.send({ type: "input", data: "z" });
+	last().open();
+	expect(last().sent).toEqual([input(all), input("z")]);
+});
+
+test("a connection that fails for good drops the queued input", () => {
+	const handlers = events();
+	const channel = openTerminalSocket("/workspaces/w1/terminals/t1/ws", handlers);
+	channel.send({ type: "input", data: "lost" });
+	for (let attempt = 0; attempt < MAX_RECONNECT_ATTEMPTS; attempt++) {
+		last().drop(1006);
+		vi.runOnlyPendingTimers();
+	}
+	expect(handlers.onLost).toHaveBeenCalledTimes(1);
+	channel.send({ type: "input", data: "later" });
+	vi.runAllTimers();
+	for (const socket of FakeWebSocket.all) expect(socket.sent).toEqual([]);
+});
+
+test("a stopped socket drops its queue and queues nothing more", () => {
+	const channel = openTerminalSocket("/workspaces/w1/terminals/t1/ws", events());
+	channel.send({ type: "input", data: "gone" });
+	channel.stop();
+	channel.send({ type: "input", data: "later" });
+	last().open();
+	expect(last().sent).toEqual([]);
 });
