@@ -14,15 +14,11 @@ import {
 } from "@portikus/contracts";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { backoff } from "../api/backoff.js";
+import { backoff, FIRST_RETRY_MS, HEALTHY_MS, MAX_RETRY_MS } from "../api/backoff.js";
 import { wsUrl } from "../api/ws.js";
 import { parentOf } from "./paths.js";
 import { fileKeys } from "./queries.js";
 
-const FIRST_RETRY_MS = 1000;
-const MAX_RETRY_MS = 15_000;
-/** A socket that lived at least this long counts as a working connection. */
-const HEALTHY_MS = 5_000;
 /**
  * Close codes that mean the server refused us: the session is gone, the
  * project is gone, or the request was rejected. Retrying cannot help.

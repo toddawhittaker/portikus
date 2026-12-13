@@ -230,11 +230,25 @@ export function FileTreePane({
 		[project.id, project.slug, workspaceId, toast],
 	);
 
+	const focusRow = useCallback(
+		(path: string) => {
+			const rows = rowElements();
+			// A row inside a closed folder is not drawn, so the tree's own tab stop takes focus.
+			const row =
+				rows.find((element) => element.getAttribute("data-path") === path) ??
+				rows.find((element) => element.tabIndex === 0);
+			if (!row) return;
+			setFocusedPath(row.getAttribute("data-path") ?? path);
+			row.focus();
+		},
+		[rowElements, setFocusedPath],
+	);
+
 	const {
 		uploadInto,
 		pickUpload,
 		inputProps: uploadInputProps,
-	} = useUpload(mutations, fail);
+	} = useUpload(mutations, fail, focusRow);
 
 	const { moveAsking, confirm: replaceConfirm } = useMoveAskingToReplace(
 		mutations.move.mutateAsync,

@@ -28,10 +28,19 @@ async function runWithLimit<T>(
 	await Promise.all(workers);
 }
 
+/** The control focus was on, if it is still a place focus can go back to. */
+function usableOpener(opener: Element | null): HTMLElement | null {
+	return opener instanceof HTMLElement && opener.isConnected && opener !== document.body
+		? opener
+		: null;
+}
+
 export function useUpload(
 	/** The mutations object is new on every render; the handlers read it through a ref. */
 	mutations: FileMutations,
 	fail: (error: unknown) => void,
+	/** Puts focus on the tree row for a path, or on the tree's own stop when that row is not drawn. */
+	focusRow: (path: string) => void,
 ) {
 	const toast = useToast();
 	const input = useRef<HTMLInputElement | null>(null);
@@ -39,42 +48,55 @@ export function useUpload(
 	const mutationsRef = useRef<FileMutations>(mutations);
 	mutationsRef.current = mutations;
 
-	const uploadOne: (dir: string, file: File, replace: boolean) => Promise<void> =
-		useCallback(
-			async (dir: string, file: File, replace: boolean): Promise<void> => {
-				try {
-					await mutationsRef.current.upload.mutateAsync({
-						path: joinPath(dir, file.name),
-						file,
-						replace,
+	const uploadOne: (
+		dir: string,
+		file: File,
+		replace: boolean,
+		opener: Element | null,
+	) => Promise<void> = useCallback(
+		async (
+			dir: string,
+			file: File,
+			replace: boolean,
+			opener: Element | null,
+		): Promise<void> => {
+			try {
+				await mutationsRef.current.upload.mutateAsync({
+					path: joinPath(dir, file.name),
+					file,
+					replace,
+				});
+			} catch (error) {
+				// A clash is the one failure with an obvious next step.
+				if (!replace && isFileExists(error)) {
+					// Choosing Replace answers the question, so the toast goes with it.
+					const dismiss = toast.show({
+						...fileErrorToast(error),
+						actions: (
+							<Button
+								size="sm"
+								variant="secondary"
+								data-testid="upload-replace"
+								onClick={() => {
+									dismiss();
+									// The toast held focus and is gone, so focus would fall to the page (SPEC.md section 25.8).
+									const back = usableOpener(opener);
+									if (back) back.focus();
+									else focusRow(joinPath(dir, file.name));
+									void uploadOne(dir, file, true, opener);
+								}}
+							>
+								Replace
+							</Button>
+						),
 					});
-				} catch (error) {
-					// A clash is the one failure with an obvious next step.
-					if (!replace && isFileExists(error)) {
-						// Choosing Replace answers the question, so the toast goes with it.
-						const dismiss = toast.show({
-							...fileErrorToast(error),
-							actions: (
-								<Button
-									size="sm"
-									variant="secondary"
-									data-testid="upload-replace"
-									onClick={() => {
-										dismiss();
-										void uploadOne(dir, file, true);
-									}}
-								>
-									Replace
-								</Button>
-							),
-						});
-						return;
-					}
-					fail(error);
+					return;
 				}
-			},
-			[fail, toast],
-		);
+				fail(error);
+			}
+		},
+		[fail, focusRow, toast],
+	);
 
 	const uploadInto = useCallback(
 		(dir: string, files: FileList | File[]) => {
@@ -96,8 +118,10 @@ export function useUpload(
 				}
 				accepted.push(file);
 			}
+			// What had focus when the upload began is where it goes back to after a Replace.
+			const opener = document.activeElement;
 			void runWithLimit(accepted, UPLOAD_CONCURRENCY, (file) =>
-				uploadOne(dir, file, false),
+				uploadOne(dir, file, false, opener),
 			);
 		},
 		[toast, uploadOne],

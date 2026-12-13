@@ -5,7 +5,11 @@ import { type FormEvent, useState } from "react";
 import { ApiError } from "../../api/request.js";
 import { UUID } from "../../links.js";
 import { focusField } from "../../second-factor/focusField.js";
-import { SortAnnouncement, useAnnouncedSort } from "../../table/announce.js";
+import {
+	SortAnnouncement,
+	useAnnouncedSort,
+	useNewRowsAnnouncement,
+} from "../../table/announce.js";
 import { revealFocused } from "../../table/revealFocus.js";
 import { SortHeader } from "../../table/SortHeader.js";
 import type { SortState } from "../../table/sort.js";
@@ -222,6 +226,11 @@ function AuditResults({
 	// timestamp would leave events in the same second newest first.
 	const loaded = page.data?.events ?? [];
 	const events = sort.direction === "descending" ? loaded : [...loaded].reverse();
+	// The placeholder rows of a page being fetched are not new ones.
+	const newRows = useNewRowsAnnouncement(
+		page.isPlaceholderData ? undefined : page.data?.events.map((item) => item.id),
+		String(before),
+	);
 	const atNewest = cursors.length < 2;
 	const atOldest = nextBefore === null;
 	// The event open in the inspector; it stays open across a refresh while the event is listed.
@@ -342,6 +351,7 @@ function AuditResults({
 				>
 					{page.isSuccess ? pageText(cursors.length, events.length) : ""}
 				</span>
+				<SortAnnouncement text={newRows} testId="audit-new-rows" />
 			</div>
 		</>
 	);
