@@ -9,13 +9,12 @@ const workflow = readFileSync(`${root}.github/workflows/ci.yml`, "utf8");
 
 const start = workflow.indexOf("          app=false\n");
 const end = workflow.indexOf('done <<< "$changed"', start);
+if (start < 0 || end < 0) throw new Error("the classifier loop is not in ci.yml");
 const classifierBody = workflow
 	.slice(start, end + 'done <<< "$changed"'.length)
 	.split("\n")
 	.map((line) => line.slice(10))
 	.join("\n");
-
-if (start < 0 || end < 0) throw new Error("the classifier loop is not in ci.yml");
 
 /** Which jobs a change to each path selects, as the classifier decides. */
 function classify(paths: string[]): Map<string, { app: boolean; infra: boolean }> {
@@ -79,6 +78,8 @@ const namesOnly = new Set([
 const isSource = (f: string) =>
 	!f.startsWith("infra/") &&
 	!f.startsWith("docs/") &&
+	// Packaging tests run only in the debconf job, which any infra change starts.
+	!f.startsWith("packaging/tests/") &&
 	!namesOnly.has(f) &&
 	/\.(ts|tsx|mjs|js|sh)$/.test(f);
 
