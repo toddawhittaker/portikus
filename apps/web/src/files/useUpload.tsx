@@ -93,7 +93,7 @@ export function useUpload(
 					// Choosing Replace answers the question, so the toast goes with it.
 					const dismiss = toast.show({
 						...fileErrorToast(error),
-						// Escape and the close button leave focus on the empty toast stack; a click elsewhere does not.
+						// Escape, the close button and a pointer swipe all dismiss the toast and leave focus on the empty toast stack; a click elsewhere does not.
 						onDismiss: () => {
 							// Radix moves focus to the stack as it closes, so look once that has happened.
 							setTimeout(() => {

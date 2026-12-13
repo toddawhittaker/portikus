@@ -24,7 +24,7 @@ import type { ChatEventBody } from "./agent.js";
 import type { ClaudeLimitWindows } from "./claude-adapter.js";
 import { HANDOFF_COMMAND_INFO } from "./fresh-start.js";
 import type { HandoffSegment } from "./handoff.js";
-import { ChatHost, type ChatSdk } from "./host.js";
+import { ChatHost, type ChatSdk, SETTINGS_CHANGE_TIMEOUT_MS } from "./host.js";
 import {
 	type ChatSwapState,
 	chatSessionsDir,
@@ -2497,6 +2497,100 @@ describe("models", () => {
 				}),
 			);
 			expect(fake.calls).toEqual(["model:sonnet", "mode:plan"]);
+		});
+
+		describe("a change that Claude never answers", () => {
+			afterEach(() => {
+				vi.useRealTimers();
+			});
+
+			/**
+			 * Like vi.waitFor, but on the real clock: waitFor ticks the fake one
+			 * while the socket is still delivering, which would run the limit out.
+			 */
+			const settle = async (check: () => void) => {
+				for (let tries = 0; tries < 200; tries++) {
+					try {
+						return check();
+					} catch {
+						await new Promise((resolve) => setImmediate(resolve));
+					}
+				}
+				check();
+			};
+
+			/** A model change that never settles until the test releases it. */
+			const stall = (fake: FakeQuery) => {
+				let release = () => {};
+				fake.modelGate = new Promise<void>((resolve) => {
+					release = resolve;
+				});
+				return () => release();
+			};
+
+			test("rejects its caller after the limit and lets the next change through", async () => {
+				const { fake, a } = await ready();
+				vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+				stall(fake);
+				a.send({ type: "set", model: "sonnet" });
+				await settle(() => expect(fake.calls).toEqual(["model:sonnet"]));
+				a.send({ type: "set", mode: "plan" });
+				await vi.advanceTimersByTimeAsync(SETTINGS_CHANGE_TIMEOUT_MS - 1);
+				expect(ofType(a, "error")).toEqual([]);
+				expect(fake.calls).toEqual(["model:sonnet"]);
+				await vi.advanceTimersByTimeAsync(1);
+				await settle(() =>
+					expect(ofType(a, "error").map((e) => e.message)).toEqual([
+						"Claude did not answer the settings change in time. Try again.",
+					]),
+				);
+				await settle(() =>
+					expect(ofType(a, "settings").at(-1)).toMatchObject({
+						model: "opus",
+						mode: "plan",
+					}),
+				);
+				expect(fake.calls).toEqual(["model:sonnet", "mode:plan"]);
+			});
+
+			test("writes and broadcasts nothing when it settles late", async () => {
+				const { fake, a } = await ready();
+				vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+				const release = stall(fake);
+				const broadcasts = ofType(a, "settings").length;
+				a.send({ type: "set", model: "sonnet", effort: "high", mode: "plan" });
+				await settle(() => expect(fake.calls).toEqual(["model:sonnet"]));
+				await vi.advanceTimersByTimeAsync(SETTINGS_CHANGE_TIMEOUT_MS);
+				await settle(() => expect(ofType(a, "error")).toHaveLength(1));
+				release();
+				await vi.advanceTimersByTimeAsync(0);
+				await new Promise((resolve) => setImmediate(resolve));
+				// Its remaining steps never ran, and nothing was stored or sent.
+				expect(fake.calls).toEqual(["model:sonnet"]);
+				expect(ofType(a, "settings")).toHaveLength(broadcasts);
+				expect(await stored(fake, a)).toMatchObject({
+					model: "opus",
+					effort: "medium",
+					mode: "auto",
+				});
+			});
+
+			test("does not hold up a new session", async () => {
+				const { fake, a } = await ready();
+				stall(fake);
+				a.send({ type: "set", model: "sonnet" });
+				await vi.waitFor(() => expect(fake.calls).toEqual(["model:sonnet"]));
+				fake.close();
+				await vi.waitFor(() => expect(ofType(a, "error")).toHaveLength(1));
+				a.send({ type: "send", text: "again", attachments: [] });
+				await vi.waitFor(() => expect(queries).toHaveLength(2));
+				const next = queries[1] as FakeQuery;
+				a.send({ type: "set", mode: "plan" });
+				await vi.waitFor(() => expect(next.calls).toContain("mode:plan"));
+				await vi.waitFor(() =>
+					expect(ofType(a, "settings").at(-1)).toMatchObject({ mode: "plan" }),
+				);
+			});
 		});
 
 		test("setPermissionMode failing broadcasts the model and effort it took", async () => {
