@@ -18,11 +18,13 @@ import type {
 	PublishDiagnosticsParams,
 	ServerCapabilities,
 } from "vscode-languageserver-protocol";
+import { backoff } from "../api/backoff.js";
 import {
 	type CloseAction,
 	closeAction,
 	FIRST_RETRY_MS,
-	nextBackoff,
+	HEALTHY_MS,
+	MAX_RETRY_MS,
 	RpcConnection,
 } from "./connection.js";
 import {
@@ -195,7 +197,7 @@ export class LanguageClient {
 	private capabilities: ServerCapabilities | null = null;
 	private docs = new Map<string, TrackedDocument>();
 	private mode: Mode = "new";
-	private backoffMs = FIRST_RETRY_MS;
+	private readonly retryWait = backoff(FIRST_RETRY_MS, MAX_RETRY_MS);
 	private retry?: ReturnType<typeof setTimeout>;
 	private disposed = false;
 	private readonly owner: string;
@@ -225,7 +227,7 @@ export class LanguageClient {
 
 	/** Restart, or "Use here": always opens a new socket. */
 	restart(): void {
-		this.backoffMs = FIRST_RETRY_MS;
+		this.retryWait.reset();
 		this.stopSocket();
 		this.run();
 	}
@@ -287,8 +289,9 @@ export class LanguageClient {
 				} else if (action === "idle") {
 					this.mode = "idle";
 				} else if (action === "retry") {
-					const wait = this.backoffMs;
-					this.backoffMs = nextBackoff(this.backoffMs, Date.now() - startedAt);
+					const wait = this.retryWait.next();
+					// A socket that worked for a while starts the next wait over.
+					if (Date.now() - startedAt >= HEALTHY_MS) this.retryWait.reset();
 					this.retry = setTimeout(() => this.connect(), wait);
 				} else {
 					this.mode = "stopped";

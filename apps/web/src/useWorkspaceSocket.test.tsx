@@ -186,3 +186,31 @@ test("a socket that opened and later closed is not asked about the workspace", a
 	expect(fetch).not.toHaveBeenCalled();
 	expect(hook.result.current.notFound).toBe(false);
 });
+
+test("refused upgrades wait 3 s, then 6 s; once a socket opens, a drop retries after 3 s and the wait starts over", async () => {
+	vi.useFakeTimers();
+	stubFetch(() => json(200, WORKSPACE));
+	renderHook(() => useWorkspaceSocket(WORKSPACE.id));
+	const waitFor = async (ms: number) => {
+		const before = RecordingSocket.last;
+		await act(() => vi.advanceTimersByTimeAsync(ms - 1));
+		expect(RecordingSocket.last).toBe(before);
+		await act(() => vi.advanceTimersByTimeAsync(1));
+		expect(RecordingSocket.last).not.toBe(before);
+	};
+
+	refuseUpgrade(RecordingSocket.last as RecordingSocket);
+	await waitFor(3_000);
+	refuseUpgrade(RecordingSocket.last as RecordingSocket);
+	await waitFor(6_000);
+
+	const opened = RecordingSocket.last as RecordingSocket;
+	act(() => opened.open());
+	act(() => opened.drop(1006));
+	await waitFor(3_000);
+	act(() => opened.open());
+	act(() => opened.drop(1006));
+	await waitFor(3_000);
+	refuseUpgrade(RecordingSocket.last as RecordingSocket);
+	await waitFor(3_000);
+});
