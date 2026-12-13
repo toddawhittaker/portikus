@@ -15,11 +15,10 @@ import { loadOpenSession } from "../sessions/rotate.js";
 import { withProjects } from "../workspaces/coding-agents.js";
 import {
 	createPendingWork,
-	dropPresence,
-	openPresence,
 	touchPresence,
 	workspaceUpgradeGuard,
 } from "../workspaces/presence.js";
+import { holdPresence, type PresenceHold } from "../workspaces/presence-hold.js";
 import { createSocketSlots } from "../workspaces/socket-slots.js";
 import { createStatusSender, type StatusSender } from "../workspaces/status-sender.js";
 import { layoutMessage, type WorkspaceHub } from "../workspaces/workspace-hub.js";
@@ -45,7 +44,8 @@ export const MAX_MESSAGES_PER_SECOND = 20;
 interface Subscriber {
 	socket: WebSocket;
 	status: StatusSender;
-	connectionId: string;
+	/** Gives back the owner's presence row; does nothing for an administrator. */
+	releasePresence: () => Promise<void>;
 	sessionToken: string | null;
 	/** Opened as the workspace's owner; any other viewer is an administrator. */
 	owner: boolean;
@@ -267,10 +267,6 @@ export function registerWorkspaceSocket(
 		return null;
 	}
 
-	async function dropConnection(connectionId: string): Promise<void> {
-		await dropPresence(db, connectionId);
-	}
-
 	/**
 	 * Revocation must take effect at once, so every tick re-checks the session
 	 * and role behind each open socket, before the workspace is read for the
@@ -282,7 +278,7 @@ export function registerWorkspaceSocket(
 			if (!refusal) continue;
 			watcher.sockets.delete(subscriber);
 			subscriber.socket.close(refusal.code, refusal.reason);
-			await dropConnection(subscriber.connectionId);
+			await subscriber.releasePresence();
 		}
 	}
 
@@ -350,7 +346,6 @@ export function registerWorkspaceSocket(
 			socket.pause();
 
 			const workspaceId = (request.params as { id: string }).id;
-			const connectionId = crypto.randomUUID();
 			const userId = request.user?.id ?? "";
 			if (!userSockets.take(userId)) {
 				socket.close(CloseCode.TOO_MANY_SOCKETS, "too many workspace connections");
@@ -364,6 +359,10 @@ export function registerWorkspaceSocket(
 			if (!present) {
 				adminSockets.set(workspaceId, (adminSockets.get(workspaceId) ?? 0) + 1);
 			}
+			// Open only for the owner, and refreshed by the browser's heartbeats.
+			let presence: PresenceHold | null = null;
+			const releasePresence = (): Promise<void> =>
+				presence ? presence.release() : Promise.resolve();
 			let released = false;
 			// Every close path calls this; it gives back each slot once.
 			const releaseSlots = (): void => {
@@ -381,7 +380,7 @@ export function registerWorkspaceSocket(
 			} catch (error) {
 				request.log.error({ err: error, workspaceId }, "workspace socket setup failed");
 				releaseSlots();
-				track(dropConnection(connectionId).catch(() => {}));
+				track(releasePresence());
 				socket.close(CloseCode.SERVER_ERROR, "internal error");
 				socket.resume();
 			}
@@ -390,14 +389,19 @@ export function registerWorkspaceSocket(
 			// setup was waiting on the database.
 			function abandoned(): boolean {
 				if (socket.readyState === socket.OPEN) return false;
-				track(dropConnection(connectionId).catch(() => {}));
+				track(releasePresence());
 				releaseSlots();
 				socket.resume();
 				return true;
 			}
 
 			async function setUp(): Promise<void> {
-				if (present) await openPresence(db, workspaceId, connectionId);
+				if (present) {
+					presence = await holdPresence(db, workspaceId, request.log, {
+						refreshOnTimer: false,
+					});
+				}
+				const connectionId = presence?.connectionId;
 				if (abandoned()) return;
 
 				const workspace = await readWorkspace(workspaceId);
@@ -416,7 +420,7 @@ export function registerWorkspaceSocket(
 				const subscriber: Subscriber = {
 					socket,
 					status,
-					connectionId,
+					releasePresence,
 					sessionToken: request.sessionToken,
 					owner: present,
 				};
@@ -451,7 +455,7 @@ export function registerWorkspaceSocket(
 							return;
 						}
 
-						if (present) await touchPresence(db, connectionId);
+						if (connectionId) await touchPresence(db, connectionId);
 						// Only the owner's own key presses hold off idle stop (ADR 0032).
 						if (present && activity) await recordActivity(db, workspaceId);
 					} catch (error) {
@@ -480,14 +484,7 @@ export function registerWorkspaceSocket(
 						{ workspaceId, connectionId, userId: request.user?.id },
 						"workspace socket closed",
 					);
-					try {
-						await dropConnection(connectionId);
-					} catch (error) {
-						request.log.error(
-							{ err: error, connectionId },
-							"failed to delete workspace connection",
-						);
-					}
+					await releasePresence();
 				}
 
 				socket.on("message", onMessage);

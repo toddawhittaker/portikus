@@ -153,7 +153,6 @@ const terminalPipe =
 			log,
 			cols: 80,
 			rows: 24,
-			presence: false,
 			...extra,
 		});
 

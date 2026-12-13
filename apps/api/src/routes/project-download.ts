@@ -20,7 +20,7 @@ import {
 	claimLongOperation,
 	releaseLongOperation,
 } from "../workspaces/long-operation.js";
-import { holdPresenceWhile } from "../workspaces/presence.js";
+import { holdPresenceWhile } from "../workspaces/presence-hold.js";
 import {
 	type OwnedProject,
 	type OwnedScope,
@@ -137,7 +137,7 @@ export function registerProjectDownloadRoute(
 		stream.on("error", release);
 		// Streaming counts as presence, so the idle stop waits for it.
 		try {
-			await holdPresenceWhile(db, scope.workspaceId, stream);
+			await holdPresenceWhile(db, scope.workspaceId, stream, request.log);
 		} catch (error) {
 			stream.destroy();
 			throw error;
