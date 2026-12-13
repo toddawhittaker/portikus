@@ -7,7 +7,7 @@
  * container runs out of memory; an unprivileged process may raise its own.
  */
 
-export const MAX_PROCESSES = 1700;
+const MAX_PROCESSES = 1700;
 const OOM_SCORE_ADJ = "500";
 
 // Absolute, because a student's PATH can start with a project folder such

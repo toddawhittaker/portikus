@@ -5,6 +5,7 @@ import {
 	MAX_CODING_AGENT_TERMINALS,
 } from "./coding-agent-status.js";
 import { ListeningService } from "./listening.js";
+import { TerminalDimension } from "./terminal.js";
 import { Workspace } from "./workspace.js";
 
 /** How often a browser sends a heartbeat; presence must outlast it (SPEC.md §6.4). */
@@ -54,8 +55,8 @@ export const TerminalClientMessage = z.discriminatedUnion("type", [
 	z.object({ type: z.literal("input"), data: z.string() }),
 	z.object({
 		type: z.literal("resize"),
-		cols: z.number().int().min(1).max(1000),
-		rows: z.number().int().min(1).max(1000),
+		cols: TerminalDimension,
+		rows: TerminalDimension,
 	}),
 ]);
 export type TerminalClientMessage = z.infer<typeof TerminalClientMessage>;
@@ -95,8 +96,8 @@ export const TerminalServerMessage = z.discriminatedUnion("type", [
 	// terminal to it rather than resize the student's (ADR 0063).
 	z.object({
 		type: z.literal("size"),
-		cols: z.number().int().min(1).max(1000),
-		rows: z.number().int().min(1).max(1000),
+		cols: TerminalDimension,
+		rows: TerminalDimension,
 	}),
 	z.object({
 		type: z.literal("error"),

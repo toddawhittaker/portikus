@@ -5,7 +5,7 @@ import {
 	ProjectPath,
 } from "@portikus/contracts";
 import { AgentFailure } from "./errors.js";
-import { resolveInProject } from "./files.js";
+import { projectPath } from "./projects.js";
 import {
 	type RipgrepControl,
 	type RipgrepResult,
@@ -122,8 +122,7 @@ export async function searchFileNames(
 	limit: number,
 	options: FileNameSearchOptions = {},
 ): Promise<FileNameSearchResponse> {
-	// The same gate every file route uses, so the root is the same folder.
-	const root = await resolveInProject(homeDir, slug, "", { mustExist: true });
+	const root = await projectPath(slug, homeDir);
 	if (options.signal?.aborted) return { paths: [], truncated: false };
 
 	const wanted = Math.min(limit, MAX_FILE_NAME_MATCHES);
@@ -154,7 +153,7 @@ export async function searchFileNames(
 		result = await runRipgrep(
 			{
 				args: RG_ARGS,
-				cwd: root.path,
+				cwd: root,
 				separator: "\0",
 				slots,
 				timeoutMs: options.timeoutMs ?? FILE_NAME_SEARCH_TIMEOUT_MS,

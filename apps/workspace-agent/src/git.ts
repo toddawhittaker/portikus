@@ -1,6 +1,7 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import {
+	GIT_OBJECT_ID_PATTERN,
 	type GitDiff,
 	type GitEntry,
 	type GitStatus,
@@ -18,6 +19,7 @@ import {
 	runGit,
 } from "./git-runner.js";
 import { withProject } from "./project-dir.js";
+import { projectPath } from "./projects.js";
 
 /**
  * Where a failed Git read is noted: the operation and its exit status, never
@@ -122,7 +124,7 @@ function readBranchHeader(status: GitStatus, record: string): void {
 	const value = rest.join(" ");
 	if (key === "branch.oid") {
 		// "(initial)" means there is no commit yet.
-		status.oid = OBJECT_ID.test(value) ? value : null;
+		status.oid = GIT_OBJECT_ID_PATTERN.test(value) ? value : null;
 	} else if (key === "branch.head") {
 		if (value === "(detached)") {
 			status.detached = true;
@@ -175,12 +177,6 @@ function parseEntry(record: string, origPath: string | undefined): GitEntry | nu
 		};
 	}
 	return null;
-}
-
-/** The project directory, or a failure if the project is missing. */
-export async function projectDir(homeDir: string, slug: string): Promise<string> {
-	const target = await resolveInProject(homeDir, slug, "", { mustExist: true });
-	return target.path;
 }
 
 /**
@@ -236,7 +232,7 @@ export async function gitStatus(
 ): Promise<GitStatus> {
 	const status = await readStatus(homeDir, slug, options);
 	if (!options.noLinks || !status.repo) return status;
-	return withoutLinks(await projectDir(homeDir, slug), status);
+	return withoutLinks(await projectPath(slug, homeDir), status);
 }
 
 async function readStatus(
@@ -244,7 +240,7 @@ async function readStatus(
 	slug: string,
 	options: { hidden: boolean; log?: GitDebugLog },
 ): Promise<GitStatus> {
-	const dir = await projectDir(homeDir, slug);
+	const dir = await projectPath(slug, homeDir);
 	if (!(await isRepoRoot(dir))) {
 		return emptyStatus();
 	}
@@ -346,7 +342,7 @@ export async function diffablePath(
 	relPath: string,
 	options: { noLinks?: boolean } = {},
 ): Promise<{ dir: string; repo: boolean; target: { path: string } }> {
-	const dir = await projectDir(homeDir, slug);
+	const dir = await projectPath(slug, homeDir);
 	const target = await resolveInProject(homeDir, slug, relPath, {
 		mustExist: false,
 		noLinks: options.noLinks,
@@ -399,9 +395,6 @@ export async function gitDiff(
 	);
 	return finishDiff(before, after, state.unmerged, origPath);
 }
-
-/** A full object id: SHA-1 is 40 hex characters, SHA-256 is 64. */
-export const OBJECT_ID = /^[0-9a-f]{40}$|^[0-9a-f]{64}$/;
 
 /** Read a blob out of an arbitrary object, with the same cap as HEAD. */
 export async function showFromRev(

@@ -1,4 +1,5 @@
 import {
+	GIT_OBJECT_ID_PATTERN,
 	GitRef,
 	GitStatusQuery,
 	NO_LINKS_QUERY,
@@ -7,7 +8,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { AgentFailure, sendError } from "./errors.js";
-import { gitDiff, gitStatus, OBJECT_ID } from "./git.js";
+import { gitDiff, gitStatus } from "./git.js";
 import { baselineDiff, baselineStatus } from "./git-baseline.js";
 import { refDiff } from "./git-compare.js";
 
@@ -20,7 +21,7 @@ function noLinks(query: unknown): boolean {
 
 /** A full object id, SHA-1 or SHA-256. Anything else is refused. */
 const ObjectQuery = z.object({
-	object: z.string().regex(OBJECT_ID),
+	object: z.string().regex(GIT_OBJECT_ID_PATTERN),
 });
 
 const BaselineDiffQuery = ObjectQuery.extend({ path: ProjectPath });
