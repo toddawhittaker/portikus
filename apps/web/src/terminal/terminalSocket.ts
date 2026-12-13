@@ -1,4 +1,5 @@
 import { CloseCode } from "@portikus/contracts";
+import { backoff } from "../api/backoff.js";
 import { sessionEnded } from "../api/sessionEnded.js";
 import { wsUrl } from "../api/ws.js";
 import { decodeTerminalFrame, type TerminalGoneReason } from "./terminalFrames.js";
@@ -84,7 +85,7 @@ export function openTerminalSocket(
 	let stopped = false;
 	let socket: WebSocket | null = null;
 	let retry: ReturnType<typeof setTimeout> | undefined;
-	let backoffMs = RECONNECT_MS;
+	const wait = backoff(RECONNECT_MS, MAX_RECONNECT_MS);
 	let attempts = 0;
 	let queued = "";
 	let queueFull = false;
@@ -127,7 +128,7 @@ export function openTerminalSocket(
 		socket = next;
 
 		next.onopen = () => {
-			backoffMs = RECONNECT_MS;
+			wait.reset();
 			attempts = 0;
 			if (queued !== "") next.send(inputFrame(queued));
 			dropQueue();
@@ -204,9 +205,7 @@ export function openTerminalSocket(
 				return;
 			}
 			events.onReconnecting();
-			const wait = backoffMs;
-			backoffMs = Math.min(backoffMs * 2, MAX_RECONNECT_MS);
-			retry = setTimeout(connect, wait);
+			retry = setTimeout(connect, wait.next());
 		};
 	}
 
