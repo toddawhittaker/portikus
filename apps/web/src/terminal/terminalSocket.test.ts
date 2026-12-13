@@ -6,7 +6,7 @@ import {
 	MAX_RECONNECT_ATTEMPTS,
 	MAX_RECONNECT_MS,
 	openTerminalSocket,
-	QUEUED_INPUT_MAX_BYTES,
+	QUEUED_INPUT_MAX_FRAME_BYTES,
 	RECONNECT_MS,
 	type TerminalSocketEvents,
 } from "./terminalSocket.js";
@@ -247,7 +247,7 @@ test("input typed while the socket connects is sent in order as it opens (SPEC.m
 	expect(last().sent).toEqual([]);
 	last().open();
 	channel.send({ type: "input", data: "after" });
-	expect(last().sent).toEqual([input("l"), input("s"), input("\r"), input("after")]);
+	expect(last().sent).toEqual([input("ls\r"), input("after")]);
 	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
 });
 
@@ -263,25 +263,61 @@ test("input typed while a dropped socket waits to retry goes out on the new sock
 	expect(FakeWebSocket.all[0]?.sent).toEqual([]);
 });
 
-test("queued input stops at the cap in UTF-8 bytes, and nothing after the cut is kept", () => {
+/** The UTF-8 size of a frame as it goes on the wire. */
+function bytes(frame: string): number {
+	return new TextEncoder().encode(frame).length;
+}
+
+/** The API's limit on input held before it reaches the agent (SPEC.md §24.1). */
+const RELAY_HELD_BYTES = 64 * 1024;
+const RELAY_HELD_FRAMES = 256;
+
+test("queued input stops at the cap on its frame's size, and nothing after the cut is kept", () => {
 	const channel = openTerminalSocket("/workspaces/w1/terminals/t1/ws", events());
-	const half = "a".repeat(QUEUED_INPUT_MAX_BYTES / 2);
+	const room = QUEUED_INPUT_MAX_FRAME_BYTES - bytes(input(""));
+	const half = "a".repeat(room / 2);
 	channel.send({ type: "input", data: half });
 	// Two bytes each in UTF-8: one more than fits beside the half already kept.
-	const tooMuch = "é".repeat(QUEUED_INPUT_MAX_BYTES / 4 + 1);
+	const tooMuch = "é".repeat(room / 4 + 1);
 	channel.send({ type: "input", data: tooMuch });
 	channel.send({ type: "input", data: "b" });
 	last().open();
 	expect(last().sent).toEqual([input(half)]);
 });
 
-test("input up to exactly the cap is all kept", () => {
+test("input up to exactly the cap is all kept, as one frame", () => {
 	const channel = openTerminalSocket("/workspaces/w1/terminals/t1/ws", events());
-	const all = "a".repeat(QUEUED_INPUT_MAX_BYTES - 1);
+	const all = "a".repeat(QUEUED_INPUT_MAX_FRAME_BYTES - bytes(input("")) - 1);
 	channel.send({ type: "input", data: all });
 	channel.send({ type: "input", data: "z" });
 	last().open();
-	expect(last().sent).toEqual([input(all), input("z")]);
+	expect(last().sent).toEqual([input(`${all}z`)]);
+	expect(bytes(last().sent[0] ?? "")).toBe(QUEUED_INPUT_MAX_FRAME_BYTES);
+});
+
+test("more keys than the API holds frames for go out as one frame", () => {
+	const channel = openTerminalSocket("/workspaces/w1/terminals/t1/ws", events());
+	const keys = Array.from({ length: RELAY_HELD_FRAMES + 44 }, (_, i) =>
+		String.fromCharCode(97 + (i % 26)),
+	);
+	for (const key of keys) channel.send({ type: "input", data: key });
+	last().open();
+	expect(last().sent).toEqual([input(keys.join(""))]);
+});
+
+test("a paste heavy in escaped characters stays under the API's limit", () => {
+	const channel = openTerminalSocket("/workspaces/w1/terminals/t1/ws", events());
+	// Each three characters take ten bytes once JSON escapes them.
+	const chunk = '\u0001"\\'.repeat(1000);
+	for (let i = 0; i < 30; i++) channel.send({ type: "input", data: chunk });
+	last().open();
+	expect(last().sent).toHaveLength(1);
+	const frame = last().sent[0] ?? "";
+	expect(bytes(frame)).toBeLessThanOrEqual(QUEUED_INPUT_MAX_FRAME_BYTES);
+	expect(QUEUED_INPUT_MAX_FRAME_BYTES).toBeLessThan(RELAY_HELD_BYTES);
+	const sent = JSON.parse(frame) as { data: string };
+	expect(sent.data.length % chunk.length).toBe(0);
+	expect(sent.data.length).toBeGreaterThan(0);
 });
 
 test("a connection that fails for good drops the queued input", () => {
@@ -303,6 +339,22 @@ test("a stopped socket drops its queue and queues nothing more", () => {
 	channel.send({ type: "input", data: "gone" });
 	channel.stop();
 	channel.send({ type: "input", data: "later" });
+	last().open();
+	expect(last().sent).toEqual([]);
+});
+
+test.each([
+	["too many sockets", CloseCode.TOO_MANY_SOCKETS],
+	["a close the caller takes", CloseCode.LIVE_HELP_ENDED],
+	["a session that ended", CloseCode.SESSION_ENDED],
+])("%s drops the queued input", (_name, code) => {
+	const channel = openTerminalSocket("/workspaces/w1/terminals/t1/ws", {
+		...events(),
+		onCloseCode: (closed) => closed === CloseCode.LIVE_HELP_ENDED,
+	});
+	channel.send({ type: "input", data: "lost" });
+	last().drop(code);
+	// Nothing is left to send, even if the closed socket reported an open.
 	last().open();
 	expect(last().sent).toEqual([]);
 });
