@@ -87,6 +87,22 @@ test("a root whose start time does not match is left alone", async () => {
 	}
 });
 
+// The start time read just before each kill is the guard against a reused PID.
+test("a tree stop skips a process whose start time no longer matches, and signals one that does", async () => {
+	const child = spawn("sleep", ["30"]);
+	try {
+		const pid = child.pid as number;
+		const start = (await readStartTime(pid)) as string;
+		await stopProcesses([{ pid, startTime: String(Number(start) + 1) }], 0);
+		expect(await readStartTime(pid)).toBe(start);
+		const exited = new Promise((resolve) => child.on("exit", resolve));
+		await stopProcesses([{ pid, startTime: start }], 0);
+		await expect(exited).resolves.toBeDefined();
+	} finally {
+		child.kill("SIGKILL");
+	}
+});
+
 test("a zombie counts as gone, so no SIGKILL waits on it", async () => {
 	const { parent, zombie } = await spawnZombie();
 	try {
