@@ -8,6 +8,11 @@ import {
 } from "./admin.js";
 import { WorkspaceDockerConfig } from "./docker-cache.js";
 import { Timezone } from "./settings.js";
+import {
+	KEPT_HOME_VOLUME_PATTERN,
+	WORKSPACE_INSTANCE_PATTERN,
+	WORKSPACE_VOLUME_PATTERN,
+} from "./workspace-names.js";
 
 /**
  * The instance create's operation wait. The worker's create budget is this
@@ -342,7 +347,7 @@ export type AddedPackagesResponse = z.infer<typeof AddedPackagesResponse>;
 /** A workspace's own custom volume, the only kind a snapshot is deleted from. */
 export const WorkspaceVolumeName = z
 	.string()
-	.regex(/^ws-[0-9a-f]{24}-(home|docker|recovery)$/, "Must be a workspace volume");
+	.regex(WORKSPACE_VOLUME_PATTERN, "Must be a workspace volume");
 
 /** A pre-change snapshot; the backup's own `portikus-backup` never matches. */
 export const PreChangeSnapshotName = z
@@ -352,12 +357,12 @@ export const PreChangeSnapshotName = z
 /** A workspace instance; the only kind the controller deletes whole (SPEC.md 24.9). */
 export const WorkspaceInstanceName = z
 	.string()
-	.regex(/^ws-[0-9a-f]{24}$/, "Must be a workspace instance");
+	.regex(WORKSPACE_INSTANCE_PATTERN, "Must be a workspace instance");
 
 /** A home kept by Replace home, the only volume the controller deletes by name. */
 export const KeptHomeVolumeName = z
 	.string()
-	.regex(/^ws-[0-9a-f]{24}-home-replaced-[0-9]{1,20}$/, "Must be a kept home");
+	.regex(KEPT_HOME_VOLUME_PATTERN, "Must be a kept home");
 
 /** Response body for `GET /volumes/kept`. */
 export const KeptVolumesResponse = z.object({

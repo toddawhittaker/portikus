@@ -1,6 +1,10 @@
 // What the provider's parts share: the host they run against and small Incus instance helpers.
 import { setTimeout as sleep } from "node:timers/promises";
-import { InstanceName } from "@portikus/contracts";
+import {
+	InstanceName,
+	type WorkspaceVolumeKind,
+	workspaceVolumeName,
+} from "@portikus/contracts";
 import type { Logger } from "@portikus/observability";
 import { checked, type IncusClient, IncusError } from "./incus.js";
 import {
@@ -81,13 +85,13 @@ export function enc(name: string): string {
 function volumeDevice(
 	host: ProviderHost,
 	name: string,
-	kind: string,
+	kind: WorkspaceVolumeKind,
 	path: string,
 ): Record<string, string> {
 	return {
 		type: "disk",
 		pool: host.pool,
-		source: `${name}-${kind}`,
+		source: workspaceVolumeName(name, kind),
 		path,
 		"limits.read": host.diskIoLimit,
 		"limits.write": host.diskIoLimit,

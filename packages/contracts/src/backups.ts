@@ -5,6 +5,7 @@ import {
 	PreChangeSnapshotName,
 	WorkspaceVolumeName,
 } from "./controller.js";
+import { WORKSPACE_INSTANCE_PATTERN } from "./workspace-names.js";
 
 /**
  * Backups run from the admin page (SPEC.md §24.9, §24.11; ADR 0024). The API
@@ -17,8 +18,6 @@ import {
 export const BACKUP_STAMP_PATTERN = /^[0-9]{8}T[0-9]{6}Z$/;
 /** A pre-change database dump in the VM's `dumps/` directory on the host. */
 export const BACKUP_DUMP_PATTERN = /^portikus-pre-[a-z0-9][a-z0-9-]{0,62}\.dump$/;
-/** A workspace's Incus instance name. */
-export const BACKUP_INSTANCE_PATTERN = /^ws-[0-9a-f]{24}$/;
 /** The side-copy folder in `/home/student`, derived from the set's stamp. */
 export const BACKUP_RESTORE_DIR_PATTERN =
 	/^restored-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}$/;
@@ -30,7 +29,7 @@ export const BACKUP_REPORT_MAX_BYTES = 256 * 1024;
 
 export const BackupStamp = z.string().regex(BACKUP_STAMP_PATTERN);
 export const BackupDumpFile = z.string().regex(BACKUP_DUMP_PATTERN);
-export const BackupInstance = z.string().regex(BACKUP_INSTANCE_PATTERN);
+export const BackupInstance = z.string().regex(WORKSPACE_INSTANCE_PATTERN);
 export const BackupRestoreDir = z.string().regex(BACKUP_RESTORE_DIR_PATTERN);
 /** The controller's own names, so the API and the controller check the same forms. */
 export const BackupSnapshotVolume = WorkspaceVolumeName;
