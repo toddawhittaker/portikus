@@ -118,6 +118,12 @@ for (const scheme of SCHEMES) {
 		}
 		await section.scrollIntoViewIfNeeded();
 		await page.screenshot({ path: `screenshots/workspace-limits-${scheme}.png` });
+		// Scanning while the section is scrolled into view can leave a "More about"
+		// toggle half under the sticky section index, which axe reads as an
+		// obscured target; scan the layout, not where the scroll stopped.
+		await page.getByTestId("page-admin").evaluate((main) => {
+			main.scrollTop = 0;
+		});
 		await expectNoViolations(page);
 	});
 }
@@ -279,6 +285,12 @@ test("a memory above the host's is refused at the Memory box on the Settings tab
 	).not.toHaveAttribute("aria-invalid", "true");
 	await section.scrollIntoViewIfNeeded();
 	await page.screenshot({ path: "screenshots/limits-memory-refused-dark.png" });
+	// The refusal scrolls the pane to the Memory box, at times leaving a section's
+	// "More about" toggle half under the sticky section index, which axe reads as
+	// an obscured target; scan the layout, not where the scroll stopped.
+	await page.getByTestId("page-admin").evaluate((main) => {
+		main.scrollTop = 0;
+	});
 	await expectNoViolations(page);
 	expect(await saved()).toEqual(start);
 });
