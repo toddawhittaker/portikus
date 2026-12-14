@@ -189,3 +189,118 @@ test("a page is cut after filtering and sorting, and total counts every match", 
 	]);
 	expect(queryAdminUsers(many, {}).users).toHaveLength(120);
 });
+
+/** The usage columns' sorts (SPEC.md section 20.1). */
+function win(cpuPercent: number, downMbit: number | null, upMbit: number | null) {
+	return { seconds: 300, short: false, cpuPercent, downMbit, upMbit };
+}
+
+function withUsage(
+	name: string,
+	usage: NonNullable<AdminWorkspaceSummary["usage"]> | null,
+) {
+	return account(name, summary({ usage }));
+}
+
+function usageOf(
+	five: ReturnType<typeof win> | null,
+	totalBytes: number | null,
+	fifteen: ReturnType<typeof win> | null = null,
+): NonNullable<AdminWorkspaceSummary["usage"]> {
+	return {
+		windows: { "1": null, "5": five, "15": fifteen },
+		storage:
+			totalBytes === null
+				? null
+				: {
+						rootBytes: totalBytes,
+						homeBytes: 0,
+						dockerBytes: 0,
+						recoveryBytes: 0,
+						totalBytes,
+						observedAt: "2026-09-26T14:00:00.000Z",
+					},
+	};
+}
+
+const lo = withUsage("Lo", usageOf(win(10, 1, 1), 100, win(90, 50, 50)));
+const hi = withUsage("Hi", usageOf(win(80, 0.5, 30), 900, win(5, 0, 0)));
+const mid = withUsage("Mid", usageOf(win(40, 20, null), 500));
+const blank = withUsage("Blank", usageOf(null, null));
+const noUsage = account("NoUsage", null);
+const noFigures = withUsage("NoFigures", null);
+const usageUsers = [lo, hi, mid, blank, noUsage, noFigures];
+
+test("cpu sorts by the window's percent, blanks last either way", () => {
+	expect(names(queryAdminUsers(usageUsers, { sort: "cpu" }))).toEqual([
+		"Lo",
+		"Mid",
+		"Hi",
+		"Blank",
+		"NoUsage",
+		"NoFigures",
+	]);
+	expect(
+		names(queryAdminUsers(usageUsers, { sort: "cpu", dir: "descending" })),
+	).toEqual(["Hi", "Mid", "Lo", "Blank", "NoUsage", "NoFigures"]);
+});
+
+test("the window picks which figures cpu and network sort by; 5 is the default", () => {
+	const fifteen = queryAdminUsers(usageUsers, { sort: "cpu", window: "15" });
+	// Mid has no 15-minute figures, so it goes last with the others.
+	expect(names(fifteen).slice(0, 2)).toEqual(["Hi", "Lo"]);
+	expect(names(fifteen).slice(2)).toEqual(["Mid", "Blank", "NoUsage", "NoFigures"]);
+	const dflt = queryAdminUsers(usageUsers, { sort: "cpu" });
+	expect(names(dflt)).toEqual(
+		names(queryAdminUsers(usageUsers, { sort: "cpu", window: "5" })),
+	);
+	// An empty window has no figures for anyone.
+	expect(names(queryAdminUsers(usageUsers, { sort: "cpu", window: "1" }))).toEqual([
+		"Lo",
+		"Hi",
+		"Mid",
+		"Blank",
+		"NoUsage",
+		"NoFigures",
+	]);
+});
+
+test("network sorts by download plus upload, a missing direction counting as zero", () => {
+	// Lo 2, Mid 20, Hi 30.5.
+	expect(names(queryAdminUsers(usageUsers, { sort: "network" }))).toEqual([
+		"Lo",
+		"Mid",
+		"Hi",
+		"Blank",
+		"NoUsage",
+		"NoFigures",
+	]);
+	expect(
+		names(queryAdminUsers(usageUsers, { sort: "network", dir: "descending" })).slice(
+			0,
+			3,
+		),
+	).toEqual(["Hi", "Mid", "Lo"]);
+});
+
+test("a window with neither direction measured sorts last, not as zero", () => {
+	const unmeasured = withUsage("Unmeasured", usageOf(win(1, null, null), null));
+	const quiet = withUsage("Quiet", usageOf(win(1, 0, 0), null));
+	expect(
+		names(queryAdminUsers([unmeasured, quiet], { sort: "network", dir: "descending" })),
+	).toEqual(["Quiet", "Unmeasured"]);
+});
+
+test("storage sorts by the total, and a missing volumes figure sorts last", () => {
+	expect(names(queryAdminUsers(usageUsers, { sort: "storage" }))).toEqual([
+		"Lo",
+		"Mid",
+		"Hi",
+		"Blank",
+		"NoUsage",
+		"NoFigures",
+	]);
+	expect(
+		names(queryAdminUsers(usageUsers, { sort: "storage", dir: "descending" })),
+	).toEqual(["Hi", "Mid", "Lo", "Blank", "NoUsage", "NoFigures"]);
+});

@@ -82,6 +82,9 @@ export const ACCOUNT_SORT_COLUMNS = [
 	"role",
 	"workspace",
 	"activity",
+	"cpu",
+	"network",
+	"storage",
 ] as const;
 
 /**
