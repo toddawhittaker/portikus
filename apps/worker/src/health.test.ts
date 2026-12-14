@@ -96,6 +96,23 @@ dbTest("only the newest sample keeps the instance list", async () => {
 	expect(lists).toEqual([0, 0, 1]);
 });
 
+dbTest("only the newest sample keeps the volume use", async () => {
+	const controller = new FakeControllerClient();
+	const host = controller.hostResult as Exclude<typeof controller.hostResult, Error>;
+	const use = { rootBytes: 1, homeBytes: 2, dockerBytes: 3, recoveryBytes: 4 };
+	controller.hostResult = { ...host, instances: [], volumes: { "ws-a": use } };
+	const { logger } = collectingLogger();
+	const tick = createHealthSampler({ db: tdb.db, controller, logger });
+	await tick();
+	await tick();
+	await tick();
+
+	const volumes = (await samples()).map(
+		(r) => HealthSample.parse(r.sample).host?.volumes,
+	);
+	expect(volumes).toEqual([null, null, { "ws-a": use }]);
+});
+
 dbTest("an unreachable controller still writes a row with the error code", async () => {
 	const controller = new FakeControllerClient();
 	controller.hostResult = new ControllerClientError("INCUS_UNAVAILABLE", "down");
