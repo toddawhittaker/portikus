@@ -34,6 +34,12 @@
 	font-variant-ligatures: none;
 }
 
+/* The guard's reason is a sentence, so it wraps and reads in the page's own face. */
+.pk-monitor-stats dd.pk-monitor-slowed {
+	font-family: var(--font-sans);
+	color: var(--ink);
+}
+
 /* "100 B / 200 B" may break between the figures, never inside one. */
 .pk-monitor-stats dd > span {
 	white-space: nowrap;

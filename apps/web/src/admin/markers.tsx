@@ -30,11 +30,12 @@ const MARKER_ORDER: (keyof AccountMarkers)[] = [
 const NEUTRAL_KEYS: (keyof AccountMarkers)[] = ["disabled", "notSignedInYet"];
 const NEUTRAL = new Set(NEUTRAL_KEYS.map((key) => MARKER_LABEL[key]));
 
-type GuardState = Pick<AdminWorkspaceSummary, "cpuThrottle" | "memoryFlag">;
+type GuardState = Pick<AdminWorkspaceSummary, "cpuThrottle" | "memoryFlag"> &
+	Partial<Pick<AdminWorkspaceSummary, "networkThrottle">>;
 
 /**
  * The marker labels an account carries, in a fixed order (ADR 0026),
- * then its workspace's resource guard tags (ADR 0032).
+ * then its workspace's resource guard tags (ADR 0032, ADR 0089).
  */
 export function markerLabels(
 	markers: AccountMarkers | undefined,
@@ -46,6 +47,7 @@ export function markerLabels(
 	if (workspace?.cpuThrottle) labels.push("Throttled");
 	// A throttle a restart does not lift (SPEC.md §19.4).
 	if (workspace?.cpuThrottle?.held) labels.push("Held");
+	if (workspace?.networkThrottle) labels.push("Throttled (network)");
 	if (workspace?.memoryFlag) labels.push("High memory");
 	return labels;
 }

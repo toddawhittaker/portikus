@@ -75,3 +75,80 @@ export function GuardPreview({ value }: { value: Value }) {
 		</div>
 	);
 }
+
+/** The network guard's keys a preview reads. */
+type NetworkPreviewKey = Extract<
+	NumberKey,
+	| "networkGuardWindowMinutes"
+	| "networkGuardUpThresholdMbit"
+	| "networkGuardDownThresholdMbit"
+	| "networkThrottleUpMbit"
+	| "networkThrottleDownMbit"
+	| "networkGuardLiftMinutes"
+>;
+
+function mbit(n: number | null): string {
+	return `${n === null ? "…" : n.toLocaleString("en-US")} Mbit/s`;
+}
+
+/**
+ * The network guard's rules as two sentences, one per direction, built from
+ * the boxes whether saved or not (SPEC.md section 19.4). A box that does not
+ * hold a number yet reads as "…".
+ */
+function networkSentences(
+	value: (key: NetworkPreviewKey) => string | undefined,
+): string[][] {
+	const period = whole(value("networkGuardWindowMinutes"));
+	const quiet = whole(value("networkGuardLiftMinutes"));
+	const over = period === null ? "…" : minutes(period);
+	const lift = ` until it stays quiet for ${quiet === null ? "…" : minutes(quiet)}.`;
+	return [
+		[
+			"If a workspace uploads more than ",
+			`${mbit(whole(value("networkGuardUpThresholdMbit")))} for ${over}`,
+			", its upload is held to ",
+			mbit(whole(value("networkThrottleUpMbit"))),
+			lift,
+		],
+		[
+			"If it downloads more than ",
+			`${mbit(whole(value("networkGuardDownThresholdMbit")))} for ${over}`,
+			", its download is held to ",
+			mbit(whole(value("networkThrottleDownMbit"))),
+			lift,
+		],
+	];
+}
+
+/** The network guard's rules in plain words, above its boxes. */
+export function NetworkPreview({
+	value,
+	enabled,
+}: {
+	value: (key: NetworkPreviewKey) => string | undefined;
+	enabled: boolean;
+}) {
+	return (
+		<div className="pk-guard-preview" data-testid="network-preview">
+			<p className="pk-overline">In plain words</p>
+			{enabled ? (
+				networkSentences(value).map((parts) => (
+					<p className="pk-guard-preview-line" key={parts[0]}>
+						{parts.map((part, index) =>
+							index % 2 === 1 ? (
+								<strong key={part}>{part}</strong>
+							) : (
+								<span key={part}>{part}</span>
+							),
+						)}
+					</p>
+				))
+			) : (
+				<p className="pk-guard-preview-line">
+					The network guard is off: no workspace is slowed for heavy network use.
+				</p>
+			)}
+		</div>
+	);
+}

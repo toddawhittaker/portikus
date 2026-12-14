@@ -77,6 +77,27 @@ test("a throttle shows the notice; dismissing it lasts until a new throttle", as
 	expect(screen.getByTestId("throttle-announce").textContent).not.toBe("");
 });
 
+test("a network throttle shows its own notice and says so when it lifts", async () => {
+	const { push } = await openShell();
+	push({
+		networkThrottle: {
+			at: "2026-09-25T12:00:00.000Z",
+			windowMinutes: 15,
+			up: { averageMbit: 7, thresholdMbit: 5, rateMbit: 2 },
+			down: null,
+		},
+	});
+	expect((await screen.findByTestId("network-throttle-notice")).textContent).toContain(
+		"Slowed to 2 Mbit/s up because it uploaded over 5 Mbit/s for 15 minutes",
+	);
+	// The CPU notice is its own; this slowdown does not raise it.
+	expect(screen.queryByTestId("throttle-notice")).toBeNull();
+
+	push({ networkThrottle: null });
+	expect(screen.queryByTestId("network-throttle-notice")).toBeNull();
+	expect(await screen.findByText("Your workspace is back to full speed")).toBeDefined();
+});
+
 test("Still working? sends activity, and an unanswered stop says why", async () => {
 	const { socket, push } = await openShell();
 	// Nearly at the deadline, so the stop that follows is the idle stop.

@@ -61,7 +61,10 @@ export function WorkspaceDetail({
 	// Sections that need the detail wait for it; an account without a workspace has none to wait for.
 	const settled = data !== null || workspaceId === null;
 	const problem =
-		data !== null && (data.cpuThrottle !== null || data.memoryFlag !== null);
+		data !== null &&
+		(data.cpuThrottle !== null ||
+			data.memoryFlag !== null ||
+			data.workspace.networkThrottle !== null);
 
 	const [tab, setTab] = useState<InspectorTab>("overview");
 	const focusHeading = useCallback(() => headingRef.current?.focus(), []);

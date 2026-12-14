@@ -391,7 +391,7 @@ export function useUpdateGuard() {
 	);
 }
 
-/** Lift a CPU throttle or clear a memory flag (ADR 0032). */
+/** Lift a CPU or network throttle, or clear a memory flag (ADR 0032, ADR 0089). */
 export function useGuardClear() {
 	return useAdminWrite(
 		({
@@ -399,7 +399,7 @@ export function useGuardClear() {
 			action,
 		}: {
 			workspaceId: string;
-			action: "lift-throttle" | "clear-memory-flag";
+			action: "lift-throttle" | "lift-network-throttle" | "clear-memory-flag";
 		}) => ({
 			url: `/admin/workspaces/${workspaceId}/${action}`,
 			init: { method: "POST" },

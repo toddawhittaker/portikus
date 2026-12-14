@@ -1,0 +1,295 @@
+import { expect, type Page, test } from "@playwright/test";
+import {
+	createStudent,
+	expectNoViolations,
+	expectReflowAt320,
+	lockSharedState,
+	openAdmin,
+	openDetail,
+	query,
+	SETTINGS_ROW_LOCK,
+	studentIn,
+	toast,
+	workspacePath,
+} from "./helpers";
+
+/**
+ * The network guard as people see it (SPEC.md sections 19.4, 20.1, 25.8,
+ * ADR 0089): the student's notice and Monitor line, the administrator's
+ * Throttled (network) row, marker and Lift throttle, and the Network guard
+ * section of Settings. The worker does not run here, so a throttle is
+ * written to the row as the worker would leave it. Dark mode runs first.
+ */
+
+const SCHEMES = ["dark", "light"] as const;
+
+/** One upload throttle, as the worker writes it: 7 Mbit/s average, above 5, held to 2. */
+function uploadThrottle(): string {
+	return JSON.stringify({
+		at: new Date().toISOString(),
+		windowMinutes: 15,
+		up: { averageMbit: 7.4, thresholdMbit: 5, rateMbit: 2 },
+		down: null,
+	});
+}
+
+async function throttle(workspaceId: string, value: string | null): Promise<void> {
+	await query(
+		"update workspaces set network_throttle = $2, updated_at = now() where id = $1",
+		[workspaceId, value],
+	);
+}
+
+async function storedThrottle(workspaceId: string): Promise<unknown> {
+	const rows = await query<{ network_throttle: unknown }>(
+		"select network_throttle from workspaces where id = $1",
+		[workspaceId],
+	);
+	return rows[0]?.network_throttle;
+}
+
+for (const scheme of SCHEMES) {
+	test(`a student whose upload was slowed sees why, and Monitor says the same (${scheme})`, async ({
+		page,
+		context,
+	}) => {
+		await page.emulateMedia({ colorScheme: scheme });
+		const student = await createStudent(context);
+		await throttle(student.workspaceId, uploadThrottle());
+		await page.goto(workspacePath(student.workspaceId));
+
+		const notice = page.getByTestId("network-throttle-notice");
+		await expect(notice).toBeVisible({ timeout: 15_000 });
+		await expect(notice).toContainText("Your workspace's network has been slowed down");
+		await expect(notice).toContainText(
+			"Slowed to 2 Mbit/s up because it uploaded over 5 Mbit/s for 15 minutes.",
+		);
+		await expect(notice).toContainText("Downloads are not affected.");
+		// It is a CPU-free slowdown: the CPU notice does not appear.
+		await expect(page.getByTestId("throttle-notice")).toHaveCount(0);
+		await page.screenshot({ path: `screenshots/network-notice-${scheme}.png` });
+		await expectNoViolations(page);
+
+		// Monitor carries the same sentence beside the caps now in force.
+		await notice.getByRole("button", { name: "Open Monitor" }).click();
+		const slowed = page.getByTestId("monitor-network-throttle");
+		await expect(slowed).toHaveText(
+			"Slowed to 2 Mbit/s up because it uploaded over 5 Mbit/s for 15 minutes",
+		);
+		await expect(page.getByTestId("monitor-network-limit")).toContainText(
+			"up to 2 Mbit/s up",
+		);
+		await page.screenshot({ path: `screenshots/network-monitor-${scheme}.png` });
+		await expectNoViolations(page);
+
+		// Dismissing lasts for this slowdown; focus returns to the work area.
+		await notice.getByRole("button", { name: /^Dismiss the network/ }).click();
+		await expect(notice).toHaveCount(0);
+		await expect(page.getByRole("main", { name: "Work area" })).toBeFocused();
+	});
+
+	test(`an administrator sees the reason, the marker and Lift throttle, and lifting clears them (${scheme})`, async ({
+		page,
+		browser,
+	}) => {
+		await page.emulateMedia({ colorScheme: scheme });
+		const student = await studentIn(browser, "NetGuard");
+		await throttle(student.workspaceId, uploadThrottle());
+		await openAdmin(page);
+
+		const panel = await openDetail(page, student.name, {
+			readyRegion: "Resource guard",
+		});
+		const guard = panel.getByRole("region", { name: "Resource guard" });
+		await expect(guard.getByTestId("detail-guard-network")).toContainText(
+			"Throttled (network) since",
+		);
+		await expect(guard.getByTestId("detail-guard-network")).toContainText(
+			"Upload averaged 7.4 Mbit/s, above 5, and is held to 2 Mbit/s.",
+		);
+		await expect(guard.getByTestId("detail-guard-cpu")).toHaveText("Normal");
+		// The shared marker in the Users list, beside the name.
+		await expect(
+			page
+				.getByTestId(`account-row-${student.userId}`)
+				.getByText("Throttled (network)", { exact: true }),
+		).toBeVisible();
+		await page.screenshot({ path: `screenshots/network-admin-${scheme}.png` });
+		await expectNoViolations(page);
+
+		await guard
+			.getByRole("button", { name: `Lift throttle on ${student.name}'s workspace` })
+			.click();
+		await expect(toast(page, "Throttle lifted")).toBeVisible();
+		await expect(guard.getByTestId("detail-guard-network")).toHaveText("Normal");
+		await expect(
+			page
+				.getByTestId(`account-row-${student.userId}`)
+				.getByText("Throttled (network)", { exact: true }),
+		).toHaveCount(0);
+		expect(await storedThrottle(student.workspaceId)).toBeNull();
+	});
+}
+
+test("an override the throttle holds lower is not shown as waiting, until the lift leaves it unapplied", async ({
+	page,
+	browser,
+}) => {
+	const student = await studentIn(browser, "NetGuard");
+	// A 5 Mbit/s upload cap, held to 2 by the throttle: the instance has 2, as the sync leaves it.
+	await query(
+		`update workspaces
+		    set limits_config = '{"networkUpMbit": 5}', limits_applied = '{"networkUpMbit": 2}',
+		        network_throttle = $2, updated_at = now()
+		  where id = $1`,
+		[student.workspaceId, uploadThrottle()],
+	);
+	await openAdmin(page);
+	const panel = await openDetail(page, student.name, { readyRegion: "Resources" });
+	await expect(panel.getByTestId("detail-limits")).toContainText("5 Mbit/s upload");
+	await expect(panel.getByTestId("detail-guard-network")).toContainText("Throttled");
+	await expect(panel.getByTestId("detail-limits-pending")).toHaveCount(0);
+
+	// Lifted, the instance still holds 2 until the next sync restores the 5.
+	await panel
+		.getByRole("button", { name: `Lift throttle on ${student.name}'s workspace` })
+		.click();
+	await expect(toast(page, "Throttle lifted")).toBeVisible();
+	await expect(panel.getByTestId("detail-limits-pending")).toBeVisible();
+});
+
+test("a lift that finds nothing to lift says so instead of claiming success", async ({
+	page,
+	browser,
+}) => {
+	const student = await studentIn(browser, "NetGuard");
+	await throttle(student.workspaceId, uploadThrottle());
+	await openAdmin(page);
+	const panel = await openDetail(page, student.name, { readyRegion: "Resource guard" });
+	await expect(panel.getByTestId("detail-guard-network")).toContainText("Throttled");
+	// Someone else lifted it first.
+	await throttle(student.workspaceId, null);
+	await panel
+		.getByRole("button", { name: `Lift throttle on ${student.name}'s workspace` })
+		.click();
+	await expect(toast(page, "Could not lift the throttle")).toBeVisible();
+});
+
+test.describe("the Network guard section of Settings", () => {
+	test.describe.configure({ mode: "serial" });
+
+	interface Saved {
+		network_guard_enabled: boolean;
+		network_guard_window_minutes: number;
+		network_throttle_up_mbit: number;
+		network_throttle_down_mbit: number;
+	}
+	const COLUMNS =
+		"network_guard_enabled, network_guard_window_minutes, network_throttle_up_mbit, network_throttle_down_mbit";
+
+	async function saved(): Promise<Saved> {
+		const [row] = await query<Saved>(`select ${COLUMNS} from settings limit 1`);
+		if (!row) throw new Error("no settings row");
+		return row;
+	}
+
+	let before: Saved;
+	let release: (() => Promise<void>) | undefined;
+
+	test.beforeAll(async () => {
+		// The wait for other workers' repeats counts against this hook.
+		test.setTimeout(600_000);
+		release = await lockSharedState(SETTINGS_ROW_LOCK);
+		before = await saved();
+	});
+
+	test.afterAll(async () => {
+		await query(
+			`update settings set network_guard_enabled = $1, network_guard_window_minutes = $2,
+			        network_throttle_up_mbit = $3, network_throttle_down_mbit = $4`,
+			[
+				before.network_guard_enabled,
+				before.network_guard_window_minutes,
+				before.network_throttle_up_mbit,
+				before.network_throttle_down_mbit,
+			],
+		);
+		await release?.();
+	});
+
+	async function openSection(page: Page) {
+		await openAdmin(page);
+		await page.goto("/admin/settings");
+		const section = page.getByRole("region", { name: "Network guard" });
+		await expect(section.getByRole("textbox").first()).toBeVisible({ timeout: 15_000 });
+		return section;
+	}
+
+	for (const scheme of SCHEMES) {
+		test(`the section reads the rules in plain words and has no automatic violations (${scheme})`, async ({
+			page,
+		}) => {
+			await page.emulateMedia({ colorScheme: scheme });
+			const section = await openSection(page);
+			await expect(section.getByTestId("network-preview")).toContainText(
+				"uploads more than",
+			);
+			await section.scrollIntoViewIfNeeded();
+			await page.screenshot({ path: `screenshots/network-settings-${scheme}.png` });
+			await expectNoViolations(page);
+		});
+	}
+
+	test("an administrator saves the window, the slowed upload and the tick box, and they show after a reload", async ({
+		page,
+	}) => {
+		const section = await openSection(page);
+		const window = section.getByRole("textbox", { name: "Averaging period" });
+		const upload = section.getByRole("textbox", { name: "Upload while slowed" });
+		const tick = section.getByRole("checkbox", {
+			name: "Slow workspaces that use the network heavily",
+		});
+		await window.fill("20");
+		await upload.fill("1");
+		await tick.setChecked(!before.network_guard_enabled);
+		// Nothing is saved until Save.
+		expect(await saved()).toEqual(before);
+		await section.getByRole("button", { name: "Save network guard" }).click();
+		await expect(page.getByTestId("settings-network-state")).toHaveText("Saved.");
+		expect(await saved()).toEqual({
+			...before,
+			network_guard_enabled: !before.network_guard_enabled,
+			network_guard_window_minutes: 20,
+			network_throttle_up_mbit: 1,
+		});
+
+		await page.reload();
+		await expect(window).toHaveValue("20", { timeout: 15_000 });
+		await expect(upload).toHaveValue("1");
+		await expect(tick).toBeChecked({ checked: !before.network_guard_enabled });
+	});
+
+	test("a slowed speed at or above the heavy figure is refused at its field and nothing is sent", async ({
+		page,
+	}) => {
+		const section = await openSection(page);
+		const download = section.getByRole("textbox", { name: "Download while slowed" });
+		await expect(download).not.toHaveValue("", { timeout: 15_000 });
+		const start = await saved();
+		// The heavy download figure is 100 Mbit/s unless changed, and 100 is not below it.
+		await download.fill("100");
+		await section.getByRole("button", { name: "Save network guard" }).click();
+		await expect(download).toHaveAttribute("aria-invalid", "true");
+		await expect(download).toHaveAccessibleDescription(
+			/Enter a speed below the heavy download figure/,
+		);
+		await expect(download).toBeFocused();
+		expect(await saved()).toEqual(start);
+		await expectNoViolations(page);
+	});
+
+	test("the section reflows at 320 px", async ({ page }) => {
+		await openSection(page);
+		await expectReflowAt320(page);
+	});
+});
