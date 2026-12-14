@@ -1,0 +1,54 @@
+---
+# cloud-init rebuilds /etc/hosts at boot where it manages the file (Proxmox's
+# user data does), which drops the pin written in main.yml.  A boot unit puts
+# it back before the proxy and the API start (SPEC.md section 23).  It runs
+# everywhere: it changes nothing where /etc/hosts is left alone.
+- name: Write the site name for the hosts pin
+  ansible.builtin.copy:
+    dest: /etc/portikus/hosts-pin.env
+    content: |
+      PORTIKUS_SITE_HOST={{ portikus_public_host }}
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the hosts pin script
+  ansible.builtin.copy:
+    src: portikus-hosts-pin
+    dest: /usr/local/sbin/portikus-hosts-pin
+    owner: root
+    group: root
+    mode: "0755"
+
+# Before= names the units that resolve the site name when they start; a name
+# for a unit that is absent is ignored.
+- name: Install the hosts pin service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/portikus-hosts-pin.service
+    content: |
+      # Managed by Ansible (caddy role).
+      [Unit]
+      Description=Pin the Portikus site name to loopback in /etc/hosts
+      After=cloud-init.service cloud-init-network.service
+      Before=squid.service caddy.service portikus-dex.service portikus-api.service portikus-worker.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      EnvironmentFile=/etc/portikus/hosts-pin.env
+      ExecStart=/usr/local/sbin/portikus-hosts-pin
+
+      [Install]
+      WantedBy=multi-user.target
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable the hosts pin service
+  ansible.builtin.systemd_service:
+    name: portikus-hosts-pin.service
+    enabled: true
+    daemon_reload: true
+
+- name: Restore cloud-init's hosts template
+  ansible.builtin.include_tasks: hosts-template-cleanup.yml

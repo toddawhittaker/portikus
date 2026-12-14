@@ -1,0 +1,35 @@
+#!/bin/sh
+# Makes the hosts file end with one loopback line for the site name, marked
+# so a later run finds it (SPEC.md section 23).  cloud-init rebuilds
+# /etc/hosts at boot on a VM it manages, and the egress proxy keeps a name's
+# last entry, so the line must come last.
+# PORTIKUS_SITE_HOST is the site name; PORTIKUS_HOSTS_FILE defaults to /etc/hosts.
+set -eu
+
+hosts=${PORTIKUS_HOSTS_FILE:-/etc/hosts}
+host=${PORTIKUS_SITE_HOST:-}
+marker=' # portikus site address'
+
+case "$host" in
+'' | *[![:alnum:].-]*)
+	echo "portikus-hosts-pin: PORTIKUS_SITE_HOST is not a host name: '$host'" >&2
+	exit 1
+	;;
+esac
+
+# Same directory, so the rename stays on one filesystem and is atomic.
+tmp=$(mktemp "$hosts.portikus.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+awk -v m="$marker" '
+	{ n = length($0) - length(m) + 1 }
+	n >= 1 && substr($0, n) == m { next }
+	{ print }
+' "$hosts" >"$tmp"
+printf '127.0.0.1 %s%s\n' "$host" "$marker" >>"$tmp"
+
+if cmp -s "$tmp" "$hosts"; then
+	exit 0
+fi
+chown --reference="$hosts" "$tmp"
+chmod --reference="$hosts" "$tmp"
+mv -f "$tmp" "$hosts"
