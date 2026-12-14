@@ -70,6 +70,21 @@ run
 expect_eq "the mode is kept" 640 "$(stat -c %a "$hosts")"
 expect_eq "no temporary file is left" "hosts" "$(ls "$work")"
 
+ino="$(stat -c %i "$hosts")"
+printf '%s\n' '127.0.0.1 localhost' '127.0.1.1 vm' >"$hosts"
+run
+expect_eq "the inode is kept after a rewrite" "$ino" "$(stat -c %i "$hosts")"
+
+real="${work}/real-hosts"
+printf '%s\n' '127.0.0.1 localhost' >"$real"
+rm -f "$hosts"
+ln -s "$real" "$hosts"
+run
+check "a symlinked hosts file stays a link" test -L "$hosts"
+expect_eq "the link's target gets the pin" "$(printf '%s\n' '127.0.0.1 localhost' "$pin")" "$(cat "$real")"
+rm -f "$hosts" "$real"
+printf '%s\n' '127.0.0.1 localhost' >"$hosts"
+
 before="$(cat "$hosts")"
 if run 'bad host' 2>/dev/null; then bad "a host name with a space is refused"; else ok "a host name with a space is refused"; fi
 if run '' 2>/dev/null; then bad "an empty host name is refused"; else ok "an empty host name is refused"; fi

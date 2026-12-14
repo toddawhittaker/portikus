@@ -17,7 +17,6 @@ case "$host" in
 	;;
 esac
 
-# Same directory, so the rename stays on one filesystem and is atomic.
 tmp=$(mktemp "$hosts.portikus.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 awk -v m="$marker" '
@@ -30,6 +29,7 @@ printf '127.0.0.1 %s%s\n' "$host" "$marker" >>"$tmp"
 if cmp -s "$tmp" "$hosts"; then
 	exit 0
 fi
-chown --reference="$hosts" "$tmp"
-chmod --reference="$hosts" "$tmp"
-mv -f "$tmp" "$hosts"
+# Written through, not renamed, so the inode, owner, mode and any symlink or
+# bind mount stay.  Not atomic, which is fine: this runs before Squid, Dex and
+# the API start, so nothing reads the file meanwhile.
+cat "$tmp" >"$hosts"

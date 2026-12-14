@@ -44,10 +44,13 @@
     group: root
     mode: "0644"
 
-- name: Enable the hosts pin service
+# Started as well as enabled, so a setup without a reboot leaves it active
+# (the smoke checks it has not failed).
+- name: Enable and start the hosts pin service
   ansible.builtin.systemd_service:
     name: portikus-hosts-pin.service
     enabled: true
+    state: started
     daemon_reload: true
 
 - name: Restore cloud-init's hosts template
