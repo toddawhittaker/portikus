@@ -539,6 +539,38 @@ def storage_settings(storage):
     return settings
 
 
+SHAPING_MAX_MBIT = 10000
+# Below this, git pushes, the coding agents and the site itself are slow.
+SHAPING_WARN_MBIT = 5
+
+
+def shaping_rate(question):
+    """A shaping answer as whole Mbit/s, or None when blank or not 1 to 10000 (SPEC.md section 23.6)."""
+    value = answer(question)
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", value) or int(value) > SHAPING_MAX_MBIT:
+        return None
+    return int(value)
+
+
+def shaping_settings(tunnel):
+    """The uplink shaping rates, each only when set; the tunnel's only behind a tunnel."""
+    settings = {}
+    questions = {"workspace_upload_budget": "portikus_shaping_workspace_upload_mbit"}
+    if tunnel:
+        questions["tunnel_upload_rate"] = "portikus_shaping_tunnel_mbit"
+    for question, key in questions.items():
+        rate = shaping_rate(question)
+        if rate is not None:
+            settings[key] = rate
+            if rate < SHAPING_WARN_MBIT:
+                print("Warning: %s is %d Mbit/s; below %d Mbit/s the site and git pushes become slow."
+                      % (question, rate, SHAPING_WARN_MBIT), file=sys.stderr)
+        elif answer(question):
+            print("Warning: %s is not a whole number of Mbit/s from 1 to %d, so it is off."
+                  % (question, SHAPING_MAX_MBIT), file=sys.stderr)
+    return settings
+
+
 def settings_from_answers(tls, provider, storage, current_suffix=None):
     settings = {
         "portikus_public_host": answer("public_host"),
@@ -557,6 +589,7 @@ def settings_from_answers(tls, provider, storage, current_suffix=None):
         settings["portikus_trusted_proxies"] = words("trusted_proxies")
     if answer("tunnel") == "true":
         settings["portikus_tunnel"] = True
+    settings.update(shaping_settings(answer("tunnel") == "true"))
     if tls == "letsencrypt":
         settings["portikus_acme_email"] = answer("acme_email")
     if tls == "files":

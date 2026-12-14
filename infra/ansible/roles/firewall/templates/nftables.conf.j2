@@ -176,6 +176,31 @@ table inet filter {
     # local account that binds it first gets no reply out (SPEC.md 21.12).
     oif "lo" tcp sport {{ caddy_challenge_port }} meta skuid != "caddy" drop
   }
+
+  # Marks for the traffic shaping on the uplink (SPEC.md section 23.6), in
+  # chains of their own so the filter chains above decide nothing new.  The
+  # bits are ours alone, OR-ed in so no other mark is lost; the uplink's tc
+  # filters send each to its class.  Workspace uploads count against the
+  # budget whether forwarded or fetched by the workspace Squid, which runs
+  # as its own user in blocked-sites and allow-list modes.
+  chain shaping_forward {
+    type filter hook forward priority mangle; policy accept;
+    iifname "{{ incus_network_name }}" oifname "{{ ansible_default_ipv4.interface }}" meta mark set meta mark or {{ firewall_shaping_workspace_mark }}
+  }
+
+  chain shaping_output {
+    type route hook output priority mangle; policy accept;
+    oifname "{{ ansible_default_ipv4.interface }}" meta skuid "portikus-wsproxy" meta mark set meta mark or {{ firewall_shaping_workspace_mark }}
+{% if portikus_tunnel | default(false) | bool %}
+    # The tunnel hop: everything the site sends its visitors.
+{% if firewall_trusted4 | length > 0 %}
+    oifname "{{ ansible_default_ipv4.interface }}" ip daddr { {{ firewall_trusted4 | join(', ') }} } meta mark set meta mark or {{ firewall_shaping_tunnel_mark }}
+{% endif %}
+{% if firewall_trusted6 | length > 0 %}
+    oifname "{{ ansible_default_ipv4.interface }}" ip6 daddr { {{ firewall_trusted6 | join(', ') }} } meta mark set meta mark or {{ firewall_shaping_tunnel_mark }}
+{% endif %}
+{% endif %}
+  }
 }
 
 table inet nat {

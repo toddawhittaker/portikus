@@ -1,0 +1,32 @@
+#!/bin/bash
+# Writes the uplink shaping's state to /run/portikus-shaping.json each minute
+# for the controller, which cannot run tc (SPEC.md section 23.6): each
+# class's rate, the bytes its queue has sent and the packets it dropped, or
+# null when the class is off.  Counts only, never an address.
+set -euo pipefail
+
+# shellcheck source=/dev/null
+. /etc/portikus/shaping.env
+out=/run/portikus-shaping.json
+
+stats=$(tc -s -j qdisc show dev "$UPLINK" 2>/dev/null) || stats='[]'
+
+# class RATE HANDLE -- the class as JSON, or null when off or not set up.
+class() {
+  if [ -z "$1" ]; then
+    echo null
+    return
+  fi
+  jq -c --argjson rate "$1" --arg handle "$2:" \
+    '[.[] | select(.handle == $handle)][0] as $q
+     | if $q == null then null else {rateMbit: $rate, sentBytes: $q.bytes, drops: $q.drops} end' <<<"$stats"
+}
+
+tmp=$(mktemp /run/.portikus-shaping.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+jq -n --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --argjson tunnel "$(class "$TUNNEL_MBIT" 10)" \
+  --argjson workspaces "$(class "$WORKSPACE_MBIT" 20)" \
+  '{observedAt: $at, classes: {tunnel: $tunnel, workspaces: $workspaces}}' >"$tmp"
+chmod 0644 "$tmp"
+mv "$tmp" "$out"
