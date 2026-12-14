@@ -7937,6 +7937,7 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 - `0090_alert_kept_forwarded` (section 20.3): `settings.alert_kept_forwarded_at`, timestamptz, not null, default `now()`. It was the time of the newest kept administrator alert the worker had sent; since 0091 nothing reads it, and the worker has no grant on it.
 - `0091_kept_alert_forwarded_mark` (section 20.3): `notifications.forwarded_to_operator_at`, timestamptz, null: when the worker was done sending a kept administrator alert off the site. Kept rows already in the table get the upgrade's time, so no older kept alert is sent again. The worker has an update grant on this column only.
 - `0094_network_usage` (sections 19.4, 20.1 and 23.6, ADR 0089): a single `networkMbit` in `workspaces.limits_config` and `limits_applied` becomes `networkUpMbit` and `networkDownMbit` with the same value; `workspace_usage_samples` gains nullable `rx_bytes` and `tx_bytes` (bigint); `workspaces` gains `network_throttle` (jsonb, null); `settings` gains the network guard columns (`network_guard_enabled`, `network_guard_window_minutes`, `network_guard_up_threshold_mbit`, `network_guard_down_threshold_mbit`, `network_throttle_up_mbit`, `network_throttle_down_mbit`, `network_guard_lift_minutes`, with range checks and a check that each rate is below its threshold) and the site limits (`workspace_cpu`, `workspace_memory_mib`, `workspace_processes`, `workspace_network_up_mbit`, `workspace_network_down_mbit`, `workspace_home_gib`, `workspace_docker_gib`, with the per-workspace bounds). Its down step drops the columns and keeps the download cap as the single one.
+- `0095_last_network_lift_at` (sections 23.6 and 24.9, ADR 0089): adds `last_network_lift_at(workspace uuid, direction text)`, a `SECURITY DEFINER` function with a pinned `search_path`, closed to PUBLIC, that returns when a direction's network throttle was last lifted (a lift naming directions lifted only those; one naming none lifted both). `worker-grants.sql` grants it to `portikus-worker`, so the worker reads no audit row's target or metadata. Its down step drops the function.
 - `0092_reapply_workspace_limits` (sections 19.4 and 24.4): no schema change. It sets `workspaces.limits_applied` to null wherever `limits_config` is set, so the worker applies every workspace's limits again and a bandwidth cap's own network device is copied afresh from the current profile. Its down step does nothing.
 
 ## 27. API principles
@@ -10190,7 +10191,7 @@ Acceptance: each fix's failing-first test passes; the epic head's push run and t
 
 ### Epic 101 — Network usage, network guard, split caps, site limits as settings, traffic shaping and backup retention
 
-Built on `epic/101-network-usage`. It closes #3066, #3067, #3068, #3069, #3070 and #3071. Migration 0094; ADR 0089. See sections 18.3, 19.4, 20.1, 23.6, 24.9 and 26.
+Built on `epic/101-network-usage`. It closes #3066, #3067, #3068, #3069, #3070 and #3071. Migrations 0094 and 0095; ADR 0089. See sections 18.3, 19.4, 20.1, 23.6, 24.9 and 26.
 
 Includes:
 

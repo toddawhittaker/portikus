@@ -168,26 +168,44 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 				throttle = null;
 			else if (!throttle)
 				throttle = await judgeCpu(row.id, inst, effective, settings, at);
-			if (!row.memory_flag) await judgeMemory(row.id, effective, at);
-			const networkThrottle = readThrottle(row.id, row.network_throttle);
-			// The caps in force price the time before a reboot no counter kept.
-			const config = WorkspaceLimits.safeParse(row.limits_config ?? {});
-			const limits = instanceLimits(
-				config.success ? config.data : null,
-				settings,
-				networkThrottle,
-			);
-			await judgeNetwork(
-				db,
-				logger,
-				{
-					id: row.id,
-					network_throttle: networkThrottle,
-					caps: { upMbit: limits.networkUpMbit, downMbit: limits.networkDownMbit },
-				},
-				settings,
-				at,
-			);
+			// The memory and network judgements are logged and isolated, so a
+			// failure in one never stops the allowance below from reaching the instance.
+			if (!row.memory_flag) {
+				try {
+					await judgeMemory(row.id, effective, at);
+				} catch (e) {
+					logger.warn(
+						{ workspaceId: row.id, error: errorMessage(e) },
+						"guard memory check failed",
+					);
+				}
+			}
+			try {
+				const networkThrottle = readThrottle(row.id, row.network_throttle);
+				// The caps in force price the time before a reboot no counter kept.
+				const config = WorkspaceLimits.safeParse(row.limits_config ?? {});
+				const limits = instanceLimits(
+					config.success ? config.data : null,
+					settings,
+					networkThrottle,
+				);
+				await judgeNetwork(
+					db,
+					logger,
+					{
+						id: row.id,
+						network_throttle: networkThrottle,
+						caps: { upMbit: limits.networkUpMbit, downMbit: limits.networkDownMbit },
+					},
+					settings,
+					at,
+				);
+			} catch (e) {
+				logger.warn(
+					{ workspaceId: row.id, error: errorMessage(e) },
+					"guard network check failed",
+				);
+			}
 		}
 		await syncAllowance(row.id, inst, throttle?.allowance ?? null);
 	}

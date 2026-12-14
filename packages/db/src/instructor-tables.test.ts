@@ -147,6 +147,7 @@ describe("instructor feature tables", () => {
 					"0092_reapply_workspace_limits",
 					"0093_workspace_errored_at",
 					"0094_network_usage",
+					"0095_last_network_lift_at",
 				]);
 				expect((await tables.execute(trx)).rows[0]?.n).toBe(6);
 				expect((await contextColumns.execute(trx)).rows[0]?.n).toBe(4);

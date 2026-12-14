@@ -81,6 +81,13 @@ GRANT EXECUTE ON FUNCTION public.retention_students(),
 	public.retention_claim_student(uuid), public.retention_delete_student(uuid)
 	TO "portikus-worker";
 
+-- The network guard asks when a direction was last lifted through this
+-- function of migration 0095, which runs as portikus and returns only a time,
+-- so the worker needs no read of an audit row's target or metadata
+-- (SPEC.md sections 24.9 and 23.6).
+GRANT EXECUTE ON FUNCTION public.last_network_lift_at(uuid, text)
+	TO "portikus-worker";
+
 GRANT USAGE ON SEQUENCE audit_events_id_seq, health_samples_id_seq,
 	workspace_usage_samples_id_seq TO "portikus-worker";
 

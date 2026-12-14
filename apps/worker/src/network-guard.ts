@@ -178,24 +178,21 @@ async function loadSamples(
 /**
  * When the direction was last lifted, if ever: a lift that names directions
  * lifted only those; one that names none (an administrator's, a stop) lifted both.
+ * The worker's role cannot read an audit row's target or metadata, so this goes
+ * through a function of migration 0095 (SPEC.md section 24.9).
  */
-async function lastLiftAt(
+export async function lastLiftAt(
 	db: Kysely<Database>,
 	id: string,
 	direction: Direction,
 ): Promise<Date | null> {
-	const row = await db
-		.selectFrom("audit_events")
-		.select("at")
-		.where("target", "=", id)
-		.where("action", "=", "workspace.network_throttle_lifted")
-		.where(
-			sql<boolean>`(metadata->'directions' is null or metadata->'directions' @> to_jsonb(${direction}::text))`,
-		)
-		.orderBy("id", "desc")
-		.limit(1)
-		.executeTakeFirst();
-	return row ? new Date(row.at) : null;
+	const { rows } = await sql<{
+		at: Date | null;
+	}>`select public.last_network_lift_at(${id}::uuid, ${direction}::text) as at`.execute(
+		db,
+	);
+	const at = rows[0]?.at;
+	return at ? new Date(at) : null;
 }
 
 /** The direction's average over the window, counting no use from before its last lift. */
