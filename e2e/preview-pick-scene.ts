@@ -91,12 +91,45 @@ export async function openScene(
 }
 
 export async function openPreview(page: Page, scene: Scene): Promise<void> {
+	const loads = await frameLoads(page);
 	await page.getByTestId("right-pane-tab-running").click();
 	await page.getByTestId(`running-open-${scene.port}`).click({ timeout: 20_000 });
 	await expect(page.getByTestId("preview-frame")).toBeVisible({ timeout: 20_000 });
 	await expect(appFrameLocator(page).locator("#title")).toHaveText("Pick test app", {
 		timeout: 20_000,
 	});
+	await loads.next();
+}
+
+/**
+ * Count the preview frame's load events as the Portikus page sees them. The
+ * app's text shows before that event reaches the page, and the pane ends any
+ * pick in progress when it does, so a pick started in between is cancelled.
+ * `next` waits for one more load than had been seen when it was made.
+ */
+export async function frameLoads(page: Page): Promise<{ next: () => Promise<void> }> {
+	const seen = () =>
+		page.evaluate(() => (window as { __previewLoads?: number }).__previewLoads ?? 0);
+	await page.evaluate(() => {
+		const counted = window as { __previewLoads?: number };
+		if (counted.__previewLoads !== undefined) return;
+		counted.__previewLoads = 0;
+		// Capture runs before the pane's own handler on the frame, in the same dispatch.
+		document.addEventListener(
+			"load",
+			(event) => {
+				const target = event.target as Element | null;
+				if (target?.getAttribute?.("data-testid") === "preview-frame") {
+					counted.__previewLoads = (counted.__previewLoads ?? 0) + 1;
+				}
+			},
+			true,
+		);
+	});
+	const before = await seen();
+	return {
+		next: () => expect.poll(seen, { timeout: 20_000 }).toBeGreaterThan(before),
+	};
 }
 
 export function pickButton(page: Page) {

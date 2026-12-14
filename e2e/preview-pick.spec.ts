@@ -45,6 +45,7 @@ import {
 	clickOn,
 	expectNothingSent,
 	folders,
+	frameLoads,
 	layer,
 	openPreview,
 	openScene,
@@ -300,7 +301,9 @@ test.describe("the pick button", () => {
 			student.workspaceId,
 		]);
 		await page.reload();
-		await expect(workTabs(page)).toBeVisible({ timeout: 15_000 });
+		// The saved layout replaces whatever tabs were opened before it arrived,
+		// so wait for its terminal tab before opening the preview.
+		await expect(workTabs(page).getByRole("tab")).toHaveCount(1, { timeout: 15_000 });
 		await openPreview(page, {
 			workspaceId: student.workspaceId,
 			projectId: project.id,
@@ -709,10 +712,12 @@ test.describe("the wrapper's configuration", () => {
 					body: answer.body,
 				}),
 		);
+		const loads = await frameLoads(page);
 		await wrapperFrame(page).evaluate(() => window.location.reload());
 		await expect(appFrameLocator(page).locator("#title")).toHaveText("Pick test app", {
 			timeout: 20_000,
 		});
+		await loads.next();
 	}
 
 	test("is fetched from the preview host, and picking works with it", async ({
@@ -888,10 +893,12 @@ test.describe("the wrapper page", () => {
 		});
 
 		// Reload so the worker controls the page, and the wrapper with it.
+		const loads = await frameLoads(page);
 		await page.getByTestId("preview-reload").click();
 		await expect(appFrameLocator(page).locator("#title")).toHaveText("Pick test app", {
 			timeout: 20_000,
 		});
+		await loads.next();
 		await appFrameLocator(page).locator("#ping").click();
 		await expect(appFrameLocator(page).locator("#worker")).toHaveText(WORKER_PONG);
 
