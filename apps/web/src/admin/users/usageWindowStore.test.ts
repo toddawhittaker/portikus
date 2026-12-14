@@ -7,7 +7,6 @@ import {
 
 afterEach(() => {
 	vi.restoreAllMocks();
-	localStorage.clear();
 });
 
 test("a stored window is read back", () => {
