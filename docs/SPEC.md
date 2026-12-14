@@ -3454,7 +3454,8 @@ password are refused here; a Dex password keeps its own Remove.
 Added by Epic 101 (#3066, ADR 0089): the Users table gains CPU, Network and
 Storage columns. CPU and Network are each workspace's average CPU percent
 of its limit and Mbit/s down and up over a window of 1, 5 or 15 minutes
-(default 5), chosen beside the other Users filters, from the guard's
+(default 5), chosen beside the other Users filters and remembered per
+browser (the other filters are not), from the guard's
 samples through `usageOverWindow` (section 19.4); a window cut short by a
 restart is marked, and the hover shows all three windows and the caps.
 Storage is the workspace's thin-pool use (root, home, Docker and recovery

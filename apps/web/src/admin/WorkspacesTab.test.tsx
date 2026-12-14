@@ -819,3 +819,14 @@ test("a filter or a sort sends the server a new query and returns to page one", 
 		expect(urls.some((url) => url.includes("sort=activity&dir=descending"))).toBe(true),
 	);
 });
+
+test("the usage window starts from the remembered choice and a change is remembered (SPEC.md section 20.1)", async () => {
+	localStorage.setItem("portikus.admin.usersUsageWindow", "15");
+	stubUsers();
+	await openTable();
+	const switcher = screen.getByLabelText("Usage window") as HTMLSelectElement;
+	expect(switcher.value).toBe("15");
+	fireEvent.change(switcher, { target: { value: "1" } });
+	expect(localStorage.getItem("portikus.admin.usersUsageWindow")).toBe("1");
+	localStorage.clear();
+});
