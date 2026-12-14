@@ -8,6 +8,7 @@ import {
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { json, renderWithQuery, stubFetch } from "../../test-utils.js";
+import { LIMIT_SETTINGS } from "../test-limit-settings.js";
 import { MailSection } from "./MailSection.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -69,6 +70,7 @@ const PLATFORM = {
 	acceptableUseVersion: 1,
 	studentRetentionMonths: 24,
 	retentionUnwarnedCount: 0,
+	...LIMIT_SETTINGS,
 	updatedAt: null,
 };
 
