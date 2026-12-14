@@ -95,8 +95,6 @@ function parsePorts(value: string): number[] {
 const SharedWorkspaceFields = {
 	/** Longer than the heartbeat, or an open browser drops out between beats. */
 	PRESENCE_TTL_SECONDS: positiveInt.gt(PRESENCE_HEARTBEAT_MS / 1000).default(60),
-	WORKSPACE_HOME_SIZE_GIB: positiveInt.default(25),
-	WORKSPACE_DOCKER_SIZE_GIB: positiveInt.default(20),
 	/** Recovery allowance per workspace (SPEC.md §19.1, ADR 0020). */
 	WORKSPACE_RECOVERY_SIZE_GIB: positiveInt.default(3),
 	/** How long a recovery point is kept before retention may remove it (SPEC.md §15.7). */

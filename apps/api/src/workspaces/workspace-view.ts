@@ -89,20 +89,22 @@ export async function loadWorkspaceSettings(
 		.executeTakeFirst();
 }
 
+/** The settings row's column defaults, for the moment before the worker first seeds it. */
+const UNSEEDED_VOLUME_GIB = { homeGiB: 25, dockerGiB: 20 };
+
 /**
  * The home and Docker sizes a workspace with none stored has: the site's
- * settings (SPEC.md section 19.4), or the environment's before the settings
- * row exists.
+ * settings (SPEC.md section 19.4).
  */
 export function siteVolumeSizes(
 	settings:
 		| Pick<WorkspaceSettings, "workspace_home_gib" | "workspace_docker_gib">
 		| undefined,
-	config: ApiConfig,
 ): { homeGiB: number; dockerGiB: number } {
+	if (!settings) return UNSEEDED_VOLUME_GIB;
 	return {
-		homeGiB: settings?.workspace_home_gib ?? config.WORKSPACE_HOME_SIZE_GIB,
-		dockerGiB: settings?.workspace_docker_gib ?? config.WORKSPACE_DOCKER_SIZE_GIB,
+		homeGiB: settings.workspace_home_gib,
+		dockerGiB: settings.workspace_docker_gib,
 	};
 }
 
@@ -149,7 +151,7 @@ export function toWorkspace(
 		incusInstanceName: row.incus_instance_name,
 		imageVersion: row.image_version,
 		quotaConfig: row.quota_config ?? {
-			...siteVolumeSizes(settings, config),
+			...siteVolumeSizes(settings),
 			recoveryGiB: config.WORKSPACE_RECOVERY_SIZE_GIB,
 		},
 		pendingOperation: row.pending_operation,

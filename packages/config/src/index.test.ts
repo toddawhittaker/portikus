@@ -157,13 +157,11 @@ test("ignores process.env when an explicit environment is passed", () => {
 
 // --- per-service config schemas ---
 
-test("ApiConfig applies presence and quota defaults", () => {
+test("ApiConfig applies the presence default", () => {
 	const config = loadConfig(ApiConfigSchema, {
 		DATABASE_URL: "postgres://localhost/portikus",
 	});
 	expect(config.PRESENCE_TTL_SECONDS).toBe(60);
-	expect(config.WORKSPACE_HOME_SIZE_GIB).toBe(25);
-	expect(config.WORKSPACE_DOCKER_SIZE_GIB).toBe(20);
 });
 
 test("PRESENCE_TTL_SECONDS must outlast the presence heartbeat", () => {

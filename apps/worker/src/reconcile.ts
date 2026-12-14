@@ -20,7 +20,7 @@ import {
 	startInstance,
 	stopDesiredState,
 } from "./lifecycle.js";
-import { dockerGiBOf } from "./quota-defaults.js";
+import { volumeSizesOf } from "./quota-defaults.js";
 import { refreshFromList } from "./reconcile-drift.js";
 import { rebuildPointsDone } from "./recovery.js";
 import { MAX_START_RETRIES, retryWaitMs } from "./start-backoff.js";
@@ -32,8 +32,6 @@ export interface ReconcileConfig {
 	START_TIMEOUT_SECONDS: number;
 	STOP_TIMEOUT_SECONDS: number;
 	STATUS_REFRESH_SECONDS: number;
-	WORKSPACE_HOME_SIZE_GIB: number;
-	WORKSPACE_DOCKER_SIZE_GIB: number;
 	WORKSPACE_RECOVERY_SIZE_GIB: number;
 	PREVIEW_SUFFIX: string;
 }
@@ -522,7 +520,7 @@ async function retryErrored(ctx: SweepContext): Promise<void> {
 
 /** Step 3e: run a pending maintenance operation. */
 async function runMaintenance(ctx: SweepContext): Promise<void> {
-	const { db, controller, config, now, log, record } = ctx;
+	const { db, controller, now, log, record } = ctx;
 	// 3e: run a pending maintenance operation on a stopped or errored
 	// workspace. Step 3b restarts it on the next sweep if it should run.
 	const toMaintain = await db
@@ -572,7 +570,7 @@ async function runMaintenance(ctx: SweepContext): Promise<void> {
 			// The column has a check constraint, so this never throws.
 			pending_operation: PendingOperation.parse(ws.pending_operation),
 			pending_operation_by: ws.pending_operation_by,
-			dockerGiB: dockerGiBOf(ws.quota_config, config),
+			dockerGiB: (await volumeSizesOf(db, ws.quota_config)).dockerGiB,
 		};
 		runInBackground(ws.id, ws.pending_operation, log, async () => {
 			await runOperation(db, controller, operation);

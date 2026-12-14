@@ -136,9 +136,13 @@ function harness(opts: {
 			}
 		},
 		/** One minute that ends in a reboot from inside: the counters start again from it. */
-		async rebootStep() {
-			rx = perMinute(down(minute));
-			tx = perMinute(up(minute));
+		/**
+		 * One minute that ends in a reboot from inside: the counters start again
+		 * from it, holding the last `secondsSinceBoot` of the minute's traffic.
+		 */
+		async rebootStep(secondsSinceBoot = 60) {
+			rx = (perMinute(down(minute)) * secondsSinceBoot) / 60;
+			tx = (perMinute(up(minute)) * secondsSinceBoot) / 60;
 			minute++;
 			boot++;
 			bootMinute = minute;
@@ -164,7 +168,13 @@ test.skipIf(skip)(
 		expect(await throttleOf(ws.id)).toEqual({
 			at: h.at(15).toISOString(),
 			windowMinutes: 15,
-			up: { at: h.at(15).toISOString(), averageMbit: 8, thresholdMbit: 5, rateMbit: 2 },
+			up: {
+				at: h.at(15).toISOString(),
+				windowMinutes: 15,
+				averageMbit: 8,
+				thresholdMbit: 5,
+				rateMbit: 2,
+			},
 			down: null,
 		});
 		expect(await audits(ws.id)).toEqual([
@@ -175,6 +185,7 @@ test.skipIf(skip)(
 					windowMinutes: 15,
 					up: {
 						at: h.at(15).toISOString(),
+						windowMinutes: 15,
 						averageMbit: 8,
 						thresholdMbit: 5,
 						rateMbit: 2,
@@ -207,6 +218,7 @@ test.skipIf(skip)("a heavy download throttles only the download", async () => {
 	expect(throttle?.up).toBeNull();
 	expect(throttle?.down).toEqual({
 		at: expect.any(String),
+		windowMinutes: 15,
 		averageMbit: 150,
 		thresholdMbit: 100,
 		rateMbit: 10,
@@ -355,9 +367,10 @@ test.skipIf(skip)(
 			await h.steps(13);
 			await h.rebootStep();
 		}
-		expect(await throttleOf(ws.id)).toMatchObject({
-			up: { averageMbit: 8, thresholdMbit: 5, rateMbit: 2 },
-		});
+		// The reboot's minute also counts its stretch at the cap, so a little above 8.
+		const up = (await throttleOf(ws.id))?.up;
+		expect(up).toMatchObject({ thresholdMbit: 5, rateMbit: 2 });
+		expect(up?.averageMbit).toBeGreaterThanOrEqual(8);
 	},
 );
 
@@ -510,3 +523,73 @@ test.skipIf(skip)(
 		expect(await throttleOf(ws.id)).not.toBeNull();
 	},
 );
+
+// SPEC.md section 19.4, as the CPU guard: the stretch before a reboot counts at the cap in force.
+test.skipIf(skip)(
+	"rebooting every 12 seconds at 8 Mbit/s under a 10 Mbit/s cap still trips",
+	async () => {
+		const ws = await insertWorkspace();
+		const h = harness({ instance: ws.instance, up: () => 8 });
+		await h.tick();
+		// Each sample sees only the 12 s since the latest reboot.
+		for (let i = 0; i < 15; i++) await h.rebootStep(12);
+		expect((await throttleOf(ws.id))?.up).toMatchObject({
+			thresholdMbit: 5,
+			rateMbit: 2,
+		});
+	},
+);
+
+// The settings text promises that turning the guard off lifts what it slowed.
+test.skipIf(skip)(
+	"turning the guard off lifts a throttle at the next check",
+	async () => {
+		const ws = await insertWorkspace();
+		const h = harness({ instance: ws.instance, up: () => 8 });
+		await h.tick();
+		await h.steps(15);
+		expect(await throttleOf(ws.id)).not.toBeNull();
+		const before = await sampleCount(ws.id);
+
+		await tdb.db
+			.updateTable("settings")
+			.set({ network_guard_enabled: false })
+			.execute();
+		await h.steps(1);
+
+		expect(await throttleOf(ws.id)).toBeNull();
+		expect(await sampleCount(ws.id)).toBe(before + 1);
+		expect((await audits(ws.id)).at(-1)).toEqual({
+			actor: "worker",
+			action: "workspace.network_throttle_lifted",
+			metadata: { reason: "guard_disabled" },
+		});
+		expect((await notices(ws.owner)).map((n) => n.title)).toContain(
+			THROTTLE_LIFTED_TITLE,
+		);
+		// Still heavy, but the guard is off: nothing trips again.
+		await h.steps(16);
+		expect(await throttleOf(ws.id)).toBeNull();
+	},
+);
+
+// A direction added later carries the window it was judged over, not the first trip's.
+test.skipIf(skip)("each direction keeps the window it tripped over", async () => {
+	const ws = await insertWorkspace();
+	const h = harness({
+		instance: ws.instance,
+		up: () => 8,
+		down: (m) => (m < 20 ? 0 : 150),
+	});
+	await h.tick();
+	await h.steps(15);
+	await tdb.db
+		.updateTable("settings")
+		.set({ network_guard_window_minutes: 5 })
+		.execute();
+	await h.steps(10);
+	const throttle = await throttleOf(ws.id);
+	expect(throttle?.windowMinutes).toBe(15);
+	expect(throttle?.up?.windowMinutes).toBe(15);
+	expect(throttle?.down?.windowMinutes).toBe(5);
+});

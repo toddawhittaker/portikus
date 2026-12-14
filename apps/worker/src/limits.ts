@@ -1,4 +1,5 @@
 import {
+	HealthSample,
 	type InstanceLimits,
 	instanceLimits,
 	SITE_LIMIT_COLUMNS,
@@ -39,6 +40,10 @@ export interface LimitsSyncOptions {
  * ends there, and only this write can fix it (SPEC.md 24.4). If its instance
  * is gone, the write fails and is audited and rested like any other failure.
  *
+ * When the profile eth0's caps change (an upgrade moves them), every
+ * instance's limits are sent once more, unaudited, so an eth0 copy that now
+ * equals the profile's is dropped rather than pinned at the old value.
+ *
  * A failure is audited once for each wanted set and retried after
  * LIMITS_RETRY_SECONDS, so a broken controller is not hammered.
  */
@@ -47,6 +52,9 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 	const now = options.now ?? (() => new Date());
 	const gate = createRetryGate<string>({ now, restSeconds: LIMITS_RETRY_SECONDS });
 	const readThrottle = createThrottleReader(logger);
+	// The profile eth0's caps last seen, and the workspaces to send again since they changed.
+	let seenProfile: string | null = null;
+	const refresh = new Set<string>();
 
 	return async function tick(): Promise<void> {
 		try {
@@ -57,6 +65,7 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 				.executeTakeFirst();
 			// The API writes the settings row at its first start; until then nothing is known.
 			if (!site) return;
+			const profile = await loadProfileCaps();
 			const rows = await db
 				.selectFrom("workspaces")
 				.select([
@@ -69,6 +78,12 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 				.where("incus_instance_name", "is not", null)
 				.where("state", "!=", "provisioning")
 				.execute();
+			// A workspace whose cap equals the profile's has an eth0 of its own until
+			// the controller is asked again, so a profile change is a difference.
+			if (profile !== null && profile !== seenProfile) {
+				for (const row of rows) refresh.add(row.id);
+				seenProfile = profile;
+			}
 
 			for (const row of rows) {
 				const config = WorkspaceLimits.safeParse(row.limits_config ?? {});
@@ -76,14 +91,57 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 				// An unreadable throttle must not stop every other limit reaching the instance.
 				const throttle = readThrottle(row.id, row.network_throttle);
 				const wanted = instanceLimits(config.data, site, throttle);
-				if (sameInstanceLimits(row.limits_applied, wanted)) continue;
+				const same = sameInstanceLimits(row.limits_applied, wanted);
+				if (same && !refresh.has(row.id)) continue;
 				if (gate.isResting(row.id, JSON.stringify(wanted))) continue;
-				await applyOne(row.id, row.incus_instance_name, wanted, row.limits_applied);
+				if (same) await resend(row.id, row.incus_instance_name, wanted);
+				else
+					await applyOne(row.id, row.incus_instance_name, wanted, row.limits_applied);
 			}
 		} catch (e) {
 			logger.warn({ error: errorMessage(e) }, "limits sync failed");
 		}
 	};
+
+	/** The profile eth0's upload and download caps from the newest health sample, or null. */
+	async function loadProfileCaps(): Promise<string | null> {
+		const row = await db
+			.selectFrom("health_samples")
+			.select("sample")
+			.orderBy("observed_at", "desc")
+			.orderBy("id", "desc")
+			.limit(1)
+			.executeTakeFirst();
+		const parsed = HealthSample.safeParse(row?.sample);
+		const limits = parsed.success ? parsed.data.host?.profileLimits : null;
+		if (!limits) return null;
+		const up = limits.networkUp ?? limits.network ?? null;
+		const down = limits.networkDown ?? limits.network ?? null;
+		return JSON.stringify([up, down]);
+	}
+
+	/**
+	 * Send unchanged limits again after the profile changed, so the controller
+	 * drops an eth0 copy that now equals the profile's. Nothing changes in the
+	 * database, so nothing is audited.
+	 */
+	async function resend(
+		id: string,
+		instance: string,
+		wanted: InstanceLimits,
+	): Promise<void> {
+		try {
+			await controller.setLimits(instance, wanted);
+			refresh.delete(id);
+			gate.clear(id);
+		} catch (e) {
+			gate.recordFailure(id, JSON.stringify(wanted));
+			logger.warn(
+				{ workspaceId: id, errorCode: controllerErrorCode(e) },
+				"limits resend failed",
+			);
+		}
+	}
 
 	async function applyOne(
 		id: string,
@@ -113,6 +171,7 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 			return;
 		}
 		gate.clear(id);
+		refresh.delete(id);
 
 		// Record what the instance now has even if the wanted limits changed
 		// meanwhile: a revert to the old values then still differs and is applied.

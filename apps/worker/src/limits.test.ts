@@ -497,3 +497,61 @@ dbTest(
 		expect(await applied(ws.id)).toEqual(site({ cpu: 3 }));
 	},
 );
+
+/** A newest health sample whose profile eth0 has these caps. */
+async function profileAt(upMbit: number, downMbit: number): Promise<void> {
+	await tdb.db
+		.insertInto("health_samples")
+		.values({
+			sample: JSON.stringify({
+				controller: { reachable: true, errorCode: null },
+				host: {
+					observedAt: new Date().toISOString(),
+					loadAverage: [0, 0, 0],
+					cpuCount: 4,
+					memory: { usedBytes: 1, totalBytes: 2 },
+					pool: { name: "default", usedBytes: 1, totalBytes: 2, metadataPercent: null },
+					profileLimits: {
+						cpu: "2",
+						memory: "4GiB",
+						processes: "2000",
+						networkUp: `${upMbit}Mbit`,
+						networkDown: `${downMbit}Mbit`,
+					},
+					image: { fingerprint: "fingerprint0000", serial: "2026.09.9" },
+					instances: [],
+					rates: null,
+					volumes: null,
+					shaping: null,
+				},
+				runningWorkspaces: null,
+			}),
+		})
+		.execute();
+}
+
+// The upgrade order: the worker syncs before Ansible moves the profile to the site's values.
+dbTest(
+	"a profile change sends unchanged limits again, unaudited, so the eth0 copy is dropped",
+	async () => {
+		await profileAt(200, 200);
+		const ws = await insertWorkspace({ config: null, applied: null });
+		const { tick, sets } = build();
+		await tick();
+		expect(sets()).toHaveLength(1);
+		await tick();
+		expect(sets()).toHaveLength(1);
+
+		await profileAt(10, 200);
+		await tick();
+		expect(sets().map((c) => c.args)).toEqual([
+			[ws.instance, site()],
+			[ws.instance, site()],
+		]);
+		await tick();
+		expect(sets()).toHaveLength(2);
+		expect((await audits(ws.id)).map((a) => a.action)).toEqual([
+			"workspace.limits_applied",
+		]);
+	},
+);

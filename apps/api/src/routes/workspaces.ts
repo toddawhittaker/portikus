@@ -20,6 +20,7 @@ import { lifecycleLimit } from "../rate-limit.js";
 import {
 	findOwnedWorkspace,
 	findWorkspaceOwnedBy,
+	siteVolumeSizes,
 	workspaceView,
 } from "../workspaces/workspace-view.js";
 
@@ -99,8 +100,7 @@ export function registerWorkspaceRoutes(
 				state: "provisioning",
 				desired_state: "stopped",
 				quota_config: JSON.stringify({
-					homeGiB: sizes?.workspace_home_gib ?? config.WORKSPACE_HOME_SIZE_GIB,
-					dockerGiB: sizes?.workspace_docker_gib ?? config.WORKSPACE_DOCKER_SIZE_GIB,
+					...siteVolumeSizes(sizes),
 					recoveryGiB: config.WORKSPACE_RECOVERY_SIZE_GIB,
 				}),
 			});
