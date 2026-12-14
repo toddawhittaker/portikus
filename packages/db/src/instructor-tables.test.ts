@@ -148,6 +148,7 @@ describe("instructor feature tables", () => {
 					"0093_workspace_errored_at",
 					"0094_network_usage",
 					"0095_last_network_lift_at",
+					"0096_profile_network_caps",
 				]);
 				expect((await tables.execute(trx)).rows[0]?.n).toBe(6);
 				expect((await contextColumns.execute(trx)).rows[0]?.n).toBe(4);
