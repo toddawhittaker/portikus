@@ -117,8 +117,8 @@ test("the table has nine columns: selection, Account, Role, Workspace, CPU, Netw
 		"Account",
 		"Role",
 		"Workspace",
-		"CPU",
-		"Network",
+		"CPU, 5 min",
+		"Network, 5 min",
 		"Storage",
 		"Activity",
 		"Actions",
@@ -210,6 +210,7 @@ test("the table shows each account's role label", async () => {
 		"bulk-result",
 		"admin-sort-announce",
 		"admin-page-announce",
+		"admin-window-announce",
 		"admin-new-rows",
 	]);
 });

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { type Browser, expect, type Page, test } from "@playwright/test";
+import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	expectNoViolations,
 	expectReflowAt320,
@@ -193,7 +193,7 @@ for (const scheme of SCHEMES) {
 				.getByTestId("admin-accounts")
 				.getByRole("columnheader")
 				.filter({ hasText: /^(Workspace|CPU|Network|Storage|Activity)/ }),
-		).toHaveText(["Workspace", "CPU", "Network", "Storage", "Activity"]);
+		).toHaveText(["Workspace", "CPU, 5 min", "Network, 5 min", "Storage", "Activity"]);
 
 		await expect(cell("cpu", "busy")).toHaveText("80%");
 		await expect(cell("network", "busy")).toContainText("4.0 down, 1.0 up");
@@ -242,44 +242,66 @@ test("the window switch asks the server for 1, 5 or 15 minutes and shows that wi
 	await expect(cell("storage", "busy")).toHaveText("2.4 GiB (Docker 1.1)");
 });
 
-test("hover or keyboard focus on a CPU or Network figure shows all three windows, and Storage its split", async ({
+/** The plain-text figure inside a usage cell; the pointer rests on it. */
+const figureOf = (cell: Locator) => cell.locator(":scope > span").first();
+/** The decorative tooltip: hidden from assistive technology, so found by class. */
+const tooltip = (page: Page) => page.locator(".pk-tooltip");
+
+test("hovering a CPU, Network or Storage figure lists its windows or volumes, one per line", async ({
 	page,
 	browser,
 }) => {
 	await page.emulateMedia({ colorScheme: "dark" });
 	await page.setViewportSize({ width: 1600, height: 900 });
 	const { cell } = await openUsage(page, browser);
+	const tip = tooltip(page);
 
-	// A pointer.
-	await cell("cpu", "busy").getByRole("button").hover();
-	const tip = page.getByRole("tooltip");
-	await expect(tip).toContainText("1 minute: 95%");
-	await expect(tip).toContainText("5 minutes: 80%");
-	await expect(tip).toContainText("15 minutes: 20%");
+	await figureOf(cell("cpu", "busy")).hover();
+	await expect(tip.locator("li")).toHaveText([
+		"1 minute: 95%",
+		"5 minutes: 80%",
+		"15 minutes: 20%",
+	]);
 	await page.screenshot({ path: "screenshots/users-usage-hover-dark.png" });
 	await page.mouse.move(700, 20, { steps: 8 });
 	await expect(tip).toBeHidden();
 
-	// The keyboard reaches the same words, and a screen reader hears them as the figure's description.
-	const network = cell("network", "steady").getByRole("button");
-	await network.focus();
-	await expect(tip).toContainText("1 minute: 40.0 down, 2.0 up");
-	await expect(tip).toContainText("15 minutes: 90.0 down, 5.0 up");
-	await expect(tip).toContainText("Caps in force: 200 down, 10 up");
-	await expect(network).toHaveAccessibleDescription(/Caps in force: 200 down, 10 up/);
-	await page.keyboard.press("Escape");
+	await figureOf(cell("network", "steady")).hover();
+	await expect(tip.locator("li")).toHaveText([
+		"1 minute: 40.0 down, 2.0 up",
+		"5 minutes: 60.4 down, 3.2 up",
+		"15 minutes: 90.0 down, 5.0 up",
+		"Caps in force: 200 down, 10 up",
+	]);
+	await page.mouse.move(700, 20, { steps: 8 });
 	await expect(tip).toBeHidden();
 
-	const storage = cell("storage", "steady").getByRole("button");
-	await storage.focus();
-	for (const part of [
+	await figureOf(cell("storage", "steady")).hover();
+	await expect(tip.locator("li")).toHaveText([
 		"Root: 0.5 GiB",
 		"Home: 0.3 GiB",
 		"Docker: 7.5 GiB",
 		"Recovery: 0.2 GiB",
-	]) {
-		await expect(tip).toContainText(part);
+	]);
+});
+
+test("a figure is plain text: no tab stop, and its detail is hidden from a screen reader", async ({
+	page,
+	browser,
+}) => {
+	await page.emulateMedia({ colorScheme: "dark" });
+	await page.setViewportSize({ width: 1600, height: 900 });
+	const { cell } = await openUsage(page, browser);
+	for (const column of ["cpu", "network", "storage"]) {
+		const one = cell(column, "busy");
+		await expect(one.getByRole("button")).toHaveCount(0);
+		await expect(one.locator("[tabindex]")).toHaveCount(0);
 	}
+	await figureOf(cell("network", "busy")).hover();
+	await expect(tooltip(page)).toHaveAttribute("aria-hidden", "true");
+	// A screen reader finds no tooltip to read a second time, and the cell reads its figure once.
+	await expect(page.getByRole("tooltip")).toHaveCount(0);
+	await expect(figureOf(cell("network", "busy"))).toHaveAccessibleDescription("");
 });
 
 test("a window that a restart cut short is marked shorter", async ({
@@ -306,10 +328,12 @@ test("a window that a restart cut short is marked shorter", async ({
 	await expect(page.getByTestId(`account-network-${restarted.id}`)).toContainText(
 		"shorter window",
 	);
-	await cpu.getByRole("button").focus();
-	await expect(page.getByRole("tooltip")).toContainText(
+	await figureOf(cpu).hover();
+	await expect(tooltip(page).locator("li")).toHaveText([
+		"1 minute: 95%",
+		"5 minutes: 80%",
 		"15 minutes: 20% (shorter window)",
-	);
+	]);
 	await expectNoViolations(page);
 });
 
@@ -363,19 +387,19 @@ test("a stopped workspace has a dash for CPU and Network and still shows its sto
 		const dash = cell(column, "stopped").getByRole("img", { name: "Not running" });
 		await expect(dash).toHaveText("—");
 		// No figure to focus, so no empty tab stop.
-		await expect(cell(column, "stopped").getByRole("button")).toHaveCount(0);
+		await expect(cell(column, "stopped").locator("[tabindex]")).toHaveCount(0);
 	}
 	await expect(cell("storage", "stopped")).toHaveText("6.5 GiB (Docker 3.1)");
 	await page.screenshot({ path: "screenshots/users-usage-stopped-dark.png" });
 });
 
-test("the usage columns have help, and the usage headers and figures are reachable by keyboard", async ({
+test("the usage columns have help, and the usage headers sort from the keyboard", async ({
 	page,
 	browser,
 }) => {
 	await page.emulateMedia({ colorScheme: "dark" });
 	await page.setViewportSize({ width: 1600, height: 900 });
-	const { cell } = await openUsage(page, browser);
+	await openUsage(page, browser);
 
 	const storageHelp = page.getByRole("button", { name: "About Storage" });
 	await storageHelp.focus();
@@ -391,7 +415,6 @@ test("the usage columns have help, and the usage headers and figures are reachab
 	await expect(
 		page.getByTestId("sort-cpu").locator("xpath=ancestor::th"),
 	).toHaveAttribute("aria-sort", "descending");
-	await expect(cell("cpu", "busy").getByRole("button")).toBeVisible();
 });
 
 test("the usage columns step aside where the table is narrow, and nothing scrolls sideways at 320 px", async ({
@@ -424,4 +447,85 @@ test("the usage columns step aside where the table is narrow, and nothing scroll
 	await page.getByTestId("admin-filter-text").fill(word);
 	await expect(cell("cpu", "busy")).toBeVisible();
 	await expectReflowAt320(page);
+});
+
+test("the CPU and Network headers say which window they show, and the switch announces its change", async ({
+	page,
+	browser,
+}) => {
+	await page.emulateMedia({ colorScheme: "dark" });
+	await page.setViewportSize({ width: 1600, height: 900 });
+	await openUsage(page, browser);
+	const cpu = page.getByTestId("sort-cpu");
+	const network = page.getByTestId("sort-network");
+	await expect(cpu).toHaveText("CPU, 5 min");
+	await expect(network).toHaveText("Network, 5 min");
+	await expect(page.getByTestId("sort-storage")).toHaveText("Storage");
+
+	const announce = page.getByTestId("admin-window-announce");
+	await expect(announce).toHaveAttribute("aria-live", "polite");
+	await expect(announce).toHaveText("");
+	await page.getByLabel("Usage window").selectOption("15");
+	await expect(cpu).toHaveText("CPU, 15 min");
+	await expect(network).toHaveText("Network, 15 min");
+	await expect(announce).toHaveText("Usage averaged over the last 15 minutes");
+
+	// With the sort on CPU, the rows move too, and the words say so.
+	await cpu.click();
+	await page.getByLabel("Usage window").selectOption("1");
+	await expect(announce).toHaveText("Usage averaged over the last 1 minute, re-sorted");
+	// Storage does not depend on the window.
+	await page.getByTestId("sort-storage").click();
+	await page.getByLabel("Usage window").selectOption("5");
+	await expect(announce).toHaveText("Usage averaged over the last 5 minutes");
+});
+
+test("a table too narrow for the usage columns drops a usage sort back to Account", async ({
+	page,
+	browser,
+}) => {
+	await page.emulateMedia({ colorScheme: "dark" });
+	await page.setViewportSize({ width: 1600, height: 900 });
+	const { requests } = await openUsage(page, browser);
+	await page.getByTestId("sort-cpu").click();
+	await expect(
+		page.getByTestId("sort-cpu").locator("xpath=ancestor::th"),
+	).toHaveAttribute("aria-sort", "descending");
+
+	// Below 56rem the usage columns are not drawn, so the sort no longer makes sense.
+	await page.setViewportSize({ width: 1100, height: 800 });
+	await expect(page.getByTestId("sort-cpu")).toBeHidden();
+	await expect(
+		page.getByTestId("sort-account").locator("xpath=ancestor::th"),
+	).toHaveAttribute("aria-sort", "ascending");
+	await expect(page.getByTestId("admin-sort-announce")).toHaveText(
+		"Sorted by Account, ascending",
+	);
+	expect(requests.some((url) => url.includes("sort=account&dir=ascending"))).toBe(true);
+
+	// Widening again does not bring the old sort back.
+	await page.setViewportSize({ width: 1600, height: 900 });
+	await expect(page.getByTestId("sort-cpu")).toBeVisible();
+	await expect(
+		page.getByTestId("sort-account").locator("xpath=ancestor::th"),
+	).toHaveAttribute("aria-sort", "ascending");
+});
+
+test("a waiting invitation's three usage cells are named dashes", async ({ page }) => {
+	await page.emulateMedia({ colorScheme: "dark" });
+	await page.setViewportSize({ width: 1600, height: 900 });
+	await openAdmin(page);
+	const tag = randomUUID().slice(0, 8);
+	const email = `usage-${tag}@example.edu`;
+	// Invite sits in the More menu beside "Add user…".
+	await page.getByRole("button", { name: "More", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Invite…" }).click();
+	const dialog = page.getByRole("dialog", { name: "Invite someone" });
+	await dialog.getByLabel("Name", { exact: true }).fill(`Waiting ${tag}`);
+	await dialog.getByLabel("Email", { exact: true }).fill(email);
+	await dialog.getByRole("button", { name: "Invite" }).click();
+	await expect(dialog).toBeHidden();
+	const row = page.getByTestId(`invitation-${email}`);
+	await expect(row).toBeVisible();
+	await expect(row.getByRole("img", { name: "Not signed in yet" })).toHaveCount(3);
 });

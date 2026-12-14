@@ -1,6 +1,8 @@
 import {
 	ADMIN_USERS_PAGE_SIZE,
 	type AdminUser,
+	USAGE_WINDOW_MINUTES,
+	type UsageWindowMinutes,
 	WorkspaceState,
 } from "@portikus/contracts";
 import {
@@ -48,11 +50,8 @@ import {
 	type AccountColumn,
 	DEFAULT_ACCOUNT_SORT,
 } from "./users/sort.js";
-import {
-	isWindowMinutes,
-	USAGE_WINDOW_MINUTES,
-	windowLabel,
-} from "./users/usageText.js";
+import { isWindowMinutes, windowLabel } from "./users/usageText.js";
+import { useUsageColumnsHidden } from "./users/useUsageColumnsHidden.js";
 import { WorkspaceDetail } from "./WorkspaceDetail.js";
 
 /** How long typing pauses before the search is sent to the server. */
@@ -69,6 +68,9 @@ const ROLE_OPTION: Record<(typeof ROLE_FILTERS)[number], string> = {
 	instructor: "Instructor",
 	student: "Student",
 };
+
+/** The sort columns that need the usage columns on screen. */
+const USAGE_SORTS: ReadonlySet<AccountColumn> = new Set(["cpu", "network", "storage"]);
 
 const NEW_ACCOUNT = { one: "account", other: "accounts" };
 
@@ -88,6 +90,9 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 	);
 	const [page, setPage] = useState(0);
 	const [pageAnnouncement, setPageAnnouncement] = useState("");
+	const [windowAnnouncement, setWindowAnnouncement] = useState("");
+	const tableBox = useRef<HTMLElement>(null);
+	const usageHidden = useUsageColumnsHidden(tableBox);
 	const [searchText, setSearchText] = useState(filters.text);
 	useEffect(() => {
 		const timer = setTimeout(() => setSearchText(filters.text), SEARCH_DELAY_MS);
@@ -140,6 +145,22 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 	// Only rows on screen are acted on, so a filter or page change never hides a target.
 	const checkedRows = rows.filter((user) => checked.has(user.id));
 	const allChecked = rows.length > 0 && checkedRows.length === rows.length;
+
+	// A narrow table hides CPU, Network and Storage; sorting by one would reorder unseen figures.
+	useEffect(() => {
+		if (usageHidden && USAGE_SORTS.has(sort.column)) {
+			setSort(DEFAULT_ACCOUNT_SORT);
+			setPage(0);
+		}
+	}, [usageHidden, sort.column, setSort]);
+
+	function changeWindow(minutes: UsageWindowMinutes) {
+		set({ window: minutes });
+		const resorted = sort.column === "cpu" || sort.column === "network";
+		setWindowAnnouncement(
+			`Usage averaged over the last ${windowLabel(minutes)}${resorted ? ", re-sorted" : ""}`,
+		);
+	}
 
 	function set(patch: Partial<AccountFilters>) {
 		setFilters((current) => ({ ...current, ...patch }));
@@ -326,7 +347,7 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 							value={filters.window}
 							onChange={(event) => {
 								if (isWindowMinutes(event.target.value))
-									set({ window: event.target.value });
+									changeWindow(event.target.value);
 							}}
 						>
 							{USAGE_WINDOW_MINUTES.map((minutes) => (
@@ -369,6 +390,7 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 					{/* Not a scroll container, so the header sticks against <main> (SPEC.md section 20.1). */}
 					{/* A focusable region, so the keyboard can scroll a narrow box to columns with no control in them (SPEC.md section 25.8). */}
 					<section
+						ref={tableBox}
 						className="pk-table-wrap pk-users-wrap min-w-0 flex-1 overflow-clip"
 						aria-labelledby="admin-accounts-caption"
 						// biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region must take focus to scroll by keyboard
@@ -434,7 +456,7 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 									</SortHeader>
 									<SortHeader
 										column="cpu"
-										label="CPU"
+										label={`CPU, ${filters.window} min`}
 										sort={sort}
 										onSort={sortBy}
 										first="descending"
@@ -447,7 +469,7 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 									</SortHeader>
 									<SortHeader
 										column="network"
-										label="Network"
+										label={`Network, ${filters.window} min`}
 										sort={sort}
 										onSort={sortBy}
 										first="descending"
@@ -562,6 +584,7 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 			</div>
 			<TableAnnouncement text={announcement} testId="admin-sort-announce" />
 			<TableAnnouncement text={pageAnnouncement} testId="admin-page-announce" />
+			<TableAnnouncement text={windowAnnouncement} testId="admin-window-announce" />
 			<TableAnnouncement text={newRows} testId="admin-new-rows" />
 		</AdminSection>
 	);
