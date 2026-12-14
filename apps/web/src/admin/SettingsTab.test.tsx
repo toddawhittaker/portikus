@@ -575,6 +575,62 @@ describe("Network guard", () => {
 	});
 });
 
+describe("a refusal the server makes", () => {
+	const refuse = (message: string) => () =>
+		json(400, { code: "VALIDATION_FAILED", message });
+
+	test("a throttle rate another administrator's threshold now undercuts is marked at its field", async () => {
+		stubSettings({
+			put: refuse("The upload throttle rate must be below the upload threshold."),
+		});
+		await openSettings();
+		fireEvent.change(input("settings-networkGuardUpThresholdMbit"), {
+			target: { value: "6" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Save network guard" }));
+		await waitFor(() =>
+			expect(input("settings-networkThrottleUpMbit").getAttribute("aria-invalid")).toBe(
+				"true",
+			),
+		);
+		expect(describedBy(input("settings-networkThrottleUpMbit"))).toContain(
+			"The upload throttle rate must be below the upload threshold.",
+		);
+		// The edit stays, so nothing the person typed is lost.
+		expect(input("settings-networkGuardUpThresholdMbit").value).toBe("6");
+	});
+
+	test("a CPU count above the host's, which the Health read did not know, is marked at the CPU box", async () => {
+		stubSettings({ put: refuse("This host has only 4 CPUs.") });
+		await openSettings();
+		fireEvent.change(input("settings-workspaceCpu"), { target: { value: "8" } });
+		fireEvent.click(screen.getByRole("button", { name: "Save workspace limits" }));
+		await waitFor(() =>
+			expect(input("settings-workspaceCpu").getAttribute("aria-invalid")).toBe("true"),
+		);
+		expect(describedBy(input("settings-workspaceCpu"))).toContain(
+			"This host has only 4 CPUs.",
+		);
+	});
+
+	test("any other refusal still says so in the footer", async () => {
+		stubSettings({ put: refuse("Something else was refused.") });
+		await openSettings();
+		fireEvent.change(input("settings-workspaceMemoryMiB"), {
+			target: { value: "8192" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Save workspace limits" }));
+		await waitFor(() =>
+			expect(screen.getByTestId("settings-limits-state").textContent).toContain(
+				"Something else was refused.",
+			),
+		);
+		expect(
+			input("settings-workspaceMemoryMiB").getAttribute("aria-invalid"),
+		).toBeNull();
+	});
+});
+
 describe("Workspace limits", () => {
 	test("two groups: what a running workspace may use, and the sizes a new one starts at", async () => {
 		stubSettings();

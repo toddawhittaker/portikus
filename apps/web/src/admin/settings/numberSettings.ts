@@ -7,9 +7,12 @@ import {
 	LimitMemoryMiB,
 	LimitNetworkMbit,
 	LimitProcesses,
+	NetworkGuardLiftMinutes,
+	NetworkGuardWindowMinutes,
 	StudentRetentionMonths,
+	WorkspaceVolumeGiB,
 } from "@portikus/contracts";
-import { z } from "zod";
+import type { z } from "zod";
 import { graceMinutes, parseGraceMinutes } from "../graceText.js";
 import { GUARD_FIELDS, type GuardKey, parseGuardValue } from "../guardFields.js";
 
@@ -99,11 +102,6 @@ function own(
 	schema: z.ZodType<number>,
 ): NumberSetting {
 	return { ...setting, inputMode: "numeric", toText: String, parse: whole(schema) };
-}
-
-/** A whole number from `min` to `max`, for a range the contracts do not name. */
-function between(min: number, max: number): z.ZodType<number> {
-	return z.number().int().min(min).max(max);
 }
 
 const MBIT_ERROR = "Enter a whole number from 1 to 10,000.";
@@ -205,7 +203,7 @@ export const NUMBER_SETTINGS: Record<NumberKey, NumberSetting> = {
 			meta: "Default 15 minutes; 5 to 60.",
 			error: "Enter a whole number from 5 to 60.",
 		},
-		between(5, 60),
+		NetworkGuardWindowMinutes,
 	),
 	networkGuardUpThresholdMbit: own(
 		{
@@ -263,7 +261,7 @@ export const NUMBER_SETTINGS: Record<NumberKey, NumberSetting> = {
 			meta: "Default 15 minutes; 5 to 120.",
 			error: "Enter a whole number from 5 to 120.",
 		},
-		between(5, 120),
+		NetworkGuardLiftMinutes,
 	),
 	workspaceCpu: own(
 		{
@@ -328,7 +326,7 @@ export const NUMBER_SETTINGS: Record<NumberKey, NumberSetting> = {
 			meta: "Default 25 GiB; 1 to 1,024. New workspaces only.",
 			error: "Enter a whole number of GiB from 1 to 1,024.",
 		},
-		between(1, 1024),
+		WorkspaceVolumeGiB,
 	),
 	workspaceDockerGiB: own(
 		{
@@ -340,7 +338,7 @@ export const NUMBER_SETTINGS: Record<NumberKey, NumberSetting> = {
 			meta: "Default 20 GiB; 1 to 1,024. New workspaces only.",
 			error: "Enter a whole number of GiB from 1 to 1,024.",
 		},
-		between(1, 1024),
+		WorkspaceVolumeGiB,
 	),
 	studentRetentionMonths: own(
 		{
@@ -393,6 +391,14 @@ export function networkRateErrors(
 		}
 	}
 	return errors;
+}
+
+/** The box the server's refusal of a throttle rate is about, or null for any other refusal. */
+export function networkRefusalField(message: string): NumberKey | null {
+	if (message.startsWith("The upload throttle rate")) return "networkThrottleUpMbit";
+	if (message.startsWith("The download throttle rate"))
+		return "networkThrottleDownMbit";
+	return null;
 }
 
 /** A value with its unit: "80%", "1 hour", "45 minutes". */

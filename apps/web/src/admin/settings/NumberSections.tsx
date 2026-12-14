@@ -12,6 +12,7 @@ import {
 	NUMBER_SETTINGS,
 	type NumberKey,
 	networkRateErrors,
+	networkRefusalField,
 	numberBody,
 	savedFlags,
 	savedTexts,
@@ -149,6 +150,7 @@ function NumberSection<K extends NumberKey, F extends FlagKey = never>({
 	saveLabel,
 	announceLoadFailure,
 	check,
+	fieldOfRefusal,
 	layout,
 }: {
 	section: SettingsSection;
@@ -159,6 +161,8 @@ function NumberSection<K extends NumberKey, F extends FlagKey = never>({
 	saveLabel: string;
 	announceLoadFailure: boolean;
 	check?: (value: (key: K) => string | undefined) => Partial<Record<K, string>>;
+	/** The box a server refusal is about, so it is marked there instead of only in the footer. */
+	fieldOfRefusal?: (message: string) => K | null;
 	layout: (parts: LayoutParts<K, F>) => ReactNode;
 }) {
 	const settings = usePlatformSettings();
@@ -191,7 +195,15 @@ function NumberSection<K extends NumberKey, F extends FlagKey = never>({
 		for (const key of flags) {
 			if (draft.isChanged(key)) body[key] = draft.value(key) === true;
 		}
-		save.send(body as unknown as UpdatePlatformSettingsRequest, draft);
+		save.send(body as unknown as UpdatePlatformSettingsRequest, {
+			...draft,
+			fail(message: string) {
+				const key = fieldOfRefusal?.(message) ?? null;
+				if (key === null) return draft.fail(message);
+				draft.refuse({ [key]: message } as Partial<Record<K, string>>);
+				focusFirstError();
+			},
+		});
 	}
 
 	if (!saved) {
@@ -345,6 +357,7 @@ export function NetworkGuardSection() {
 			saveLabel="Save network guard"
 			announceLoadFailure={false}
 			check={networkRateErrors}
+			fieldOfRefusal={networkRefusalField}
 			layout={({ row, value, flag, on }) => (
 				<>
 					<NetworkPreview value={value} enabled={on("networkGuardEnabled")} />
@@ -376,6 +389,9 @@ export function WorkspaceLimitsSection() {
 			keys={LIMIT_KEYS}
 			saveLabel="Save workspace limits"
 			announceLoadFailure={false}
+			fieldOfRefusal={(message) =>
+				message.startsWith("This host has only") ? "workspaceCpu" : null
+			}
 			check={(value) => {
 				const cpus = Number(value("workspaceCpu"));
 				return hostCpus !== null && cpus > hostCpus
