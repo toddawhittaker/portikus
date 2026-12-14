@@ -55,6 +55,32 @@ test.afterAll(async () => {
 	await release?.();
 });
 
+/**
+ * Gives a Health report a host whose profile says `profileLimits`. No worker
+ * runs in e2e, so the report has no host unless a spec seeded a
+ * `health_samples` row, and the Platform card's Workspace limits line only
+ * shows with a host. A stand-in host keeps these tests off that shared table,
+ * which admin-health.spec.ts empties while it runs.
+ */
+function withHost(
+	report: { host: Record<string, unknown> | null },
+	profileLimits: Record<string, string>,
+): void {
+	report.host = {
+		loadAverage: [0.5, 0.4, 0.3],
+		cpuCount: 4,
+		memory: { usedBytes: 4 * 1024 ** 3, totalBytes: 16 * 1024 ** 3 },
+		pool: {
+			usedBytes: 40 * 1024 ** 3,
+			totalBytes: 100 * 1024 ** 3,
+			metadataPercent: 12,
+		},
+		image: { fingerprint: "abcdef0123456789abcdef", serial: "2026.09.9" },
+		...report.host,
+		profileLimits,
+	};
+}
+
 async function openSection(page: import("@playwright/test").Page) {
 	await openAdmin(page);
 	await page.goto("/admin/settings");
@@ -156,15 +182,13 @@ test("the Limits dialog's site value comes from these settings, not the workspac
 	await routeApi(page, "**/admin/health", async (route) => {
 		const response = await route.fetch();
 		const report = await response.json();
-		if (report.host) {
-			report.host.profileLimits = {
-				cpu: "1",
-				memory: "1GiB",
-				processes: "999",
-				networkUp: "3Mbit",
-				networkDown: "4Mbit",
-			};
-		}
+		withHost(report, {
+			cpu: "1",
+			memory: "1GiB",
+			processes: "999",
+			networkUp: "3Mbit",
+			networkDown: "4Mbit",
+		});
 		await route.fulfill({ response, json: report });
 	});
 	await openAdmin(page);
@@ -196,9 +220,7 @@ test("the Health tab's Workspace limits line shows these settings, not the profi
 	await routeApi(page, "**/admin/health", async (route) => {
 		const response = await route.fetch();
 		const report = await response.json();
-		if (report.host) {
-			report.host.profileLimits = { cpu: "1", memory: "1GiB", processes: "999" };
-		}
+		withHost(report, { cpu: "1", memory: "1GiB", processes: "999" });
 		await route.fulfill({ response, json: report });
 	});
 	const [row] = await query<{
