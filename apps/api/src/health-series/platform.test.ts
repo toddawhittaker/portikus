@@ -1,22 +1,11 @@
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { dbTest } from "@portikus/db/testing";
+import { expect } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import { platformSeries } from "./platform.js";
 import { seriesWindow } from "./range.js";
 
 const NOW = new Date("2026-09-26T14:07:30.000Z");
-let testDb: TestDb;
-
-beforeAll(async () => {
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	await testDb.close();
-});
-
-beforeEach(async () => {
-	await testDb.truncate();
-});
+const world = useApiWorld({ mock: false, server: false });
 
 function up(cpuPercent: number, rx: number, running: number) {
 	return {
@@ -49,7 +38,7 @@ const down = {
 };
 
 async function seed(at: string, value: unknown): Promise<void> {
-	await testDb.db
+	await world.db
 		.insertInto("health_samples")
 		.values({ observed_at: at, sample: JSON.stringify(value) } as never)
 		.execute();
@@ -66,7 +55,7 @@ dbTest(
 		// 14:03 and 14:04 have no samples; 14:05 to 14:09 is the next bucket.
 		await seed("2026-09-26T14:06:00Z", up(5, 0, 0));
 
-		const points = await platformSeries(testDb.db, seriesWindow("6h", NOW));
+		const points = await platformSeries(world.db, seriesWindow("6h", NOW));
 
 		expect(points).toEqual([
 			{
@@ -102,7 +91,7 @@ dbTest(
 		const { rates: _rates, ...oldHost } = old.host;
 		await seed("2026-09-26T13:40:00Z", { controller: old.controller, host: oldHost });
 
-		const points = await platformSeries(testDb.db, seriesWindow("1h", NOW));
+		const points = await platformSeries(world.db, seriesWindow("1h", NOW));
 
 		expect(points).toEqual([
 			{
@@ -122,5 +111,5 @@ dbTest(
 
 dbTest("samples outside the window are left out", async () => {
 	await seed("2026-09-26T13:00:00Z", up(50, 0, 1));
-	expect(await platformSeries(testDb.db, seriesWindow("1h", NOW))).toEqual([]);
+	expect(await platformSeries(world.db, seriesWindow("1h", NOW))).toEqual([]);
 });

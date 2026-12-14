@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { DEX_PASSWORD_ROUTE } from "@portikus/auth";
-import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { dbTest, hasTestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { buildTestServer } from "./testing/test-support.js";
+import { buildTestServer, useApiWorld } from "./testing/test-support.js";
 
 /**
  * Caddy passes the API only the paths it names, so a route Caddy does not
@@ -142,14 +142,13 @@ function reaches(pattern: string, url: string): boolean {
 	);
 }
 
-let testDb: TestDb;
+const world = useApiWorld({ mock: false, server: false });
 let app: FastifyInstance;
 let routes: string[];
 
 beforeAll(async () => {
 	if (skip) return;
-	testDb = await createTestDb();
-	app = buildTestServer(testDb.db, "http://127.0.0.1:9/issuer");
+	app = buildTestServer(world.db, "http://127.0.0.1:9/issuer");
 	const seen = new Set<string>();
 	app.addHook("onRoute", (route) => {
 		seen.add(route.url);
@@ -161,7 +160,6 @@ beforeAll(async () => {
 afterAll(async () => {
 	if (skip) return;
 	await app.close();
-	await testDb.close();
 });
 
 test("the matcher reads Caddy's patterns the way Caddy does", () => {

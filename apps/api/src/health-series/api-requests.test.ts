@@ -1,6 +1,7 @@
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { dbTest } from "@portikus/db/testing";
+import { describe, expect, test } from "vitest";
 import { API_LATENCY_BOUNDS_MS } from "../request-metrics.js";
+import { useApiWorld } from "../testing/test-support.js";
 import { apiRequestSeries, latencyPercentile } from "./api-requests.js";
 import { seriesWindow } from "./range.js";
 
@@ -38,19 +39,7 @@ describe("latencyPercentile", () => {
 });
 
 describe("apiRequestSeries", () => {
-	let t: TestDb;
-
-	beforeAll(async () => {
-		t = await createTestDb();
-	});
-
-	afterAll(async () => {
-		await t?.close();
-	});
-
-	beforeEach(async () => {
-		await t.truncate();
-	});
+	const world = useApiWorld({ mock: false, server: false });
 
 	async function seed(
 		minute: string,
@@ -58,7 +47,7 @@ describe("apiRequestSeries", () => {
 		latency: number[],
 		errors = [0, 0],
 	) {
-		await t.db
+		await world.db
 			.insertInto("api_request_samples")
 			.values({
 				minute: new Date(minute),
@@ -88,7 +77,7 @@ describe("apiRequestSeries", () => {
 				histogram({ 0: 99 }),
 			);
 
-			const series = await apiRequestSeries(t.db, window);
+			const series = await apiRequestSeries(world.db, window);
 			expect(series).toEqual([
 				{
 					at: first,
@@ -104,6 +93,8 @@ describe("apiRequestSeries", () => {
 	);
 
 	dbTest("a range with no rows is empty", async () => {
-		expect(await apiRequestSeries(t.db, seriesWindow("1h", new Date()))).toEqual([]);
+		expect(await apiRequestSeries(world.db, seriesWindow("1h", new Date()))).toEqual(
+			[],
+		);
 	});
 });

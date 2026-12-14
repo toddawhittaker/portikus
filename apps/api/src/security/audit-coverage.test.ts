@@ -1,16 +1,9 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import {
-	CookieJar,
-	csrfHeaders,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { CookieJar, csrfHeaders, loginAs } from "@portikus/auth/testing";
+import { dbDescribe, hasTestDb } from "@portikus/db/testing";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { settleOperation } from "../testing/project-operation.js";
 import { REPO_ROOT, specActionNames, walkFiles } from "../testing/spec-actions.js";
 import {
@@ -20,6 +13,7 @@ import {
 	type MatrixWorld,
 	PUBLIC_URL,
 	testConfig,
+	useApiWorld,
 } from "../testing/test-support.js";
 
 /**
@@ -73,22 +67,17 @@ const PREVIEW_COOKIE = "portikus-preview";
 /** A value no response or audit row may ever repeat. */
 const PROBE = "probe-secret-7f3a9c";
 
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
+const api = useApiWorld({ users: MATRIX_MOCK_USERS, agent: AGENT_TOKEN, reset: false });
 let app: FastifyInstance;
 let world: MatrixWorld;
 let carolId: string;
 
 beforeAll(async () => {
 	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ users: MATRIX_MOCK_USERS });
-	agent = await startFakeAgent(AGENT_TOKEN);
-	app = buildTestServer(testDb.db, mock.issuer, { AGENT_PORT: agent.port });
-	world = await buildMatrixWorld(app, testDb.db, AGENT_TOKEN);
+	app = buildTestServer(api.db, api.mock.issuer, { AGENT_PORT: api.agent.port });
+	world = await buildMatrixWorld(app, api.db, AGENT_TOKEN);
 	carolId = (
-		await testDb.db
+		await api.db
 			.selectFrom("users")
 			.select("id")
 			.where("oidc_subject", "=", "carol")
@@ -99,9 +88,6 @@ beforeAll(async () => {
 afterAll(async () => {
 	if (skip) return;
 	await app.close();
-	await testDb.close();
-	await mock.close();
-	await agent.close();
 });
 
 interface Row {
@@ -113,7 +99,7 @@ interface Row {
 }
 
 async function lastId(): Promise<number> {
-	const row = await testDb.db
+	const row = await api.db
 		.selectFrom("audit_events")
 		.select((eb) => eb.fn.max("id").as("max"))
 		.executeTakeFirst();
@@ -122,7 +108,7 @@ async function lastId(): Promise<number> {
 
 /** Rows written after `since`. */
 async function rowsSince(since: number): Promise<Row[]> {
-	return (await testDb.db
+	return (await api.db
 		.selectFrom("audit_events")
 		.select(["actor", "target", "action", "result", "metadata"])
 		.where("id", ">", since)
@@ -132,7 +118,7 @@ async function rowsSince(since: number): Promise<Row[]> {
 
 /** Secrets the world holds; none may appear in an audit row (SPEC.md §24.11). */
 function knownSecrets(): string[] {
-	const config = testConfig(mock.issuer);
+	const config = testConfig(api.mock.issuer);
 	const jars = [world.a.jar, world.b.jar, world.admin];
 	const cookies = jars.flatMap((jar) =>
 		jar
@@ -225,7 +211,7 @@ function put(jar: CookieJar, url: string, payload: Record<string, unknown>) {
 
 /** Let the next maintenance request through; the worker would clear this. */
 async function clearPending(workspaceId: string): Promise<void> {
-	await testDb.db
+	await api.db
 		.updateTable("workspaces")
 		.set({ pending_operation: null, pending_operation_args: null })
 		.where("id", "=", workspaceId)
@@ -254,7 +240,7 @@ dbDescribe("authentication success and failure", () => {
 	});
 
 	it("a disabled account's sign-in writes auth.login denied", async () => {
-		const erin = await testDb.db
+		const erin = await api.db
 			.selectFrom("users")
 			.select("id")
 			.where("oidc_subject", "=", "erin")
@@ -415,7 +401,7 @@ dbDescribe("authorization changes and admin actions", () => {
 
 dbDescribe("workspace lifecycle, quota and maintenance", () => {
 	it("creating a workspace wrote workspace.provision_requested", async () => {
-		const rows = await testDb.db
+		const rows = await api.db
 			.selectFrom("audit_events")
 			.select(["actor", "result"])
 			.where("action", "=", "workspace.provision_requested")

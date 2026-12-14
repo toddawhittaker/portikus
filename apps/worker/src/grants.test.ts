@@ -7,12 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDb, type Database, notifyAdministrators } from "@portikus/db";
 import {
-	createTestDb,
 	hasTestDb,
 	insertTestLtiMembership,
 	insertTestLtiUser,
 	insertTestUser,
-	type TestDb,
 } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import { type Kysely, sql } from "kysely";
@@ -42,6 +40,7 @@ import { createQuotaSync } from "./quota.js";
 import { reconcile } from "./reconcile.js";
 import { runStudentRetention } from "./student-retention.js";
 import { pruneEndedTerminals } from "./terminal-prune.js";
+import { useTestDb } from "./test-db.js";
 
 const GRANTS_FILE = join(
 	import.meta.dirname,
@@ -326,13 +325,24 @@ function grantsFor(worker: string, member: string): [string, string] {
 	const [before, after] = text.split(/^BEGIN;$/m);
 	return [before ?? "", `BEGIN;${after ?? ""}`];
 }
-let tdb: TestDb;
+
+// Registered before useTestDb, so it runs after the database is dropped (hooks
+// unwind in reverse): a role cannot be dropped while its tables still exist.
+afterAll(async () => {
+	if (skip) return;
+	const server = createDb(process.env.TEST_DATABASE_URL ?? "", 1);
+	await sql
+		.raw(`DROP ROLE IF EXISTS "${role}"; DROP ROLE IF EXISTS "${owner}"`)
+		.execute(server);
+	await server.destroy();
+});
+
+const tdb = useTestDb();
 let worker: Kysely<Database>;
 
 /** Run the grants file for a role of this test's own; roles are server-wide. */
 beforeAll(async () => {
 	if (skip) return;
-	tdb = await createTestDb();
 	await sql
 		.raw(`DROP ROLE IF EXISTS "${role}"; CREATE ROLE "${role}" NOLOGIN`)
 		.execute(tdb.db);
@@ -355,16 +365,14 @@ beforeAll(async () => {
 	worker = createDb(url.toString(), 2);
 });
 
+// The worker's own start seeds the settings row, and truncating removes it.
+beforeEach(async () => {
+	if (!skip) await seedSettings(tdb.db, 600);
+});
+
 afterAll(async () => {
 	if (skip) return;
 	await worker.destroy();
-	// close() points TEST_DATABASE_URL back at the shared database.
-	await tdb.close();
-	const server = createDb(process.env.TEST_DATABASE_URL ?? "", 1);
-	await sql
-		.raw(`DROP ROLE IF EXISTS "${role}"; DROP ROLE IF EXISTS "${owner}"`)
-		.execute(server);
-	await server.destroy();
 });
 
 describe.skipIf(skip)("the worker's role", () => {
@@ -670,9 +678,6 @@ describe.skipIf(skip)("the worker's role", () => {
 					metadata: metadata === null ? null : JSON.stringify(metadata),
 				})
 				.execute();
-		beforeEach(async () => {
-			await sql`delete from audit_events`.execute(tdb.db);
-		});
 
 		test("the worker still cannot read an audit row's target or metadata", async () => {
 			await lift(null);
@@ -755,9 +760,6 @@ describe.skipIf(skip)("the worker's role", () => {
 			(await tdb.db.selectFrom("audit_events").select("at").execute())
 				.map((r) => Math.round((Date.now() - r.at.getTime()) / DAY))
 				.sort((a, b) => a - b);
-		beforeEach(async () => {
-			await sql`delete from audit_events`.execute(tdb.db);
-		});
 
 		test("deletes a row 366 days old and keeps one 364 days old", async () => {
 			await addEvent(366);
