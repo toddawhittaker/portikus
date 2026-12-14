@@ -360,6 +360,26 @@ test("a stopped socket's late close says nothing, so it cannot mark a newer sock
 });
 
 test.each([
+	["an exit frame", { type: "exit" }],
+	[
+		"an error frame with a reason",
+		{ type: "error", code: "TERMINAL_NOT_FOUND", reason: "restarted", at: "x" },
+	],
+])(
+	"%s ends the socket, and the close that follows still reaches onClose once (SPEC.md §9.7)",
+	(_name, frame) => {
+		const handlers = events();
+		openTerminalSocket("/workspaces/w1/terminals/t1/ws", handlers);
+		last().open();
+		last().text(frame);
+		last().drop(1005);
+		vi.runAllTimers();
+		expect(handlers.onClose).toHaveBeenCalledTimes(1);
+		expect(FakeWebSocket.all.length).toBe(1);
+	},
+);
+
+test.each([
 	["too many sockets", CloseCode.TOO_MANY_SOCKETS],
 	["a close the caller takes", CloseCode.LIVE_HELP_ENDED],
 	["a session that ended", CloseCode.SESSION_ENDED],

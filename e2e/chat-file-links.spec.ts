@@ -133,9 +133,8 @@ for (const colorScheme of ["light", "dark"] as const) {
 		await expect(note).toBeFocused();
 		await page.keyboard.press("Enter");
 		const editor = page.getByTestId("editor-notes.md");
-		await expect(editor).toBeVisible();
-		// Opened at the line the reply named. The tab shows at once; Monaco is
-		// what takes the time to load.
+		// Opened at the line the reply named. The editor loads as a separate
+		// chunk, so this wait also covers it appearing.
 		await expect(editor.locator(".active-line-number")).toHaveText("2", {
 			timeout: 15_000,
 		});
