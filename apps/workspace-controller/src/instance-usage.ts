@@ -6,6 +6,7 @@ import {
 	countIncusCpus,
 	type InstanceProcess,
 	type InstanceUsage,
+	incusMbit,
 	parseAptList,
 	type SetInstanceLimitsRequest,
 } from "@portikus/contracts";
@@ -273,17 +274,17 @@ export async function setInstanceLimits(
  * The instance's own eth0 for a bandwidth cap (SPEC.md section 19.4): the profile's eth0
  * copied in full, read now so its parent and filters are never hard-coded or
  * stale. Upload is `limits.egress` and download `limits.ingress`, from the
- * workspace's side; a direction with no cap keeps the profile's value. With
- * neither the instance has no eth0 of its own and the profile's applies.
- * Only `limits.*` differ from the profile's device, which Incus updates on a
- * running NIC in place.
+ * workspace's side; a direction with no cap keeps the profile's value. Null
+ * when no cap differs from the profile's, so the instance has no eth0 of its
+ * own and later profile changes reach it. Only `limits.*` differ from the
+ * profile's device, which Incus updates on a running NIC in place.
  */
 async function cappedNic(
 	host: ProviderHost,
 	upMbit: number | null,
 	downMbit: number | null,
 	signal?: AbortSignal,
-): Promise<Record<string, string>> {
+): Promise<Record<string, string> | null> {
 	const profile = await host.client.get(
 		`/1.0/profiles/${enc(host.profile)}`,
 		Profile,
@@ -296,6 +297,9 @@ async function cappedNic(
 			`profile ${host.profile} has no eth0 to copy for a bandwidth cap`,
 		);
 	}
+	const upSame = upMbit === null || upMbit === incusMbit(eth0["limits.egress"]);
+	const downSame = downMbit === null || downMbit === incusMbit(eth0["limits.ingress"]);
+	if (upSame && downSame) return null;
 	const nic = { ...eth0 };
 	if (upMbit !== null) nic["limits.egress"] = `${upMbit}Mbit`;
 	if (downMbit !== null) nic["limits.ingress"] = `${downMbit}Mbit`;
