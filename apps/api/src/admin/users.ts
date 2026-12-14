@@ -158,7 +158,7 @@ export async function listAdminUsers({
 	const now = new Date();
 	const samples = await loadUsageSamples(db, now);
 	const settings = await loadWorkspaceSettings(db);
-	const defaults = siteVolumeSizes(settings, config);
+	const defaults = siteVolumeSizes(settings);
 	const flags = accountFlags(
 		users.map((user) => ({
 			id: user.id,

@@ -80,8 +80,10 @@ Codex choices, and only **Terminal** and **Preview** are there.
   folders, with your Git changes listed underneath. **Checks** runs your
   project's checks, such as its tests. **Running** lists programs listening
   on a port. **Monitor** shows CPU, memory, disk and network use, and the
-  processes running; its line "Network: up to N Mbit/s each way" is the
-  most your workspace can send or receive. **Stop** ends one of your
+  processes running; its line "Network: up to U Mbit/s up, D Mbit/s down"
+  is the most your workspace can send and the most it can receive. If an
+  administrator's guard has slowed your network, a "Guard" line under it
+  says by how much and why. **Stop** ends one of your
   programs, and the programs it started if you tick the box, or lowers its
   priority instead.
   **Problems** lists the errors and warnings in the files you have open. It
@@ -821,6 +823,15 @@ What the terminal and editor cannot do:
 - **Your workspace has been slowed down**: it kept its CPUs busy for a long
   time. The notice says how it gets back to full speed. Stop a program you
   do not need from Monitor.
+- **Your workspace's network has been slowed down**: for a long time it
+  uploaded or downloaded a lot, such as seeding a torrent or pulling a large
+  download over and over. The notice says which direction was slowed, to what
+  speed, since when, and over how many minutes. Only that direction is slowed:
+  a slowed upload leaves downloads alone, and the other way round. It returns
+  to full speed on its own once the workspace has been quiet for a while,
+  when it stops, or when an administrator lifts it. **Open Monitor** shows
+  the same under Network, on a "Guard" line. Stop a program you do not need
+  from Monitor. Docker image pulls count toward your download.
 - **Your workspace has been near its memory limit**: if it runs out, the
   biggest program is stopped. Stop a program you do not need from Monitor.
 - **You deleted or broke something**: open the project's three-dots menu

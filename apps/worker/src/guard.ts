@@ -6,12 +6,15 @@ import {
 	GUARD_SAMPLE_SECONDS,
 	type InstanceUsage,
 	idleLift,
+	instanceLimits,
 	latestRun,
 	newRunBetween,
 	SAMPLE_RETENTION_MINUTES,
+	SITE_LIMIT_COLUMNS,
 	THROTTLE_LIFTED_TITLE,
 	type ThrottleHoldPlatform,
 	throttleHold,
+	WorkspaceLimits,
 } from "@portikus/contracts";
 import {
 	type Database,
@@ -126,6 +129,7 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 				"cpu_throttle_hold_after",
 				"cpu_throttle_hold_hours",
 				...NETWORK_GUARD_COLUMNS,
+				...SITE_LIMIT_COLUMNS,
 			])
 			.where("id", "=", 1)
 			.executeTakeFirst();
@@ -141,6 +145,7 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 				"cpu_throttle",
 				"memory_flag",
 				"network_throttle",
+				"limits_config",
 			])
 			.where("state", "=", "running")
 			.where("incus_instance_name", "is not", null)
@@ -165,10 +170,21 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 				throttle = await judgeCpu(row.id, inst, effective, settings, at);
 			if (!row.memory_flag) await judgeMemory(row.id, effective, at);
 			const networkThrottle = readThrottle(row.id, row.network_throttle);
+			// The caps in force price the time before a reboot no counter kept.
+			const config = WorkspaceLimits.safeParse(row.limits_config ?? {});
+			const limits = instanceLimits(
+				config.success ? config.data : null,
+				settings,
+				networkThrottle,
+			);
 			await judgeNetwork(
 				db,
 				logger,
-				{ id: row.id, network_throttle: networkThrottle },
+				{
+					id: row.id,
+					network_throttle: networkThrottle,
+					caps: { upMbit: limits.networkUpMbit, downMbit: limits.networkDownMbit },
+				},
 				settings,
 				at,
 			);

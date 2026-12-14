@@ -69,7 +69,7 @@ test("the Backups topic names the off-site copy's states and the restore notice"
 
 test("the Settings topic states the retention schedule and what never deletes anyone", () => {
 	const text = topicText("admin-settings");
-	expect(text).toContain("seven sections");
+	expect(text).toContain("nine sections");
 	expect(text).toContain("voice input stays hidden, because the browser cannot know");
 	expect(text).toContain("1 to 120, 24 unless you change it");
 	expect(text).toContain("about 30 days before deleting them");
@@ -145,12 +145,69 @@ test("the Processes topic says the host decides, and how long a stop may take", 
 	expect(text).toContain("up to about 19 seconds");
 });
 
-test("the Storage topic describes the Network limit", () => {
+test("the Storage topic describes the separate upload and download caps", () => {
 	const text = topicText("admin-storage");
 	expect(text).toContain("processes and network speed");
-	expect(text).toContain("one value that applies each way");
-	expect(text).toContain("cached Docker pulls count");
+	expect(text).toContain("Upload and Download are separate");
+	expect(text).toContain("Cached Docker pulls count");
+	expect(text).toContain("Network: up to U Mbit/s up, D Mbit/s down");
 	expect(text).toContain("takes effect within a few seconds");
+});
+
+test("the usage topic explains the columns, the window and what Storage counts", () => {
+	const text = topicText("admin-usage");
+	expect(text).toContain("Usage window");
+	expect(text).toContain("the last 1, 5 or 15 minutes (5 to start)");
+	expect(text).toContain("Shorter window");
+	expect(text).toContain("pool blocks, not file sizes");
+	expect(text).toContain("shared with the workspace image and with recovery snapshots");
+	expect(text).toContain("can add up to more than the pool really uses");
+});
+
+test("the network guard topic gives each field, the defaults and every way a slowdown ends", () => {
+	const text = topicText("admin-network-guard");
+	for (const field of [
+		"Averaging period",
+		"Heavy upload",
+		"Heavy download",
+		"Upload while slowed",
+		"Download while slowed",
+		"Quiet period",
+		"Save network guard",
+	]) {
+		expect(text).toContain(field);
+	}
+	expect(text).toContain("Each direction is judged on its own");
+	expect(text).toContain("5 Mbit/s");
+	expect(text).toContain("100 Mbit/s");
+	expect(text).toContain("when the workspace stops, when you turn the guard off");
+	expect(text).toContain("Docker pulls through the pull cache included");
+	expect(text).toContain("does not name the student");
+});
+
+test("the Settings topic describes Workspace limits, tuned there and never in Ansible", () => {
+	const text = topicText("admin-settings");
+	expect(text).toContain("nine sections");
+	expect(text).toContain("never in the server's Ansible files");
+	expect(text).toContain("Home size");
+	expect(text).toContain("apply to workspaces created after you save");
+	expect(text).toContain("Save workspace limits");
+	expect(text).toContain("above what the server has are refused");
+});
+
+test("the Health topic reads the traffic shaping lines", () => {
+	const text = topicText("admin-health");
+	expect(text).toContain("Workspace uploads: X of Y Mbit/s");
+	expect(text).toContain("Tunnel: X of Y Mbit/s");
+	expect(text).toContain("Slowed (network)");
+});
+
+test("the Backups topic says what Sets kept shows and what a run short of space does", () => {
+	const text = topicText("admin-backups");
+	expect(text).toContain("Sets kept");
+	expect(text).toContain("sudo dpkg-reconfigure portikus");
+	expect(text).toContain("incomplete ones first and then the oldest complete ones");
+	expect(text).toContain("Back up now never removes anything");
 });
 
 test("the AI topic explains coding agent keys", () => {

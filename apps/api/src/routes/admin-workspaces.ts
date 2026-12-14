@@ -333,7 +333,7 @@ export function registerAdminWorkspaceRoutes(
 		const stored = row.quota_config;
 		const from = stored
 			? { homeGiB: stored.homeGiB, dockerGiB: stored.dockerGiB }
-			: siteVolumeSizes(await loadWorkspaceSettings(db), config);
+			: siteVolumeSizes(await loadWorkspaceSettings(db));
 		const to = body;
 		if (!isQuotaGrowOnly(from, to)) {
 			return sendError(reply, 400, "VALIDATION_FAILED", QUOTA_SHRINK_MESSAGE);

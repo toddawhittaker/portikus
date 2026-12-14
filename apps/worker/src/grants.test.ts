@@ -386,8 +386,6 @@ describe.skipIf(skip)("the worker's role", () => {
 				START_TIMEOUT_SECONDS: 60,
 				STOP_TIMEOUT_SECONDS: 30,
 				STATUS_REFRESH_SECONDS: 15,
-				WORKSPACE_HOME_SIZE_GIB: 25,
-				WORKSPACE_DOCKER_SIZE_GIB: 20,
 				WORKSPACE_RECOVERY_SIZE_GIB: 3,
 				PREVIEW_SUFFIX: "preview.example.edu",
 			},

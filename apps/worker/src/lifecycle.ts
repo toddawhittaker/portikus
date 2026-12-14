@@ -18,7 +18,7 @@ import { type Kysely, sql, type UpdateObject } from "kysely";
 import type { ControllerClient } from "./controller-client.js";
 import { ControllerClientError } from "./controller-client.js";
 import { dockerStartConfig } from "./docker-start.js";
-import { dockerGiBOf, recoveryGiBOf } from "./quota-defaults.js";
+import { recoveryGiBOf, volumeSizesOf } from "./quota-defaults.js";
 import type { ReconcileConfig, SweepContext } from "./reconcile.js";
 import { MAX_START_RETRIES } from "./start-backoff.js";
 
@@ -260,8 +260,7 @@ export async function createWorkspace(
 	// larger existing volume and reports it back (SPEC.md §20.1).
 	const request = {
 		name: ws.incus_instance_name,
-		homeGiB: ws.quota_config?.homeGiB ?? config.WORKSPACE_HOME_SIZE_GIB,
-		dockerGiB: dockerGiBOf(ws.quota_config, config),
+		...(await volumeSizesOf(db, ws.quota_config)),
 		recoveryGiB: recoveryGiBOf(ws.quota_config, config),
 	};
 	for (let attempt = 0; ; attempt++) {
@@ -450,7 +449,7 @@ export async function startInstance(
 			hostname: ws.label,
 			previewHostSuffix: config.PREVIEW_SUFFIX,
 			timezone: await ownerTimezone(db, ws.id),
-			dockerGiB: dockerGiBOf(ws.quota_config, config),
+			dockerGiB: (await volumeSizesOf(db, ws.quota_config)).dockerGiB,
 			recoveryGiB: recoveryGiBOf(ws.quota_config, config),
 			cpuAllowance: await heldAllowance(db, ws.id),
 			docker: await dockerStartConfig(db),

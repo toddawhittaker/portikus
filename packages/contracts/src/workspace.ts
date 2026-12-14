@@ -109,7 +109,7 @@ export const LimitNetworkMbit = z.number().int().min(1).max(10000);
 export const NetworkThrottleDirection = z.object({
 	/** When this direction tripped; absent in older rows, which use the throttle's `at`. */
 	at: z.string().datetime().optional(),
-	/** The guard window this direction was judged over; absent in older rows, which use the throttle's. */
+	/** The guard window it was judged over; absent in older rows, which use the throttle's. */
 	windowMinutes: z.number().int().positive().optional(),
 	/** The average over the guard window that tripped it, in Mbit/s. */
 	averageMbit: z.number().nonnegative(),
@@ -122,7 +122,8 @@ export type NetworkThrottleDirection = z.infer<typeof NetworkThrottleDirection>;
 /**
  * `workspaces.network_throttle`: set while the network guard has slowed one
  * or both directions; a direction not slowed is null. Each direction trips
- * and lifts on its own (ADR 0089); `at` is when the first one tripped.
+ * and lifts on its own (ADR 0089); `at` and `windowMinutes` are the first
+ * trip's, and each direction carries its own.
  */
 export const NetworkThrottle = z.object({
 	at: z.string().datetime(),

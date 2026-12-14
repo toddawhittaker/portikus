@@ -17,10 +17,8 @@ import {
 
 let tdb: TestDb;
 
-// The views read only the quota sizes and the presence TTL from the config.
+// The views read only the recovery size and the presence TTL from the config.
 const config = {
-	WORKSPACE_HOME_SIZE_GIB: 25,
-	WORKSPACE_DOCKER_SIZE_GIB: 20,
 	WORKSPACE_RECOVERY_SIZE_GIB: 10,
 	PRESENCE_TTL_SECONDS: 60,
 } as ApiConfig;

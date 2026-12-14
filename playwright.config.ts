@@ -276,8 +276,6 @@ export default defineConfig({
 				// One template, so projects.spec.ts can use the template option;
 				// the "no templates" case fakes an empty list in the browser.
 				PROJECT_TEMPLATES: "Starter=https://example.com/starter.git",
-				WORKSPACE_HOME_SIZE_GIB: "25",
-				WORKSPACE_DOCKER_SIZE_GIB: "20",
 				// One full local run makes more than 150 sign-in starts a minute
 				// from 127.0.0.1; unit tests keep the real limit.
 				SIGNIN_START_LIMIT_PER_MINUTE: "100000",
