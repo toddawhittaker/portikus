@@ -1,6 +1,7 @@
 #!/bin/sh
 # Managed by Ansible (lvm role).  Writes the thin pool's data and metadata
-# use for the controller, which runs unprivileged and cannot run lvs itself.
+# use, and each thin volume's mapped bytes, for the controller, which runs
+# unprivileged and cannot run lvs or thin_ls itself (ADR 0034).
 set -eu
 out=/run/portikus-thinpool.json
 use=$(LC_ALL=C lvs --noheadings --nosuffix --separator , \
@@ -13,3 +14,41 @@ jq -n --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   '{observedAt: $at, dataPercent: $data, metadataPercent: $meta}' >"$tmp"
 chmod 0644 "$tmp"
 mv "$tmp" "$out"
+
+# Each thin volume's mapped bytes, the blocks it holds in the pool, read from
+# a metadata snapshot so the live pool is never read while it changes and no
+# volume is activated.  This runs in its own subshell after the pool file is
+# written: a failure here leaves that file current and only this one stale.
+# set +e out here so a failure in the subshell does not stop this script,
+# while set -e still applies inside it.
+set +e
+(
+  set -eu
+  pool={{ (lvm_vg_name | replace('-', '--')) ~ '-' ~ (lvm_thinpool_name | replace('-', '--')) }}
+  vout=/run/portikus-thin-volumes.json
+  vtmp=$(mktemp /run/portikus-thin-volumes.json.XXXXXX)
+  # Only one metadata snapshot can exist; one a killed run left would make
+  # the reserve fail forever, so it goes first, and the trap releases ours.
+  dmsetup message "${pool}-tpool" 0 release_metadata_snap 2>/dev/null || true
+  trap 'dmsetup message "${pool}-tpool" 0 release_metadata_snap 2>/dev/null || true; rm -f "$vtmp"' EXIT
+  dmsetup message "${pool}-tpool" 0 reserve_metadata_snap
+  mapped=$(thin_ls --metadata-snap --no-headers -o DEV,MAPPED_BYTES "/dev/mapper/${pool}_tmeta")
+  names=$(LC_ALL=C lvs --noheadings -o lv_name,thin_id \
+    --select 'pool_lv={{ lvm_thinpool_name }}' {{ lvm_vg_name }})
+  # Both listings are "<key> <number>" lines; a thin id with no LV (one being
+  # created or removed) and an LV with no mapping are left out.
+  jq -n --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg mapped "$mapped" --arg names "$names" '
+    def pairs: split("\n") | map(split(" ") | map(select(. != "")) | select(length == 2));
+    ($mapped | pairs | map({key: .[0], value: (.[1] | tonumber)}) | from_entries) as $byId
+    | {observedAt: $at,
+       volumes: ($names | pairs | map(select($byId[.[1]] != null) | {key: .[0], value: $byId[.[1]]})
+                 | from_entries)}' >"$vtmp"
+  chmod 0644 "$vtmp"
+  mv "$vtmp" "$vout"
+)
+volumes=$?
+set -e
+if [ "$volumes" -ne 0 ]; then
+  echo "portikus-thinpool-status: thin volume use not written (exit ${volumes}); pool use was" >&2
+  exit "$volumes"
+fi
