@@ -64,7 +64,12 @@
     workspace_memory_limit: "4GiB"
     workspace_process_limit: "2000"
     # Each workspace's upload (the NIC's egress) and download (its ingress)
-    # cap, so none fills the VM's uplink.
+    # cap, so none fills the VM's uplink.  These set the profile once, at
+    # install; keep them equal to the Settings defaults (10 and 200 Mbit/s).
+    # A workspace whose caps equal the profile's keeps no eth0 of its own and
+    # follows the profile, so changing these later would silently override
+    # the Settings value for those workspaces.  Tune caps on the Settings
+    # tab, never here (SPEC.md section 19.4).
     workspace_network_upload_limit: 10Mbit
     workspace_network_download_limit: 200Mbit
     # Each workspace volume's disk read and write limit, so none takes the
