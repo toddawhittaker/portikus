@@ -113,17 +113,40 @@ echo
 echo "--- External port check ---"
 echo
 
-# Two listeners on loopback in a high range nothing else here uses.
-listen() {
-  python3 -c 'import socket,sys,time
-s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(); time.sleep(120)' "$1" &
-  listeners+=("$!")
-}
-base_port=$(( 40000 + RANDOM % 20000 ))
-listen "${base_port}"
-listen "$(( base_port + 5 ))"
-sleep 0.5
+# Ten loopback ports, all bound by one helper so no other process can use
+# them, and listening only on the first and the sixth.  A bound port that
+# does not listen refuses a connection, as a closed one does.  The ports
+# come from the kernel's ephemeral range, where a busy host's outgoing
+# connections often hold one, so the helper retries until a whole run of
+# ten is free, and prints the first only once both listeners are up.
+# shellcheck disable=SC2016  # Python source, not shell
+read -r base_port < <(python3 -c '
+import random, socket, sys, time
+for _ in range(200):
+    base = random.randrange(40000, 60000)
+    held = []
+    try:
+        for port in range(base, base + 10):
+            s = socket.socket()
+            held.append(s)
+            s.bind(("127.0.0.1", port))
+    except OSError:
+        for s in held:
+            s.close()
+        continue
+    held[0].listen()
+    held[5].listen()
+    print(base, flush=True)
+    time.sleep(120)
+    sys.exit(0)
+sys.exit("no run of ten free loopback ports found in 200 tries")
+')
+listeners+=("$!")
+if [ -z "${base_port:-}" ]; then
+  bad "found ten free loopback ports for the port check"
+  echo "Host hardening: ${pass} passed, ${fail} failed"
+  exit 1
+fi
 range="${base_port}-$(( base_port + 9 ))"
 
 ALLOWED_PORTS="${base_port} $(( base_port + 5 ))" bash "${port_check}" --no-nmap --ports "${range}" 127.0.0.1 >"${work}/out"
