@@ -2,12 +2,11 @@ import type { Database } from "@portikus/db";
 import type { Kysely } from "kysely";
 import type { RecoveryConfig } from "./recovery.js";
 
-/** The settings row's column defaults, for a database the worker has not seeded yet. */
-const UNSEEDED_VOLUME_GIB = { homeGiB: 25, dockerGiB: 20 };
-
 /**
  * The home and Docker sizes an administrator set on the row, else the site's
- * settings (SPEC.md §19.4, §20.1).
+ * settings (SPEC.md §19.4, §20.1). The worker seeds the settings row before
+ * it runs any job, so a missing row is a fault: this throws and the job fails
+ * rather than guessing a size.
  */
 export async function volumeSizesOf(
 	db: Kysely<Database>,
@@ -21,10 +20,12 @@ export async function volumeSizesOf(
 		.select(["workspace_home_gib", "workspace_docker_gib"])
 		.where("id", "=", 1)
 		.executeTakeFirst();
+	if (!site) {
+		throw new Error("The settings row is missing, so the volume sizes are unknown.");
+	}
 	return {
-		homeGiB: quota?.homeGiB ?? site?.workspace_home_gib ?? UNSEEDED_VOLUME_GIB.homeGiB,
-		dockerGiB:
-			quota?.dockerGiB ?? site?.workspace_docker_gib ?? UNSEEDED_VOLUME_GIB.dockerGiB,
+		homeGiB: quota?.homeGiB ?? site.workspace_home_gib,
+		dockerGiB: quota?.dockerGiB ?? site.workspace_docker_gib,
 	};
 }
 

@@ -26,8 +26,8 @@ type Minutes = (typeof WINDOWS)[number];
 
 interface Figures {
 	cpu: Record<Minutes, number | null>;
-	/** Down and up Mbit/s per window. */
-	net: Record<Minutes, [number, number] | null>;
+	/** Down and up Mbit/s per window; null where a direction has no counters. */
+	net: Record<Minutes, [number | null, number | null] | null>;
 	/** Windows that a restart cut short. */
 	short?: Minutes[];
 	/** Total and Docker GiB, with the other volumes; null when the host reports none. */
@@ -147,7 +147,7 @@ async function serveUsage(
 			if (sort === "cpu") return own.cpu[minutes] ?? -1;
 			if (sort === "network") {
 				const net = own.net[minutes];
-				return net ? net[0] + net[1] : -1;
+				return net ? (net[0] ?? 0) + (net[1] ?? 0) : -1;
 			}
 			if (sort === "storage") return own.storage?.total ?? -1;
 			return 0;
@@ -314,13 +314,14 @@ for (const scheme of SCHEMES) {
 		await page.setViewportSize({ width: 1600, height: 900 });
 		const seeded = await seedStudents(browser);
 		const busy = seeded.rows.find((r) => r.who === "busy") as Row;
-		// Busy was restarted two minutes ago, and has no 15 minute figure yet.
+		// Busy was restarted two minutes ago, has no 15 minute figure yet, and its
+		// upload counters are not readable over five minutes.
 		await serveUsage(page, seeded.rows, [], {
 			...FIGURES,
 			busy: {
 				...FIGURES.busy,
 				cpu: { ...FIGURES.busy.cpu, "15": null },
-				net: { ...FIGURES.busy.net, "15": null },
+				net: { ...FIGURES.busy.net, "5": [4, null], "15": null },
 				short: ["1"],
 			},
 		});
@@ -334,8 +335,8 @@ for (const scheme of SCHEMES) {
 			"15 minutes: not measured",
 		]);
 		await expect(lines("detail-network-windows")).toHaveText([
-			"1 minute: 5.0 down, 1.0 up Mbit/s (shorter window)",
-			"5 minutes: 4.0 down, 1.0 up Mbit/s",
+			"1 minute: 5.0 Mbit/s down, 1.0 Mbit/s up (shorter window)",
+			"5 minutes: 4.0 Mbit/s down, up not measured",
 			"15 minutes: not measured",
 		]);
 		await expect(lines("detail-disk-pool")).toHaveText([

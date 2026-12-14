@@ -193,13 +193,13 @@ function GlanceCard({
  */
 export function HealthView({
 	report,
-	limits = { pending: false, site: null },
+	limits,
 	now,
 	trends,
 }: {
 	report: HealthReport;
 	/** The site's workspace limits from the Settings tab; null once they could not be read. */
-	limits?: { pending: boolean; site: SiteLimits | null };
+	limits: { pending: boolean; site: SiteLimits | null };
 	now: number;
 	trends?: ReactNode;
 }) {

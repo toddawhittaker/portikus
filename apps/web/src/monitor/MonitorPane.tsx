@@ -338,15 +338,29 @@ function Figures({
 					<span>{formatBytes(usage.disk.usedBytes)}</span> /{" "}
 					<span>{formatBytes(usage.disk.totalBytes)}</span>
 				</dd>
-				{networkCaps?.upMbit == null || networkCaps.downMbit === null ? null : (
+				{networkCaps !== null &&
+				(networkCaps.upMbit !== null || networkCaps.downMbit !== null) ? (
 					<>
 						<dt>Network</dt>
 						<dd data-testid="monitor-network-limit">
-							up to <span>{networkCaps.upMbit.toLocaleString("en-US")} Mbit/s</span> up,{" "}
-							<span>{networkCaps.downMbit.toLocaleString("en-US")} Mbit/s</span> down
+							up to{" "}
+							{networkCaps.upMbit === null ? null : (
+								<>
+									<span>{networkCaps.upMbit.toLocaleString("en-US")} Mbit/s</span> up
+								</>
+							)}
+							{networkCaps.upMbit !== null && networkCaps.downMbit !== null
+								? ", "
+								: null}
+							{networkCaps.downMbit === null ? null : (
+								<>
+									<span>{networkCaps.downMbit.toLocaleString("en-US")} Mbit/s</span>{" "}
+									down
+								</>
+							)}
 						</dd>
 					</>
-				)}
+				) : null}
 				{networkCaps?.throttle ? (
 					<>
 						<dt>Guard</dt>

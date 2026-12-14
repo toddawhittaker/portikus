@@ -207,8 +207,26 @@ test("a throttled workspace shows its Guard row even when a cap is unknown", asy
 	const slowed = await screen.findByTestId("monitor-network-throttle");
 	expect(slowed.textContent).toContain("Slowed to 2 Mbit/s up");
 	expect(slowed.previousElementSibling?.textContent).toBe("Guard");
-	// The caps line needs both caps, so it stays out.
+	// The cap that is known still shows.
+	expect(screen.getByTestId("monitor-network-limit").textContent).toBe(
+		"up to 200 Mbit/s down",
+	);
+});
+
+test("one known cap shows alone, whichever it is, and two unknown ones show no line", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () => json(200, USAGE)),
+	);
+	const view = renderPane({ upMbit: 10, downMbit: null });
+	expect((await screen.findByTestId("monitor-network-limit")).textContent).toBe(
+		"up to 10 Mbit/s up",
+	);
+	view.unmount();
+	const none = renderPane({ upMbit: null, downMbit: null });
+	await screen.findByTestId("monitor-receive");
 	expect(screen.queryByTestId("monitor-network-limit")).toBeNull();
+	none.unmount();
 });
 
 test("networkCapsOf keeps the throttle when a cap is unknown, and is null with no workspace", () => {

@@ -33,6 +33,11 @@ const NOW = new Date("2026-09-27T12:00:00Z");
 
 beforeEach(async () => {
 	if (skip) return;
+	// The worker seeds the settings row before any job runs.
+	await tdb.db
+		.insertInto("settings")
+		.values({ id: 1, shutdown_grace_seconds: 600 })
+		.execute();
 	fake = new FakeControllerClient();
 });
 

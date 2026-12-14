@@ -16,6 +16,12 @@ import { HealthTab, HealthView, sampleAge, stateRows } from "./HealthTab.js";
 afterEach(() => vi.unstubAllGlobals());
 
 const NOW = Date.parse("2026-09-22T12:00:00.000Z");
+
+/** Site limits as the Settings tab loads them, for tests that are not about that line. */
+const LIMITS = {
+	pending: false,
+	site: { cpu: 2, memoryMiB: 4096, processes: 2000 } as SiteLimits,
+};
 const GIB = 1024 ** 3;
 
 const SERIES: HealthSeries = {
@@ -100,7 +106,7 @@ test("sample ages read as plain words", () => {
 });
 
 test("a healthy report shows the figures and no warnings", async () => {
-	await renderView(<HealthView report={report()} now={NOW} />);
+	await renderView(<HealthView report={report()} limits={LIMITS} now={NOW} />);
 
 	expect(screen.queryByTestId("health-worker-stale")).toBeNull();
 	expect(screen.queryByTestId("health-pool-warning")).toBeNull();
@@ -124,6 +130,7 @@ test("a healthy report shows the figures and no warnings", async () => {
 test("a newer package names both versions and the apt command", async () => {
 	await renderView(
 		<HealthView
+			limits={LIMITS}
 			report={report({ packageUpdate: { installed: "0.1.695", available: "0.1.700" } })}
 			now={NOW}
 		/>,
@@ -140,6 +147,7 @@ test("the pool at 70 percent or more and memory at 80 or more are flagged", asyn
 	const base = report();
 	await renderView(
 		<HealthView
+			limits={LIMITS}
 			report={report({
 				host: base.host && {
 					...base.host,
@@ -162,12 +170,15 @@ test("the pool at 70 percent or more and memory at 80 or more are flagged", asyn
 
 test("metadata use is shown, and warns on its own when it passes 70 percent", async () => {
 	const base = report();
-	const { unmount } = await renderView(<HealthView report={base} now={NOW} />);
+	const { unmount } = await renderView(
+		<HealthView report={base} limits={LIMITS} now={NOW} />,
+	);
 	expect(screen.getByTestId("health-pool-metadata").textContent).toBe("20% used");
 	unmount();
 
 	await renderView(
 		<HealthView
+			limits={LIMITS}
 			report={report({
 				host: base.host && {
 					...base.host,
@@ -186,6 +197,7 @@ test("metadata use is shown, and warns on its own when it passes 70 percent", as
 test("shaping shows use against each class's rate, off, or a dash, and nothing without it", async () => {
 	const { unmount } = await renderView(
 		<HealthView
+			limits={LIMITS}
 			report={report({
 				shaping: {
 					workspaces: { rateMbit: 100, usedMbit: 42.4 },
@@ -204,6 +216,7 @@ test("shaping shows use against each class's rate, off, or a dash, and nothing w
 
 	const second = await renderView(
 		<HealthView
+			limits={LIMITS}
 			report={report({
 				shaping: {
 					workspaces: { rateMbit: 100, usedMbit: null },
@@ -221,7 +234,7 @@ test("shaping shows use against each class's rate, off, or a dash, and nothing w
 	);
 	second.unmount();
 
-	await renderView(<HealthView report={report()} now={NOW} />);
+	await renderView(<HealthView report={report()} limits={LIMITS} now={NOW} />);
 	expect(screen.queryByTestId("health-shaping-workspaces")).toBeNull();
 	expect(screen.queryByTestId("health-shaping-tunnel")).toBeNull();
 });
@@ -230,6 +243,7 @@ test("metadata use the host has not reported reads as such", async () => {
 	const base = report();
 	await renderView(
 		<HealthView
+			limits={LIMITS}
 			report={report({
 				host: base.host && {
 					...base.host,
@@ -246,6 +260,7 @@ test("metadata use the host has not reported reads as such", async () => {
 test("a stale worker shows a banner with the sample's age", async () => {
 	await renderView(
 		<HealthView
+			limits={LIMITS}
 			report={report({ workerStale: true, sampledAt: "2026-09-22T11:57:00.000Z" })}
 			now={NOW}
 		/>,
@@ -266,6 +281,7 @@ test("a stale worker shows a banner with the sample's age", async () => {
 test("with no sample at all the banner says so", async () => {
 	await renderView(
 		<HealthView
+			limits={LIMITS}
 			report={report({
 				workerStale: true,
 				sampledAt: null,
@@ -291,6 +307,7 @@ test("with no sample at all the banner says so", async () => {
 test("an unreachable controller shows its error code", async () => {
 	await renderView(
 		<HealthView
+			limits={LIMITS}
 			report={report({
 				controller: { reachable: false, errorCode: "CONTROLLER_UNAVAILABLE" },
 				host: null,
@@ -378,7 +395,7 @@ test("a site value that is not set says so by name", async () => {
 });
 
 test("with nothing to act on, the attention list is one all-clear row", async () => {
-	await renderView(<HealthView report={report(HEALTHY)} now={NOW} />);
+	await renderView(<HealthView report={report(HEALTHY)} limits={LIMITS} now={NOW} />);
 	expect(screen.getByTestId("health-guard-empty").textContent).toContain(
 		"All systems healthy",
 	);
@@ -546,7 +563,7 @@ const HEALTHY = {
 };
 
 test("the verdict says all is healthy only when nothing needs attention", async () => {
-	await renderView(<HealthView report={report(HEALTHY)} now={NOW} />);
+	await renderView(<HealthView report={report(HEALTHY)} limits={LIMITS} now={NOW} />);
 	expect(screen.getByTestId("health-verdict").textContent).toContain(
 		"All systems healthy",
 	);
@@ -557,7 +574,7 @@ test("the verdict names the problems when no workspace is guarded", async () => 
 		"1 workspace agent not answering",
 		"10 failures in the last 24 hours",
 	]);
-	await renderView(<HealthView report={report()} now={NOW} />);
+	await renderView(<HealthView report={report()} limits={LIMITS} now={NOW} />);
 	const verdict = within(screen.getByTestId("health-verdict"));
 	expect(verdict.getByRole("heading", { name: "Needs attention" })).toBeDefined();
 	const items = verdict.getAllByRole("listitem").map((item) => item.textContent);
