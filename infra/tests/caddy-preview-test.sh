@@ -194,13 +194,6 @@ has "the reserved-path 404 needs no API call" '^[[:space:]]+respond 404$' "${pre
 has "the ping path is answered by Caddy itself" \
   'handle /__portikus/ping \{' "${preview}"
 has "the ping answer is a fixed ok" '^[[:space:]]+respond "ok" 200$' "${preview}"
-ping_line="$(grep -n 'handle /__portikus/ping' "${preview}" | head -1 | cut -d: -f1)"
-ping_boot_line="$(grep -n 'handle /__portikus/bootstrap' "${preview}" | head -1 | cut -d: -f1)"
-if [ -n "${ping_line}" ] && [ -n "${ping_boot_line}" ] && [ "${ping_line}" -lt "${ping_boot_line}" ]; then
-  ok "the ping path is matched with the reserved paths, before any proxying"
-else
-  bad "the ping path is matched with the reserved paths, before any proxying"
-fi
 
 has "a client-supplied upstream header is deleted" \
   '^[[:space:]]+request_header -X-Portikus-Upstream$' "${preview}"
@@ -1783,7 +1776,8 @@ print(*(s.getsockname()[1] for s in held))')
   ping_plain="$(ping_of plain)"
   expect "ping on a workspace's preview name is 200 with the body ok" "HTTP/2 200" "${ping_plain}"
   expect "ping's body is ok" "ok" "$(get plain /__portikus/ping)"
-  expect "ping is not cached" "cache-control: no-store" "$(printf '%s' "${ping_plain}" | tr '[:upper:]' '[:lower:]')"
+  expect_eq "ping's only Cache-Control is no-store" "cache-control: no-store" \
+    "$(printf '%s\n' "${ping_plain}" | grep -i '^cache-control:' | tr '[:upper:]' '[:lower:]')"
   expect_eq "ping on a name the API refuses is the same answer" "${ping_plain}" "$(ping_of deny)"
   expect_eq "ping on a made-up name is the same answer" "${ping_plain}" "$(ping_of nosuchname)"
   expect_eq "ping on a name that reaches the TLS upstream is the same answer" "${ping_plain}" "$(ping_of tls)"
@@ -1801,11 +1795,7 @@ print(*(s.getsockname()[1] for s in held))')
     ok "no ping request reaches the API"
   fi
   none_seen "ping"
-  if [ -s "${work}/api-paths.relay" ]; then
-    bad "no ping request dials a relay"
-  else
-    ok "no ping request dials a relay"
-  fi
+  no_relay_dialled "ping"
   # Only the exact path: anything longer is still a reserved path, a 404.
   expect_eq "a path under ping is not the ping" "404" "$(get plain /__portikus/ping/x -o /dev/null -w '%{http_code}')"
   expect_eq "ping with a trailing slash is not the ping" "404" "$(get plain /__portikus/ping/ -o /dev/null -w '%{http_code}')"

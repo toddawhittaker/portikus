@@ -6386,7 +6386,7 @@ seconds; past that the gateway answers 429 with a small "Too many
 requests" page and a `Retry-After` header, and logs one warning per session
 per window.
 
-The one preview path answered without sign-in is `/__portikus/ping`: Caddy replies `200` and `ok` itself, identically for every name under the preview suffix whether or not it belongs to a workspace or a running one, and the request never reaches the API or an application, so it reveals nothing and adds nothing to the API's request metrics.
+The one preview path answered without sign-in is `/__portikus/ping`: Caddy replies `200` and `ok` itself, identically for every preview name except `clear.<suffix>` (its own site, a 404) whether or not it belongs to a workspace or a running one, and the request never reaches the API or an application, so it reveals nothing and adds nothing to the API's request metrics.
 
 Added by Epic 15: Caddy's admin interface can load any configuration,
 including one that drops the authorization step above, so it listens only
