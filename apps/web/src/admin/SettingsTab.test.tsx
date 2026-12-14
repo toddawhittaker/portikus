@@ -613,6 +613,68 @@ describe("a refusal the server makes", () => {
 		);
 	});
 
+	test("a memory above the host's is marked at the memory box", async () => {
+		stubSettings({ put: refuse("This host has only 8192 MiB of memory.") });
+		await openSettings();
+		fireEvent.change(input("settings-workspaceMemoryMiB"), {
+			target: { value: "16384" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Save workspace limits" }));
+		await waitFor(() =>
+			expect(input("settings-workspaceMemoryMiB").getAttribute("aria-invalid")).toBe(
+				"true",
+			),
+		);
+		expect(describedBy(input("settings-workspaceMemoryMiB"))).toContain(
+			"This host has only 8192 MiB of memory.",
+		);
+		expect(input("settings-workspaceCpu").getAttribute("aria-invalid")).not.toBe(
+			"true",
+		);
+		expect(document.activeElement).toBe(input("settings-workspaceMemoryMiB"));
+		expect(input("settings-workspaceMemoryMiB").value).toBe("16384");
+	});
+
+	test("a refusal while the host's size is unknown is marked at the CPU or memory box this save changed", async () => {
+		const message =
+			"The host has not reported its CPUs and memory yet, so this limit cannot be checked. Try again in a minute.";
+		stubSettings({
+			put: () => json(409, { code: "HOST_CAPACITY_UNKNOWN", message }),
+		});
+		await openSettings();
+		fireEvent.change(input("settings-workspaceMemoryMiB"), {
+			target: { value: "8192" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Save workspace limits" }));
+		await waitFor(() =>
+			expect(describedBy(input("settings-workspaceMemoryMiB"))).toContain(message),
+		);
+		expect(document.activeElement).toBe(input("settings-workspaceMemoryMiB"));
+	});
+
+	test("the unknown-host refusal for a save that changed neither box says so in the footer", async () => {
+		stubSettings({
+			put: () =>
+				json(409, {
+					code: "HOST_CAPACITY_UNKNOWN",
+					message: "The host has not reported its CPUs and memory yet.",
+				}),
+		});
+		await openSettings();
+		fireEvent.change(input("settings-workspaceProcesses"), {
+			target: { value: "2500" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Save workspace limits" }));
+		await waitFor(() =>
+			expect(screen.getByTestId("settings-limits-state").textContent).toContain(
+				"The host has not reported",
+			),
+		);
+		expect(input("settings-workspaceProcesses").getAttribute("aria-invalid")).not.toBe(
+			"true",
+		);
+	});
+
 	test("any other refusal still says so in the footer", async () => {
 		stubSettings({ put: refuse("Something else was refused.") });
 		await openSettings();

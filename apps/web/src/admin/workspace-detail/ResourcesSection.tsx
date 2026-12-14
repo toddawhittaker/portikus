@@ -2,6 +2,7 @@ import type {
 	AdminStorage,
 	AdminUser,
 	AdminWorkspaceDetail,
+	AdminWorkspaceSummary,
 	NetworkThrottle,
 	QuotaConfig,
 	WorkspaceLimits,
@@ -27,6 +28,13 @@ import {
 	useUpdateQuota,
 	useUpdateUserSettings,
 } from "../queries.js";
+import {
+	cpuText,
+	networkText,
+	sizeText,
+	volumeParts,
+	windowItems,
+} from "../users/usageText.js";
 import { PANEL_HELP, SECTION_HEADING, TipTerm } from "./shared.js";
 
 function storageText(quota: { homeGiB: number; dockerGiB: number }): string {
@@ -196,6 +204,53 @@ function usageRows(detail: AdminWorkspaceDetail) {
 	);
 }
 
+function FigureList({ items, testId }: { items: string[]; testId: string }) {
+	return (
+		<dd data-testid={testId}>
+			<ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+				{items.map((item) => (
+					<li key={item}>{item}</li>
+				))}
+			</ul>
+		</dd>
+	);
+}
+
+/**
+ * The figures the Users table gives in a hover, in full: CPU and network over
+ * each window, and the disk pool by volume, so a keyboard user has them too
+ * (SPEC.md sections 20.1, 25.8). They come from the same row the table does.
+ */
+function usageFigureRows(workspace: AdminWorkspaceSummary) {
+	const storage = workspace.usage?.storage ?? null;
+	return (
+		<>
+			<dt>CPU by window</dt>
+			<FigureList testId="detail-cpu-windows" items={windowItems(workspace, cpuText)} />
+			<dt>Network by window</dt>
+			<FigureList
+				testId="detail-network-windows"
+				items={windowItems(workspace, (window) => {
+					const text = networkText(window);
+					return text === null ? null : `${text} Mbit/s`;
+				})}
+			/>
+			<dt>Disk pool</dt>
+			<FigureList
+				testId="detail-disk-pool"
+				items={
+					storage
+						? [
+								`Total: ${sizeText(storage.totalBytes)}`,
+								...volumeParts(storage).map((part) => `${part.label}: ${part.text}`),
+							]
+						: ["Not reported yet"]
+				}
+			/>
+		</>
+	);
+}
+
 /** The account's own disconnect grace, or the site's when it has none. */
 function graceText(ownSeconds: number | null, siteSeconds: number | null): string {
 	if (ownSeconds !== null) return graceValueText(ownSeconds);
@@ -263,6 +318,7 @@ export function ResourcesSection({
 							/>
 						</dd>
 						{usageRows(detail)}
+						{user.workspace ? usageFigureRows(user.workspace) : null}
 						<TipTerm label="Limits" tip={PANEL_HELP.limits}>
 							Limits
 						</TipTerm>

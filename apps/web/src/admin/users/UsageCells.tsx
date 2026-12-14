@@ -1,8 +1,4 @@
-import {
-	type AdminWorkspaceSummary,
-	USAGE_WINDOW_MINUTES,
-	type UsageWindowMinutes,
-} from "@portikus/contracts";
+import type { AdminWorkspaceSummary, UsageWindowMinutes } from "@portikus/contracts";
 import { Tooltip } from "@portikus/ui";
 import type { ReactNode } from "react";
 import { networkCapsOf } from "../../monitor/MonitorPane.js";
@@ -10,9 +6,10 @@ import {
 	cpuText,
 	dashMeaning,
 	networkText,
+	SHORTER_WINDOW,
 	storageText,
 	volumeParts,
-	windowLabel,
+	windowItems,
 	windowOf,
 } from "./usageText.js";
 
@@ -24,8 +21,6 @@ export function Dash({ meaning }: { meaning: string }) {
 		</span>
 	);
 }
-
-const SHORTER = "Shorter window";
 
 /**
  * A figure with detail for the pointer. The detail is decorative: the cell
@@ -66,19 +61,6 @@ function Detail({ heading, items }: { heading: string; items: string[] }) {
 	);
 }
 
-/** All three windows, the cut-short ones marked. */
-function windowItems(
-	workspace: AdminWorkspaceSummary,
-	text: (minutes: UsageWindowMinutes) => string | null,
-): string[] {
-	return USAGE_WINDOW_MINUTES.map((minutes) => {
-		const window = windowOf(workspace, minutes);
-		const figure = window ? text(minutes) : null;
-		const marker = window?.short ? ` (${SHORTER.toLowerCase()})` : "";
-		return `${windowLabel(minutes)}: ${figure ?? "not measured"}${marker}`;
-	});
-}
-
 /** CPU as a percent of the workspace's limit, over the chosen window. */
 export function CpuCell({
 	workspace,
@@ -92,14 +74,11 @@ export function CpuCell({
 	return (
 		<Figure
 			primary={cpuText(window)}
-			secondary={window.short ? SHORTER : undefined}
+			secondary={window.short ? SHORTER_WINDOW : undefined}
 			detail={
 				<Detail
 					heading="Percent of the CPU limit"
-					items={windowItems(workspace, (m) => {
-						const w = windowOf(workspace, m);
-						return w ? cpuText(w) : null;
-					})}
+					items={windowItems(workspace, cpuText)}
 				/>
 			}
 		/>
@@ -123,15 +102,12 @@ export function NetworkCell({
 	return (
 		<Figure
 			primary={primary}
-			secondary={window.short ? `Mbit/s, ${SHORTER.toLowerCase()}` : "Mbit/s"}
+			secondary={window.short ? `Mbit/s, ${SHORTER_WINDOW.toLowerCase()}` : "Mbit/s"}
 			detail={
 				<Detail
 					heading="Mbit/s, down and up"
 					items={[
-						...windowItems(workspace, (m) => {
-							const w = windowOf(workspace, m);
-							return w ? networkText(w) : null;
-						}),
+						...windowItems(workspace, networkText),
 						caps
 							? `Caps in force: ${caps.downMbit.toLocaleString("en-US")} down, ${caps.upMbit.toLocaleString("en-US")} up`
 							: "Caps in force: not known",

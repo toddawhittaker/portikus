@@ -17,6 +17,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { RightPaneContext } from "../shell/rightPane.js";
 import { json, openToggletip } from "../test-utils.js";
+import { shortTime } from "../text.js";
 import { MonitorPane, type NetworkCaps } from "./MonitorPane.js";
 
 const WORKSPACE = "22222222-2222-4222-8222-222222222222";
@@ -107,6 +108,35 @@ test("a workspace's upload and download caps show beside the network rates", asy
 	expect(screen.getByTestId("monitor").textContent).not.toContain("at its limit");
 });
 
+test("each slowed direction says since when, by its own time", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () => json(200, USAGE)),
+	);
+	renderPane({
+		upMbit: 2,
+		downMbit: 20,
+		throttle: {
+			at: "2026-09-26T12:00:00.000Z",
+			windowMinutes: 15,
+			up: { averageMbit: 7, thresholdMbit: 5, rateMbit: 2 },
+			down: {
+				at: "2026-09-26T12:20:00.000Z",
+				averageMbit: 140,
+				thresholdMbit: 100,
+				rateMbit: 20,
+			},
+		},
+	});
+	const slowed = await screen.findByTestId("monitor-network-throttle");
+	expect(slowed.textContent).toContain(
+		`2 Mbit/s up since ${shortTime("2026-09-26T12:00:00.000Z")}`,
+	);
+	expect(slowed.textContent).toContain(
+		`20 Mbit/s down since ${shortTime("2026-09-26T12:20:00.000Z")}`,
+	);
+});
+
 test("a throttled workspace says how far it was slowed and why, under Network", async () => {
 	vi.stubGlobal(
 		"fetch",
@@ -124,7 +154,7 @@ test("a throttled workspace says how far it was slowed and why, under Network", 
 	});
 	const slowed = await screen.findByTestId("monitor-network-throttle");
 	expect(slowed.textContent).toBe(
-		"Slowed to 2 Mbit/s up because it uploaded over 5 Mbit/s for 15 minutes",
+		`Slowed to 2 Mbit/s up since ${shortTime("2026-09-26T12:00:00.000Z")} because it uploaded over 5 Mbit/s for 15 minutes`,
 	);
 	expect(slowed.previousElementSibling?.textContent).toBe("Guard");
 	// The effective caps still read on their own row, ahead of it.

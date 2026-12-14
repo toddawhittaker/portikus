@@ -1,7 +1,7 @@
 import type { HealthReport } from "@portikus/contracts";
 import { expect, test } from "vitest";
 import { WARN_AT } from "../../monitor/format.js";
-import { attentionOf, MEMORY_WARNING, poolWarning } from "./attention.js";
+import { attentionOf, guardRows, MEMORY_WARNING, poolWarning } from "./attention.js";
 
 const GIB = 1024 ** 3;
 
@@ -50,6 +50,29 @@ const THROTTLED: HealthReport["guard"][number] = {
 		averagePercent: 91,
 		thresholdPercent: 90,
 		windowMinutes: 30,
+	},
+	networkThrottle: null,
+};
+
+const SLOWED: HealthReport["guard"][number] = {
+	workspaceId: "44444444-4444-4444-8444-444444444444",
+	owner: OWNER,
+	cpuThrottle: null,
+	memoryFlag: null,
+	networkThrottle: {
+		at: "2026-09-22T11:30:00.000Z",
+		windowMinutes: 15,
+		up: {
+			at: "2026-09-22T11:50:00.000Z",
+			averageMbit: 7.25,
+			thresholdMbit: 5,
+			rateMbit: 2,
+		},
+		down: {
+			averageMbit: 140,
+			thresholdMbit: 100,
+			rateMbit: 20,
+		},
 	},
 };
 
@@ -122,4 +145,35 @@ test("the memory warning names the share where the meters turn amber", () => {
 		}),
 	);
 	expect(full.problems.map((problem) => problem.text)).toEqual([MEMORY_WARNING]);
+});
+
+test("a network slowdown is its own row: both directions' averages, since the earliest still slowed (SPEC.md section 19.4)", () => {
+	const [row] = guardRows([SLOWED]);
+	expect(row).toMatchObject({
+		key: `${SLOWED.workspaceId}-network`,
+		which: "Slowed (network)",
+		held: false,
+		// The down direction has no time of its own, so it carries the throttle's.
+		at: "2026-09-22T11:30:00.000Z",
+		average: "Network upload 7.3, download 140 Mbit/s over 15 minutes",
+	});
+});
+
+test("the time is the earliest direction still slowed, not the first that tripped and has lifted", () => {
+	const upOnly = {
+		...SLOWED,
+		networkThrottle: { ...SLOWED.networkThrottle, down: null },
+	} as HealthReport["guard"][number];
+	expect(guardRows([upOnly]).map((row) => [row.at, row.average])).toEqual([
+		["2026-09-22T11:50:00.000Z", "Network upload 7.3 Mbit/s over 15 minutes"],
+	]);
+});
+
+test("a workspace with a network slowdown and a CPU throttle gets a row for each, all counted", () => {
+	const both = { ...SLOWED, cpuThrottle: THROTTLED.cpuThrottle };
+	expect(attentionOf(report({ guard: [both] })).guard.map((row) => row.which)).toEqual([
+		"Throttled",
+		"Slowed (network)",
+	]);
+	expect(attentionOf(report({ guard: [both] })).count).toBe(2);
 });

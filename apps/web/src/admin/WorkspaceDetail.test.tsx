@@ -9,6 +9,7 @@ import {
 	USER,
 	WORKSPACE,
 } from "../test-utils.js";
+import { shortTime } from "../text.js";
 import {
 	GRACE_ERROR,
 	graceDraft,
@@ -18,7 +19,7 @@ import {
 import { quotaError } from "./QuotaDialog.js";
 import { ADMIN_REFRESH_MS } from "./queries.js";
 import { LIMIT_SETTINGS } from "./test-limit-settings.js";
-import { isUsersList, usersBody } from "./users/test-rows.js";
+import { isUsersList, usage, usageWindow, usersBody } from "./users/test-rows.js";
 import { overviewOrder } from "./WorkspaceDetail.js";
 import {
 	instructorChangeNote,
@@ -272,6 +273,64 @@ async function openAlice() {
 	await within(panel).findByTestId("detail-quota");
 	return panel;
 }
+
+function aliceWithUsage(value: ReturnType<typeof usage> | null) {
+	return { ...ALICE_ROW, workspace: { ...ALICE_ROW.workspace, usage: value } };
+}
+
+test("the panel gives the Users table's hover figures in full, for keyboard users (SPEC.md sections 20.1, 25.8)", async () => {
+	stubDetail(detail(), {
+		users: [
+			aliceWithUsage(
+				usage({
+					windows: {
+						"1": usageWindow({ seconds: 20, short: true, cpuPercent: 40 }),
+						"5": usageWindow(),
+						"15": null,
+					},
+				}),
+			),
+			ADMIN_ROW,
+		],
+	});
+	const panel = await openAlice();
+	const lines = (id: string) =>
+		within(within(panel).getByTestId(id))
+			.getAllByRole("listitem")
+			.map((item) => item.textContent);
+	expect(lines("detail-cpu-windows")).toEqual([
+		"1 minute: 40% (shorter window)",
+		"5 minutes: 12%",
+		"15 minutes: not measured",
+	]);
+	expect(lines("detail-network-windows")).toEqual([
+		"1 minute: 12.4 down, 0.8 up Mbit/s (shorter window)",
+		"5 minutes: 12.4 down, 0.8 up Mbit/s",
+		"15 minutes: not measured",
+	]);
+	expect(lines("detail-disk-pool")).toEqual([
+		"Total: 4.2 GiB",
+		"Root: 0.5 GiB",
+		"Home: 0.4 GiB",
+		"Docker: 3.1 GiB",
+		"Recovery: 0.2 GiB",
+	]);
+	// Plain text under their own terms, not behind a tooltip.
+	for (const term of ["CPU by window", "Network by window", "Disk pool"]) {
+		expect(within(panel).getByText(term).tagName).toBe("DT");
+	}
+});
+
+test("without usage figures the panel says so rather than leaving the rows empty", async () => {
+	stubDetail(detail(), { users: [aliceWithUsage(null), ADMIN_ROW] });
+	const panel = await openAlice();
+	expect(within(panel).getByTestId("detail-cpu-windows").textContent).toBe(
+		"1 minute: not measured5 minutes: not measured15 minutes: not measured",
+	);
+	expect(within(panel).getByTestId("detail-disk-pool").textContent).toBe(
+		"Not reported yet",
+	);
+});
 
 test("a quota is pending until the worker has applied the same sizes", () => {
 	const config = { homeGiB: 25, dockerGiB: 20 };
@@ -1679,7 +1738,7 @@ test("the network guard texts name each direction that was slowed", () => {
 	const text = networkThrottleText(NETWORK_THROTTLE);
 	expect(text).toContain("Throttled (network) since");
 	expect(text).toContain(
-		"Upload averaged 7.5 Mbit/s, above 5, and is held to 2 Mbit/s.",
+		`Upload since ${shortTime(NETWORK_THROTTLE.at)} averaged 7.5 Mbit/s, above 5, and is held to 2 Mbit/s.`,
 	);
 	expect(text).not.toContain("Download");
 	expect(
@@ -1687,7 +1746,29 @@ test("the network guard texts name each direction that was slowed", () => {
 			...NETWORK_THROTTLE,
 			down: { averageMbit: 140, thresholdMbit: 100, rateMbit: 10 },
 		}),
-	).toContain("Download averaged 140 Mbit/s, above 100, and is held to 10 Mbit/s.");
+	).toContain(
+		`Download since ${shortTime(NETWORK_THROTTLE.at)} averaged 140 Mbit/s, above 100, and is held to 10 Mbit/s.`,
+	);
+});
+
+test("each direction reads its own time, and the header the earliest still slowed", () => {
+	const later = "2026-09-25T12:30:00.000Z";
+	const text = networkThrottleText({
+		...NETWORK_THROTTLE,
+		up: { ...NETWORK_THROTTLE.up, at: later },
+		down: { averageMbit: 140, thresholdMbit: 100, rateMbit: 10 },
+	});
+	expect(text).toContain(`Upload since ${shortTime(later)} averaged`);
+	expect(text).toContain(`Download since ${shortTime(NETWORK_THROTTLE.at)} averaged`);
+	expect(text).toContain(`Throttled (network) since ${shortTime(NETWORK_THROTTLE.at)}`);
+	// With the older direction lifted, the header moves to the one that is left.
+	expect(
+		networkThrottleText({
+			...NETWORK_THROTTLE,
+			up: { ...NETWORK_THROTTLE.up, at: later },
+			down: null,
+		}),
+	).toContain(`Throttled (network) since ${shortTime(later)}`);
 });
 
 test("a network throttle shows its reason and Lift throttle calls its own route", async () => {
@@ -1698,7 +1779,7 @@ test("a network throttle shows its reason and Lift throttle calls its own route"
 	const section = within(panel).getByRole("region", { name: "Resource guard" });
 	expect(within(section).getByTestId("detail-guard-cpu").textContent).toBe("Normal");
 	expect(within(section).getByTestId("detail-guard-network").textContent).toContain(
-		"Upload averaged 7.5 Mbit/s",
+		"Upload since",
 	);
 	// Alone it is plain "Lift throttle"; nothing else on the panel is a CPU throttle.
 	const lift = within(section).getByRole("button", {

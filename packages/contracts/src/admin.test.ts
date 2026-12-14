@@ -272,12 +272,31 @@ describe("admin contracts", () => {
 					owner: { id: uuid, displayName: "Alice" },
 					cpuThrottle: throttle,
 					memoryFlag: null,
+					networkThrottle: null,
 				},
 				{
 					workspaceId: uuid,
 					owner: { id: uuid, displayName: "Bob" },
 					cpuThrottle: null,
 					memoryFlag: flag,
+					networkThrottle: null,
+				},
+				{
+					workspaceId: uuid,
+					owner: { id: uuid, displayName: "Carol" },
+					cpuThrottle: null,
+					memoryFlag: null,
+					networkThrottle: {
+						at: "2026-09-25T12:00:00.000Z",
+						windowMinutes: 15,
+						up: {
+							at: "2026-09-25T12:10:00.000Z",
+							averageMbit: 7.5,
+							thresholdMbit: 5,
+							rateMbit: 2,
+						},
+						down: null,
+					},
 				},
 			],
 		};

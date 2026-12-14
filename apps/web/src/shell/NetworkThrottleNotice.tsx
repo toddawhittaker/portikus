@@ -1,7 +1,7 @@
 import type { NetworkThrottle } from "@portikus/contracts";
 import { Button, Icon, IconButton } from "@portikus/ui";
 import { type RefObject, useState } from "react";
-import { networkThrottleSummary } from "../monitor/networkThrottle.js";
+import { directionAt, networkThrottleSummary } from "../monitor/networkThrottle.js";
 import { useFocusFallback } from "./useFocusFallback.js";
 
 const NETWORK_TITLE = "Your workspace's network has been slowed down";
@@ -10,6 +10,14 @@ function networkBody(throttle: NetworkThrottle): string {
 	const only = throttle.up && !throttle.down ? " Downloads are not affected." : "";
 	const onlyDown = throttle.down && !throttle.up ? " Uploads are not affected." : "";
 	return `${networkThrottleSummary(throttle)}.${only}${onlyDown} It returns to full speed on its own once the workspace has been quiet for a while, when it stops, or when an administrator lifts it.`;
+}
+
+/** One key per direction slowed and when it was, so a dismissed notice stays dismissed. */
+function directionKeys(throttle: NetworkThrottle): string[] {
+	return [
+		throttle.up ? `up ${directionAt(throttle, throttle.up)}` : null,
+		throttle.down ? `down ${directionAt(throttle, throttle.down)}` : null,
+	].filter((key) => key !== null);
 }
 
 /** The words for the page's always-mounted status region, as for the CPU throttle. */
@@ -71,7 +79,8 @@ function NetworkThrottleNotice({
 /**
  * The status region, always mounted so a new slowdown is announced (SPEC.md
  * section 25.8), and the notice while one is on. A new slowdown shows again
- * after the last one was dismissed.
+ * after the last one was dismissed, and so does one more direction slowed
+ * while the other already was; a direction lifting does not bring it back.
  */
 export function NetworkThrottleSlot({
 	throttle,
@@ -82,8 +91,10 @@ export function NetworkThrottleSlot({
 	onShowMonitor: () => void;
 	fallbackFocus?: RefObject<HTMLElement | null>;
 }) {
-	const [dismissedAt, setDismissedAt] = useState<string | null>(null);
-	const shown = throttle !== null && throttle.at !== dismissedAt;
+	const [dismissed, setDismissed] = useState<string[]>([]);
+	const shown =
+		throttle !== null &&
+		directionKeys(throttle).some((key) => !dismissed.includes(key));
 	return (
 		<>
 			<span
@@ -100,7 +111,7 @@ export function NetworkThrottleSlot({
 					onShowMonitor={onShowMonitor}
 					fallbackFocus={fallbackFocus}
 					onDismiss={() => {
-						setDismissedAt(throttle.at);
+						setDismissed(directionKeys(throttle));
 						fallbackFocus?.current?.focus();
 					}}
 				/>

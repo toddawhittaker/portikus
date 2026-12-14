@@ -338,6 +338,7 @@ const GUARDED = {
 		thresholdPercent: 90,
 		windowMinutes: 30,
 	},
+	networkThrottle: null,
 };
 
 test("with nothing to act on, the attention list is one all-clear row", async () => {

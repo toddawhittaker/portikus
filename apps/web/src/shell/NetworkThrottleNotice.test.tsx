@@ -2,6 +2,7 @@ import type { NetworkThrottle } from "@portikus/contracts";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import { expect, test, vi } from "vitest";
+import { shortTime } from "../text.js";
 import { NetworkThrottleSlot } from "./NetworkThrottleNotice.js";
 
 const UP: NetworkThrottle = {
@@ -36,7 +37,7 @@ test("says why the upload was slowed, what is untouched, and how it ends", () =>
 	const notice = screen.getByTestId("network-throttle-notice");
 	expect(notice.textContent).toContain("Your workspace's network has been slowed down");
 	expect(notice.textContent).toContain(
-		"Slowed to 2 Mbit/s up because it uploaded over 5 Mbit/s for 15 minutes.",
+		`Slowed to 2 Mbit/s up since ${shortTime(UP.at)} because it uploaded over 5 Mbit/s for 15 minutes.`,
 	);
 	expect(notice.textContent).toContain("Downloads are not affected.");
 	expect(notice.textContent).toContain(
@@ -53,13 +54,18 @@ test("both directions are in one sentence, with nothing said to be untouched", (
 		<Page
 			throttle={{
 				...UP,
-				down: { averageMbit: 140, thresholdMbit: 100, rateMbit: 10 },
+				down: {
+					at: "2026-09-26T12:30:00.000Z",
+					averageMbit: 140,
+					thresholdMbit: 100,
+					rateMbit: 10,
+				},
 			}}
 		/>,
 	);
 	const text = screen.getByTestId("network-throttle-notice").textContent;
 	expect(text).toContain(
-		"Slowed to 2 Mbit/s up because it uploaded over 5 Mbit/s for 15 minutes, and to 10 Mbit/s down because it downloaded over 100 Mbit/s for 15 minutes.",
+		`Slowed to 2 Mbit/s up since ${shortTime(UP.at)} because it uploaded over 5 Mbit/s for 15 minutes, and to 10 Mbit/s down since ${shortTime("2026-09-26T12:30:00.000Z")} because it downloaded over 100 Mbit/s for 15 minutes.`,
 	);
 	expect(text).not.toContain("not affected");
 });
@@ -99,6 +105,44 @@ test("Open Monitor and Dismiss work; dismissing moves focus to the work area and
 	view.rerender(<Page throttle={{ ...UP, at: "2026-09-26T15:00:00.000Z" }} />);
 	expect(screen.getByTestId("network-throttle-notice")).toBeDefined();
 	expect(screen.getByTestId("network-throttle-announce").textContent).not.toBe("");
+});
+
+test("a direction slowed after the notice was dismissed shows it again; one lifting does not", () => {
+	const view = render(<Page throttle={UP} />);
+	fireEvent.click(
+		screen.getByRole("button", { name: "Dismiss the network slowed-down notice" }),
+	);
+	const both: NetworkThrottle = {
+		...UP,
+		down: {
+			at: "2026-09-26T12:30:00.000Z",
+			averageMbit: 140,
+			thresholdMbit: 100,
+			rateMbit: 10,
+		},
+	};
+	view.rerender(<Page throttle={both} />);
+	expect(screen.getByTestId("network-throttle-notice").textContent).toContain(
+		"10 Mbit/s down",
+	);
+	fireEvent.click(
+		screen.getByRole("button", { name: "Dismiss the network slowed-down notice" }),
+	);
+	// The upload lifts and the download stays: still dismissed.
+	view.rerender(<Page throttle={{ ...both, up: null }} />);
+	expect(screen.queryByTestId("network-throttle-notice")).toBeNull();
+	// The upload trips again, a new time: shown.
+	view.rerender(
+		<Page
+			throttle={{
+				...both,
+				up: { ...UP.up, at: "2026-09-26T13:00:00.000Z" } as NonNullable<
+					NetworkThrottle["up"]
+				>,
+			}}
+		/>,
+	);
+	expect(screen.getByTestId("network-throttle-notice")).toBeDefined();
 });
 
 test("nothing shows without a throttle, and the status region stays mounted and empty", () => {

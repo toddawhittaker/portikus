@@ -48,6 +48,30 @@ async function storedThrottle(workspaceId: string): Promise<unknown> {
 	return rows[0]?.network_throttle;
 }
 
+/** "since Sep 25, 14:02": a direction's own time, in whatever locale the browser has. */
+const SINCE = "since [A-Z][a-z]{2} \\d{1,2}, \\d{2}:\\d{2}( [AP]M)?";
+
+/** Both directions slowed, the upload ten minutes before the download, the download's time left to the throttle's `at`. */
+function bothThrottle(): string {
+	const now = Date.now();
+	return JSON.stringify({
+		at: new Date(now - 10 * 60_000).toISOString(),
+		windowMinutes: 15,
+		up: {
+			at: new Date(now - 10 * 60_000).toISOString(),
+			averageMbit: 7.4,
+			thresholdMbit: 5,
+			rateMbit: 2,
+		},
+		down: {
+			at: new Date(now).toISOString(),
+			averageMbit: 140,
+			thresholdMbit: 100,
+			rateMbit: 10,
+		},
+	});
+}
+
 for (const scheme of SCHEMES) {
 	test(`a student whose upload was slowed sees why, and Monitor says the same (${scheme})`, async ({
 		page,
@@ -62,7 +86,9 @@ for (const scheme of SCHEMES) {
 		await expect(notice).toBeVisible({ timeout: 15_000 });
 		await expect(notice).toContainText("Your workspace's network has been slowed down");
 		await expect(notice).toContainText(
-			"Slowed to 2 Mbit/s up because it uploaded over 5 Mbit/s for 15 minutes.",
+			new RegExp(
+				`Slowed to 2 Mbit/s up ${SINCE} because it uploaded over 5 Mbit/s for 15 minutes\\.`,
+			),
 		);
 		await expect(notice).toContainText("Downloads are not affected.");
 		// It is a CPU-free slowdown: the CPU notice does not appear.
@@ -74,7 +100,9 @@ for (const scheme of SCHEMES) {
 		await notice.getByRole("button", { name: "Open Monitor" }).click();
 		const slowed = page.getByTestId("monitor-network-throttle");
 		await expect(slowed).toHaveText(
-			"Slowed to 2 Mbit/s up because it uploaded over 5 Mbit/s for 15 minutes",
+			new RegExp(
+				`^Slowed to 2 Mbit/s up ${SINCE} because it uploaded over 5 Mbit/s for 15 minutes$`,
+			),
 		);
 		await expect(page.getByTestId("monitor-network-limit")).toContainText(
 			"up to 2 Mbit/s up",
@@ -105,7 +133,9 @@ for (const scheme of SCHEMES) {
 			"Throttled (network) since",
 		);
 		await expect(guard.getByTestId("detail-guard-network")).toContainText(
-			"Upload averaged 7.4 Mbit/s, above 5, and is held to 2 Mbit/s.",
+			new RegExp(
+				`Upload ${SINCE} averaged 7.4 Mbit/s, above 5, and is held to 2 Mbit/s\\.`,
+			),
 		);
 		await expect(guard.getByTestId("detail-guard-cpu")).toHaveText("Normal");
 		// The shared marker in the Users list, beside the name.
@@ -130,6 +160,87 @@ for (const scheme of SCHEMES) {
 		expect(await storedThrottle(student.workspaceId)).toBeNull();
 	});
 }
+
+test("each direction reads its own time: the student's notice, Monitor and the administrator's panel", async ({
+	page,
+	context,
+	browser,
+}) => {
+	await page.emulateMedia({ colorScheme: "dark" });
+	const student = await createStudent(context);
+	const name = `NetTimes ${student.userId.slice(0, 8)}`;
+	await query("update users set display_name = $2 where id = $1", [
+		student.userId,
+		name,
+	]);
+	await throttle(student.workspaceId, bothThrottle());
+	await page.goto(workspacePath(student.workspaceId));
+	const notice = page.getByTestId("network-throttle-notice");
+	await expect(notice).toBeVisible({ timeout: 15_000 });
+	const text = (await notice.textContent()) ?? "";
+	const times = [
+		...text.matchAll(/since ([A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2}(?: [AP]M)?)/g),
+	].map((match) => match[1]);
+	// Two directions, two readings, ten minutes apart.
+	expect(times).toHaveLength(2);
+	expect(times[0]).not.toBe(times[1]);
+	await expect(notice).toContainText("to 2 Mbit/s up");
+	await expect(notice).toContainText("to 10 Mbit/s down");
+	await expect(notice).not.toContainText("not affected");
+	await notice.getByRole("button", { name: "Open Monitor" }).click();
+	await expect(page.getByTestId("monitor-network-throttle")).toContainText(
+		`${times[0]} because it uploaded`,
+	);
+	await expect(page.getByTestId("monitor-network-throttle")).toContainText(
+		`${times[1]} because it downloaded`,
+	);
+
+	const admin = await browser.newContext();
+	const adminPage = await admin.newPage();
+	await openAdmin(adminPage);
+	const panel = await openDetail(adminPage, name, {
+		readyRegion: "Resource guard",
+	});
+	const line = panel.getByTestId("detail-guard-network");
+	await expect(line).toContainText(`Upload since ${times[0]} averaged 7.4 Mbit/s`);
+	await expect(line).toContainText(`Download since ${times[1]} averaged 140 Mbit/s`);
+	// The heading is the earlier of the two.
+	await expect(line).toContainText(`Throttled (network) since ${times[0]}`);
+	await admin.close();
+});
+
+test("a network slowdown is on the Health tab's Needs attention list, with the owner and the figures", async ({
+	page,
+	browser,
+}) => {
+	await page.emulateMedia({ colorScheme: "dark" });
+	const student = await studentIn(browser, "NetGuard");
+	await throttle(student.workspaceId, bothThrottle());
+	await openAdmin(page);
+	await page.goto("/admin/health");
+	const attention = page.getByRole("region", { name: "Needs attention" });
+	await expect(attention).toBeVisible({ timeout: 15_000 });
+	const row = attention
+		.getByTestId("health-guard")
+		.getByRole("row")
+		.filter({ hasText: student.name });
+	await expect(row).toContainText("Slowed (network)");
+	await expect(row).toContainText(
+		"Network upload 7.4, download 140 Mbit/s over 15 minutes",
+	);
+	await expect(
+		row.getByRole("link", { name: `Inspect ${student.name}'s workspace` }),
+	).toBeVisible();
+	await page.screenshot({ path: "screenshots/network-health-dark.png" });
+	await expectNoViolations(page);
+	// Lifted, the row goes.
+	await throttle(student.workspaceId, null);
+	await page.reload();
+	await expect(page.getByTestId("health-verdict").getByText(student.name)).toHaveCount(
+		0,
+		{ timeout: 15_000 },
+	);
+});
 
 test("an override the throttle holds lower is not shown as waiting, until the lift leaves it unapplied", async ({
 	page,

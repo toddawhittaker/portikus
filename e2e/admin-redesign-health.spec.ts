@@ -71,6 +71,7 @@ function troubledReport(student: {
 					allowance: "25ms/100ms",
 				},
 				memoryFlag: null,
+				networkThrottle: null,
 			},
 		],
 	};

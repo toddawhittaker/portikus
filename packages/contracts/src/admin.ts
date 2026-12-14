@@ -470,13 +470,14 @@ export const HealthReport = z.object({
 		signInFailures: z.number().int().nonnegative(),
 		previewRefusals: z.number().int().nonnegative(),
 	}),
-	/** Throttled or memory-flagged workspaces (ADR 0032). */
+	/** Throttled, network-slowed or memory-flagged workspaces (ADR 0032, ADR 0089). */
 	guard: z.array(
 		z.object({
 			workspaceId: z.string().uuid(),
 			owner: z.object({ id: z.string().uuid(), displayName: z.string().min(1) }),
 			cpuThrottle: CpuThrottle.nullable(),
 			memoryFlag: MemoryFlag.nullable(),
+			networkThrottle: NetworkThrottle.nullable(),
 		}),
 	),
 });

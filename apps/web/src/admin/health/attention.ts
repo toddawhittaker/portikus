@@ -4,6 +4,8 @@ import {
 	poolFillPercent,
 } from "@portikus/contracts";
 import { WARN_AT } from "../../monitor/format.js";
+import { throttledSince } from "../../monitor/networkThrottle.js";
+import { mbitText } from "../users/usageText.js";
 
 export function usedPercent(used: number, total: number): number {
 	return total > 0 ? Math.round((used / total) * 100) : 0;
@@ -91,7 +93,19 @@ export function healthProblems(report: HealthReport): HealthProblem[] {
 	return problems;
 }
 
-/** One row per throttle or memory flag, a workspace with both getting two. */
+/** "Upload 7.2, download 0.4 Mbit/s over 15 minutes": the averages that tripped, each direction slowed. */
+function networkAverage(
+	throttle: NonNullable<HealthReport["guard"][number]["networkThrottle"]>,
+) {
+	const parts = [
+		throttle.up ? `upload ${mbitText(throttle.up.averageMbit)}` : null,
+		throttle.down ? `download ${mbitText(throttle.down.averageMbit)}` : null,
+	].filter((part) => part !== null);
+	const text = `${parts.join(", ")} Mbit/s`;
+	return `Network ${text} over ${throttle.windowMinutes} minutes`;
+}
+
+/** One row per throttle, network slowdown or memory flag, a workspace with several getting one each. */
 export function guardRows(guard: HealthReport["guard"]) {
 	return guard.flatMap((entry) => [
 		...(entry.cpuThrottle
@@ -104,6 +118,19 @@ export function guardRows(guard: HealthReport["guard"]) {
 						held: entry.cpuThrottle.held !== undefined,
 						at: entry.cpuThrottle.at,
 						average: `CPU ${Math.round(entry.cpuThrottle.averagePercent)}% over ${entry.cpuThrottle.windowMinutes} minutes`,
+					},
+				]
+			: []),
+		...(entry.networkThrottle
+			? [
+					{
+						key: `${entry.workspaceId}-network`,
+						workspaceId: entry.workspaceId,
+						owner: entry.owner,
+						which: "Slowed (network)",
+						held: false,
+						at: throttledSince(entry.networkThrottle),
+						average: networkAverage(entry.networkThrottle),
 					},
 				]
 			: []),
