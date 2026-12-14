@@ -198,9 +198,11 @@ export const STUDENT_HELP: HelpPart = {
 						<strong>Checks</strong> runs your project's checks, such as its tests.{" "}
 						<strong>Running</strong> lists programs listening on a port.{" "}
 						<strong>Monitor</strong> shows CPU, memory, disk and network use, and the
-						processes running; its line "Network: up to N Mbit/s each way" is the most
-						your workspace can send or receive. Stop ends one of your programs, and the
-						programs it started if you tick the box, or lowers its priority instead.{" "}
+						processes running; its line "Network: up to U Mbit/s up, D Mbit/s down" is
+						the most your workspace can send and the most it can receive. If an
+						administrator's guard has slowed your network, a "Guard" line under it says
+						by how much and why. Stop ends one of your programs, and the programs it
+						started if you tick the box, or lowers its priority instead.{" "}
 						<strong>Problems</strong> lists the errors and warnings in the files you
 						have open. It appears only while code help is on for at least one language.
 					</li>

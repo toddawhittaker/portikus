@@ -440,9 +440,20 @@ test("the rebuild topic keeps the reinstall list in the workspace dialog and exp
 	expect(text).toContain("types the command and runs it");
 });
 
+test("the trouble topic explains the network slowdown notice", () => {
+	const text = plain("student-trouble");
+	expect(text).toContain("Your workspace's network has been slowed down");
+	expect(text).toContain("Only that direction is slowed");
+	expect(text).toContain("when an administrator lifts it");
+	expect(text).toContain("Docker image pulls count toward your download");
+});
+
 test("the layout topic names the Monitor network line", () => {
 	expect(plain("student-layout")).toContain(
-		'its line "Network: up to N Mbit/s each way" is the most your workspace can send or receive',
+		'its line "Network: up to U Mbit/s up, D Mbit/s down" is the most your workspace can send and the most it can receive',
+	);
+	expect(plain("student-layout")).toContain(
+		'a "Guard" line under it says by how much and why',
 	);
 });
 
