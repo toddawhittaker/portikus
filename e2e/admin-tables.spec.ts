@@ -1,7 +1,14 @@
 import * as crypto from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import { workspaceInstanceName } from "../packages/contracts/dist/workspace-names.js";
-import { DEX_ACCOUNT_ISSUER, loginAs, openAdmin, query, toast } from "./helpers";
+import {
+	DEX_ACCOUNT_ISSUER,
+	loginAs,
+	openAdmin,
+	query,
+	seedAuditEvents,
+	toast,
+} from "./helpers";
 
 /**
  * The admin tables (SPEC.md sections 20.1 and 25.8): sortable column
@@ -203,14 +210,7 @@ test("the Audit table's Time column flips the page's order by mouse and keyboard
 }) => {
 	// Three events of one target, a second apart, so the filtered page is known.
 	const target = crypto.randomUUID();
-	await query(
-		`insert into audit_events (actor, target, action, result, metadata, at)
-		 select 'system', $1, 'workspace.stop_requested', 'success',
-		        jsonb_build_object('n', n), now() - make_interval(secs => 3 - n)
-		 from generate_series(1, 3) as n
-		 order by n`,
-		[target],
-	);
+	await seedAuditEvents(target, 3);
 	await loginAs(page, "carol");
 	await page.goto(`/admin/audit?workspace=${target}`);
 	const table = page.getByTestId("audit-table");

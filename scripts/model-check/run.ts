@@ -166,7 +166,7 @@ const fakeModel = dryRun
 const run = randomBytes(3).toString("hex");
 
 async function signInAdmin(): Promise<Session> {
-	// carol is the end-to-end stack's administrator (e2e/helpers.ts openAdmin).
+	// carol is the end-to-end stack's administrator (e2e/helpers/admin.ts openAdmin).
 	if (dryRun) return mockSignIn(base, "carol");
 	const path = env("MODEL_CHECK_SIGNIN_FILE") ?? env("PORTIKUS_SMOKE_SIGNIN_FILE");
 	if (!path) fail("set MODEL_CHECK_SIGNIN_FILE");

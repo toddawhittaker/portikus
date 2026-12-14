@@ -7,6 +7,7 @@ import {
 	loginAs,
 	proveStepUp,
 	query,
+	seedAuditEvents,
 	stepUpDialog,
 } from "./helpers";
 import { codeField, localAdmin, shot } from "./incident-helpers";
@@ -30,19 +31,6 @@ const exportButton = (page: Page) => page.getByTestId("audit-export");
 const exportDialog = (page: Page) =>
 	page.getByRole("alertdialog", { name: "Download the audit trail?" });
 
-/** Rows for a made-up workspace, so other tests' rows never reach the filtered view. */
-async function seed(workspaceId: string, count: number): Promise<number[]> {
-	const rows = await query<{ id: string }>(
-		`insert into audit_events (actor, target, action, result, metadata, at)
-		 select 'system', $1, 'workspace.stop_requested', 'success',
-		        jsonb_build_object('n', n), now() - make_interval(secs => $2 - n)
-		 from generate_series(1, $2::int) as n
-		 order by n returning id`,
-		[workspaceId, count],
-	);
-	return rows.map((row) => Number(row.id));
-}
-
 /** The exports of one made-up workspace, so another test's export is not counted. */
 async function exportedRows(workspaceId: string): Promise<number> {
 	const [row] = await query<{ n: string }>(
@@ -58,8 +46,8 @@ test.describe("Download on the Audit tab", () => {
 	}) => {
 		const { app } = await localAdmin(page, "incident-export");
 		const workspaceId = randomUUID();
-		const ids = await seed(workspaceId, 3);
-		await seed(randomUUID(), 2);
+		const ids = await seedAuditEvents(workspaceId, 3);
+		await seedAuditEvents(randomUUID(), 2);
 		await page.goto(`/admin/audit?workspace=${workspaceId}`);
 		await expect(page.getByRole("table", { name: /Audit events/ })).toBeVisible({
 			timeout: 15_000,
@@ -165,7 +153,7 @@ test.describe("Download on the Audit tab", () => {
 	}) => {
 		await loginAs(page, "carol");
 		const workspaceId = randomUUID();
-		await seed(workspaceId, 2);
+		await seedAuditEvents(workspaceId, 2);
 		await page.goto(`/admin/audit?workspace=${workspaceId}`);
 		await expect(page.locator("tbody tr")).toHaveCount(2, { timeout: 15_000 });
 
@@ -208,7 +196,7 @@ test.describe("Download on the Audit tab", () => {
 	}) => {
 		await loginAs(page, "carol");
 		const workspaceId = randomUUID();
-		await seed(workspaceId, 2);
+		await seedAuditEvents(workspaceId, 2);
 		await page.goto(`/admin/audit?workspace=${workspaceId}`);
 		await expect(page.locator("tbody tr")).toHaveCount(2, { timeout: 15_000 });
 		// The server aborts the stream after the first line, as a failed read would.
