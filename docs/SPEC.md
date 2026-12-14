@@ -2896,7 +2896,7 @@ workspace if it is running, asks the controller to replace the Docker
 volume, clears the operation, and starts the workspace again if it should
 be running. With the instance stopped, the controller removes the `docker`
 device with an ETag-guarded update, deletes the volume named exactly
-`<instance>-docker`, creates a new one at `WORKSPACE_DOCKER_SIZE_GIB`, and
+`<instance>-docker`, creates a new one at the Docker size in Settings (`settings.workspace_docker_gib`), and
 puts the device back; each step can be retried. The home and recovery
 volumes are never touched. The request and its result are audited as
 `workspace.docker_reset_requested`, then `workspace.docker_reset` or
@@ -10185,6 +10185,21 @@ Includes:
 - the upload Replace toast returns focus to its opener on Replace, Escape and Close; the Workspaces and Audit tabs announce "N new accounts" and "N new events" on their first page; a disabled `Switch` draws in GrayText under forced colors;
 - refactors with no change in behaviour: the Codex turn lifecycle split out of the Codex chat host, one presence cutoff, the long-lived socket retry values in `api/backoff.ts`, `TableAnnouncement`, no `Dialog` `onClose`, and tabs on `sr-only`;
 - `scripts/ci-classifier.test.ts`, which fails when app code or a test reads a single infra file the CI change classifier does not list.
+
+Acceptance: each fix's failing-first test passes; the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
+
+### Epic 101 — Network usage, network guard, split caps, site limits as settings, traffic shaping and backup retention
+
+Built on `epic/101-network-usage`. It closes #3066, #3067, #3068, #3069, #3070 and #3071. Migration 0094; ADR 0089. See sections 18.3, 19.4, 20.1, 23.6, 24.9 and 26.
+
+Includes:
+
+- per-account and per-workspace usage columns (CPU, network and storage) on the Users tab over 1, 5 or 15 minutes, sorted in the API, with storage read from the thin pool's own block counts;
+- a network guard that slows a workspace over its average upload or download budget, summed across reboots and judged per direction, lifted by an administrator, after a quiet period, at stop, or when the guard is turned off;
+- upload and download caps split everywhere; an old single override becomes the same value both ways;
+- host traffic shaping on the uplink (HTB with `cake` and `fq_codel`), off by default, with a self-healing status timer that feeds the Health tab;
+- every site workspace limit (CPU, memory, processes, upload, download, home and Docker sizes) as a Settings value, with a default of 4 GiB of memory per workspace;
+- backup retention that prunes this VM's oldest sets when a run is short of space, with the number of sets kept set at `portikus setup` and shown on the Backups tab; a restore checks each size.
 
 Acceptance: each fix's failing-first test passes; the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
 
