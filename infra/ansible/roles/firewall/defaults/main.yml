@@ -1,0 +1,7 @@
+---
+# Packet-mark bits for the uplink's traffic shaping (SPEC.md section 23.6),
+# set by the ruleset and matched by portikus-traffic-shaping's filters.  The
+# workspace limits table uses connection-mark bit 0x00100000 and the egress
+# helper 0x00200000; these are packet marks, kept clear of both anyway.
+firewall_shaping_workspace_mark: "0x00010000"
+firewall_shaping_tunnel_mark: "0x00020000"

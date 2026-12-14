@@ -67,6 +67,8 @@ missing=$(python3 /usr/lib/portikus/write-settings --check-accounts)
 db_fset portikus/preview_suffix seen false
 db_fset portikus/trusted_proxies seen false
 db_fset portikus/tunnel seen false
+db_fset portikus/workspace_upload_budget seen false
+db_fset portikus/tunnel_upload_rate seen false
 
 db_get portikus/public_host
 public_host=$RET

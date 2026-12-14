@@ -143,6 +143,9 @@ firewall() {
   gather_facts: false
   vars:
     site_vars: "{{ (lookup('ansible.builtin.file', '${REPO_ROOT}/infra/ansible/site.yml') | from_yaml)[0].vars }}"
+    firewall_defaults: "{{ lookup('ansible.builtin.file', '${REPO_ROOT}/infra/ansible/roles/firewall/defaults/main.yml') | from_yaml }}"
+    firewall_shaping_workspace_mark: "{{ firewall_defaults.firewall_shaping_workspace_mark }}"
+    firewall_shaping_tunnel_mark: "{{ firewall_defaults.firewall_shaping_tunnel_mark }}"
     workspace_egress_http_port: "{{ site_vars.workspace_egress_http_port }}"
     workspace_egress_https_port: "{{ site_vars.workspace_egress_https_port }}"
     workspace_egress_dns_port: "{{ site_vars.workspace_egress_dns_port }}"

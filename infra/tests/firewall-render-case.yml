@@ -23,3 +23,35 @@
         (firewall_input | select('search', '\b80\b') | select('search', 'accept$') | list | length > 0)
         == (firewall_case.web | select('search', '\b80\b') | list | length > 0)
     fail_msg: "{{ firewall_input | to_json }} {{ firewall_case.web | to_json }}"
+
+- name: Render the shaping chains for {{ firewall_case.name }}
+  ansible.builtin.set_fact:
+    firewall_rendered: >-
+      {{ lookup('ansible.builtin.template', '../ansible/roles/firewall/templates/nftables.conf.j2',
+                template_vars=firewall_case.vars) }}
+
+- name: Split the rendered ruleset into its chains for {{ firewall_case.name }}
+  ansible.builtin.set_fact:
+    firewall_filter_chains: >-
+      {{ firewall_rendered | regex_findall('chain (?:input|forward|output) \{[\s\S]*?\n  \}') | join('\n') }}
+    firewall_shaping_forward: >-
+      {{ (firewall_rendered | regex_search('chain shaping_forward \{[\s\S]*?\n  \}')).splitlines()
+         | map('trim') | reject('match', '^(#|$|chain |type |\})') | list }}
+    firewall_shaping_output: >-
+      {{ (firewall_rendered | regex_search('chain shaping_output \{[\s\S]*?\n  \}')).splitlines()
+         | map('trim') | reject('match', '^(#|$|chain |type |\})') | list }}
+
+- name: Check the shaping marks for {{ firewall_case.name }}
+  ansible.builtin.assert:
+    that:
+      # The filter chains set no mark: shaping decides nothing about what passes.
+      - firewall_filter_chains | length > 0
+      - "'mark' not in firewall_filter_chains"
+      - "'type filter hook forward priority mangle; policy accept;' in firewall_rendered"
+      - "'type route hook output priority mangle; policy accept;' in firewall_rendered"
+      - >-
+        firewall_shaping_forward == ['iifname "' ~ incus_network_name ~ '" oifname "enp1s0" meta mark set meta mark or 0x00010000']
+      - >-
+        firewall_shaping_output == ['oifname "enp1s0" meta skuid "portikus-wsproxy" meta mark set meta mark or 0x00010000']
+        + firewall_case.tunnel_marks
+    fail_msg: "{{ firewall_shaping_forward | to_json }} {{ firewall_shaping_output | to_json }}"

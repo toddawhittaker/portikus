@@ -2,7 +2,7 @@
 # Bounded resource limits (SPEC.md 19.1 and 24.5).
 #
 # Sourced by infra/tests/security-test.sh once workspaces a and b are running.
-# a's cgroup limits match the profile, a bounded fork loop hits the process
+# a's cgroup limits match the site settings, a bounded fork loop hits the process
 # limit, another in the terminals unit hits that unit's cap while a's agent
 # still answers, loops in five Docker containers hit the Docker slice's cap
 # while the agent answers and the student can fork, busy loops fill a's CPUs for 20 seconds, a resource-guard throttle
@@ -29,13 +29,14 @@ else
   lim_site_text=$(cat "${lim_here}/../../ansible/site.yml")
 fi
 lim_var() { awk -v k="$1:" '$1 == k { gsub(/"/, "", $2); print $2; exit }' <<<"$lim_site_text"; }
-lim_cpu=$(lim_var workspace_cpu_limit)
-lim_mem=$(lim_var workspace_memory_limit)
-lim_pids=$(lim_var workspace_process_limit)
 lim_root=$(lim_var workspace_root_disk_quota)
-lim_home_gib=$(lim_var portikus_workspace_home_size_gib)
-lim_docker_gib=$(lim_var portikus_workspace_docker_size_gib)
-echo "Profile (site.yml): ${lim_cpu} CPUs, ${lim_mem} memory, ${lim_pids} processes; root ${lim_root}, home ${lim_home_gib} GiB, Docker ${lim_docker_gib} GiB"
+# CPU, memory and processes are site settings the worker's limits sync puts
+# on every running workspace, and home and Docker sizes settings a new
+# workspace is made with (SPEC.md section 19.1); root size stays in site.yml.
+read -r lim_cpu lim_mem_mib lim_pids lim_home_gib lim_docker_gib < <(sec_psql \
+  "SELECT concat_ws(' ', workspace_cpu, workspace_memory_mib, workspace_processes, workspace_home_gib, workspace_docker_gib) FROM settings WHERE id = 1")
+lim_mem="${lim_mem_mib}MiB"
+echo "Limits: ${lim_cpu} CPUs, ${lim_mem} memory, ${lim_pids} processes, home ${lim_home_gib} GiB, Docker ${lim_docker_gib} GiB (settings); root ${lim_root} (site.yml)"
 
 # ── The container's cgroup, read on the VM ───────────────────────
 
@@ -53,14 +54,14 @@ lim_mem_bytes=$(lim_bytes "$lim_mem")
 lim_mem_bytes=$((lim_mem_bytes - lim_mem_bytes % 4096))
 # The root quota in whole GiB, rounded up, to add to the volumes' GiB.
 lim_root_gib=$(( ($(lim_bytes "$lim_root") + 1073741823) / 1073741824 ))
-check_output "a's pids.max matches the profile" "$lim_pids" lim_cgroup pids.max
-check_output "a's memory.max matches the profile" "$lim_mem_bytes" lim_cgroup memory.max
+check_output "a's pids.max matches the setting" "$lim_pids" lim_cgroup pids.max
+check_output "a's memory.max matches the setting" "$lim_mem_bytes" lim_cgroup memory.max
 # limits.cpu is a CPU count, which Incus applies as a CPU set; no time quota is set.
 lim_cpu_count() {
   lim_cgroup cpuset.cpus.effective | tr ',' '\n' \
     | awk -F- '{ n += ($2 == "" ? 1 : $2 - $1 + 1) } END { print n }'
 }
-check_output "a's CPU set has as many CPUs as the profile" "$lim_cpu" lim_cpu_count
+check_output "a's CPU set has as many CPUs as the setting" "$lim_cpu" lim_cpu_count
 check_output "a's cpu.max sets no time quota beyond the CPU count" "max 100000" lim_cgroup cpu.max
 # Checks run in the agent's cgroup and terminals in their own unit's, so an
 # OOM kill must stop neither unit.

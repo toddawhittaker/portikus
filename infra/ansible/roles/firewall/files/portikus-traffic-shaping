@@ -1,0 +1,42 @@
+#!/bin/bash
+# Shapes the VM's uplink (SPEC.md section 23.6).  Workspace uploads share one
+# budget, split fairly per workspace by cake's nat srchost, which reads the
+# address each packet had before masquerade; the tunnel hop gets its own
+# rate, queued here by fq_codel rather than in a slower link's buffer; the
+# rest goes at line rate.  With both values off the uplink keeps its default
+# qdisc.  The firewall's ruleset sets the marks the filters match.
+set -euo pipefail
+
+# shellcheck source=/dev/null
+. /etc/portikus/shaping.env
+
+# The status file's figures and the Health tab assume whole Mbit/s.
+for rate in "$WORKSPACE_MBIT" "$TUNNEL_MBIT"; do
+  if [ -n "$rate" ] && ! { [[ "$rate" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$rate" -le 10000 ]; }; then
+    echo "portikus-traffic-shaping: each rate must be a whole Mbit/s from 1 to 10000, or blank" >&2
+    exit 1
+  fi
+done
+
+# Start from nothing, so a value turned off leaves no class behind.  Deleting
+# the default qdisc fails harmlessly.
+tc qdisc del dev "$UPLINK" root 2>/dev/null || true
+[ -n "${WORKSPACE_MBIT}${TUNNEL_MBIT}" ] || exit 0
+
+# Every class has rate equal to ceil and never borrows, so quantum only has
+# to be one full frame.
+tc qdisc add dev "$UPLINK" root handle 1: htb default 30
+tc class add dev "$UPLINK" parent 1: classid 1:30 htb rate 10gbit ceil 10gbit quantum 1514
+tc qdisc add dev "$UPLINK" parent 1:30 handle 30: fq_codel
+
+if [ -n "$TUNNEL_MBIT" ]; then
+  tc class add dev "$UPLINK" parent 1: classid 1:10 htb rate "${TUNNEL_MBIT}mbit" ceil "${TUNNEL_MBIT}mbit" quantum 1514
+  tc qdisc add dev "$UPLINK" parent 1:10 handle 10: fq_codel
+  tc filter add dev "$UPLINK" parent 1: protocol all prio 1 handle "${TUNNEL_MARK}/${TUNNEL_MARK}" fw classid 1:10
+fi
+
+if [ -n "$WORKSPACE_MBIT" ]; then
+  tc class add dev "$UPLINK" parent 1: classid 1:20 htb rate "${WORKSPACE_MBIT}mbit" ceil "${WORKSPACE_MBIT}mbit" quantum 1514
+  tc qdisc add dev "$UPLINK" parent 1:20 handle 20: cake unlimited besteffort nat srchost
+  tc filter add dev "$UPLINK" parent 1: protocol all prio 2 handle "${WORKSPACE_MARK}/${WORKSPACE_MARK}" fw classid 1:20
+fi
