@@ -359,7 +359,47 @@ test("aside folders are listed and deleted by point id, and only those", async (
 	expect(await readdir(join(homeDir, "projects"))).toEqual(["alpha"]);
 });
 
-test("logs carry ids and sizes, never file names", () => {
+test("logs carry ids and sizes, never file names", async () => {
+	// This test makes its own log lines, so it passes in any test order.
+	logs.lines.length = 0;
+	const projectId = randomUUID();
+	const pointId = randomUUID();
+	const made = AgentCreateRecoveryPointResponse.parse(
+		(await create({ projectId, pointId })).json(),
+	);
+	if (!made.created) throw new Error("expected a point");
+	await writeFile(
+		join(homeDir, "projects", "alpha", "src", "private-name.txt"),
+		"v2\n",
+	);
+	const diff = await app.inject({
+		method: "GET",
+		url: `/projects/alpha/recovery-points/${pointId}/diff?${new URLSearchParams({
+			projectId,
+			path: "src/private-name.txt",
+			sha256: made.sha256,
+		})}`,
+		headers,
+	});
+	expect(diff.statusCode).toBe(200);
+	const restored = await app.inject({
+		method: "POST",
+		url: `/projects/alpha/recovery-points/${pointId}/restore`,
+		headers,
+		payload: { projectId, sha256: made.sha256 },
+	});
+	expect(restored.statusCode).toBe(204);
+	const asidePointId = randomUUID();
+	const aside = join(homeDir, "projects", `.portikus-aside-${asidePointId}`);
+	await mkdir(join(aside, "src"), { recursive: true });
+	await writeFile(join(aside, "src", "private-name.txt"), "kept\n");
+	const deleted = await app.inject({
+		method: "DELETE",
+		url: `/recovery-asides/${randomUUID()}/${asidePointId}`,
+		headers,
+	});
+	expect(deleted.statusCode).toBe(204);
+
 	const text = JSON.stringify(logs.lines);
 	expect(text).toContain("recovery point created");
 	expect(text).toContain("recovery aside folder deleted");

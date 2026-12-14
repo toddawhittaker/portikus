@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_CHECKS_PER_PROJECT } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { buildServer } from "../server.js";
 
 /**
@@ -110,6 +110,9 @@ test("a frame over 1 MiB on the events socket closes it with 1009", async () => 
 });
 
 test("a broker line over 8 KiB is refused as too long", async () => {
+	// The server starts the broker without waiting for it; when this test
+	// runs first, the socket may not be there yet.
+	await vi.waitFor(() => access(brokerPath));
 	const socket = connect(brokerPath);
 	const reply = new Promise<string>((resolve) => {
 		let text = "";
