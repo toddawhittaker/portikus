@@ -14,7 +14,9 @@ import { QuietState } from "../../common/QuietState.js";
 import { formatBytes, WARN_AT } from "../../monitor/format.js";
 import { shortTime } from "../../text.js";
 import { AdminSection } from "../AdminSection.js";
+import { limitPhrase, type SiteLimits, siteLimits } from "../LimitsDialog.js";
 import { Notice } from "../Notice.js";
+import { usePlatformSettings } from "../queries.js";
 import { WorkspaceStateBadge } from "../WorkspaceStateBadge.js";
 import {
 	attentionOf,
@@ -43,6 +45,23 @@ function shapingText(cls: HealthShapingClass | null): string {
 	const used =
 		cls.usedMbit < 10 ? cls.usedMbit.toFixed(1) : String(Math.round(cls.usedMbit));
 	return `${used} of ${cls.rateMbit} Mbit/s`;
+}
+
+const LIMIT_NAMES = {
+	cpu: "CPUs",
+	memoryMiB: "memory",
+	processes: "processes",
+} as const;
+
+/** "2 CPUs · 4 GiB memory · 2,000 processes", from the Settings tab's Workspace limits. */
+function siteLimitsText(site: SiteLimits | null): string {
+	if (site === null) return "Could not read the settings";
+	return (["cpu", "memoryMiB", "processes"] as const)
+		.map((key) => {
+			const value = site[key];
+			return value === null ? `${LIMIT_NAMES[key]} not set` : limitPhrase(key, value);
+		})
+		.join(" · ");
 }
 
 /** The Health tab's intro under its heading. */
@@ -76,6 +95,7 @@ const COUNT_LABELS: Record<keyof HealthReport["last24h"], string> = {
 /** The Health tab of the admin page (SPEC.md §25.6). */
 export function HealthTab() {
 	const health = useHealth();
+	const settings = usePlatformSettings();
 
 	if (health.isError && !health.data) {
 		return (
@@ -110,6 +130,7 @@ export function HealthTab() {
 			{health.data ? (
 				<HealthView
 					report={health.data}
+					limits={{ pending: settings.isPending, site: siteLimits(settings.data) }}
 					now={Date.now()}
 					trends={<TrendsCard warnPercent={Math.round(WARN_AT * 100)} />}
 				/>
@@ -172,10 +193,13 @@ function GlanceCard({
  */
 export function HealthView({
 	report,
+	limits = { pending: false, site: null },
 	now,
 	trends,
 }: {
 	report: HealthReport;
+	/** The site's workspace limits from the Settings tab; null once they could not be read. */
+	limits?: { pending: boolean; site: SiteLimits | null };
 	now: number;
 	trends?: ReactNode;
 }) {
@@ -374,13 +398,15 @@ export function HealthView({
 								<dt>
 									<Term
 										label="Workspace limits"
-										help="The site values every workspace gets unless its panel on the Users tab sets its own."
+										help="What every workspace gets unless its panel on the Users tab sets its own: the Workspace limits on the Settings tab."
 									/>
 								</dt>
-								<dd>
-									CPU {host.profileLimits.cpu ?? "not set"}, memory{" "}
-									{host.profileLimits.memory ?? "not set"}, processes{" "}
-									{host.profileLimits.processes ?? "not set"}
+								<dd data-testid="health-workspace-limits">
+									{limits.pending ? (
+										<Skeleton width="14rem" />
+									) : (
+										siteLimitsText(limits.site)
+									)}
 								</dd>
 								<dt>Current image</dt>
 								<dd className="min-w-0 break-words" data-testid="health-image">
