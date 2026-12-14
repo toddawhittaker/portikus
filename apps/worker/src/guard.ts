@@ -12,6 +12,7 @@ import {
 	THROTTLE_LIFTED_TITLE,
 	type ThrottleHoldPlatform,
 	throttleHold,
+	type UsageSample,
 } from "@portikus/contracts";
 import {
 	type Database,
@@ -42,6 +43,25 @@ interface RunSample {
 	observed_at: Date;
 	cpu_usage_ns: string;
 	boot_marker: string | null;
+}
+
+/** A stored usage sample as the shared usage maths reads it (ADR 0089). */
+function usageSampleOf(row: {
+	observed_at: Date;
+	cpu_usage_ns: string;
+	boot_marker: string | null;
+	cpu_limit: number;
+	rx_bytes: string | null;
+	tx_bytes: string | null;
+}): UsageSample {
+	return {
+		observedAt: row.observed_at,
+		bootMarker: row.boot_marker,
+		cpuUsageNs: BigInt(row.cpu_usage_ns),
+		cpuLimit: row.cpu_limit,
+		rxBytes: row.rx_bytes === null ? null : BigInt(row.rx_bytes),
+		txBytes: row.tx_bytes === null ? null : BigInt(row.tx_bytes),
+	};
 }
 
 /** The shared restart test over the stored row shape. */
