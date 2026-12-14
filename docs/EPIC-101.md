@@ -1,4 +1,4 @@
-# Epic 101: network usage, network guard, split caps, traffic shaping, backup retention
+# Epic 101: network usage, network guard, split caps, site limits as settings, traffic shaping, backup retention
 
 Branch `epic/101-network-usage`, cut from main 3a46a9a4b. Migration 0094, ADR 0089.
 Closes #3066, #3067, #3068, #3069, #3070, #3071. Deleted by the fold task.
@@ -7,8 +7,10 @@ Closes #3066, #3067, #3068, #3069, #3070, #3071. Deleted by the fold task.
 
 - **Split caps (#3068).** `networkMbit` becomes `networkUpMbit` and `networkDownMbit`
   everywhere (contracts, `limits_config`, controller, Limits dialog, Monitor). Migration 0094
-  turns an existing single override into the same value both ways. Site defaults: 10 Mbit/s up,
-  200 Mbit/s down (Ansible).
+  turns an existing single override into the same value both ways. Site defaults are Settings
+  values (Todd, 2026-12-13), 10 Mbit/s up and 200 Mbit/s down, edited on the Settings tab; the
+  worker's limits sync writes the site value to every running workspace with no cap of its own,
+  and the Ansible profile value is only the starting default.
 - **Usage columns (#3066).** The guard's one-minute samples gain `rx_bytes` and `tx_bytes` from
   Incus. One pure function in `packages/contracts/src/usage-window.ts` gives CPU % and Mbit/s up
   and down over 1, 5 or 15 minutes, counting only the latest run and marking a window a restart
@@ -34,6 +36,15 @@ Closes #3066, #3067, #3068, #3069, #3070, #3071. Deleted by the fold task.
   once more. The number of sets kept becomes a `portikus setup` answer, written to an environment
   file both backup services read, and shown read-only on the Backups tab.
 
+- **Site limits as settings (Todd, 2026-12-13).** Seven site defaults move from Ansible to
+  columns on the `settings` row, edited in a new "Workspace limits" section of the Settings tab:
+  CPU (2), memory (4 GiB), processes (2000), upload (10 Mbit/s), download (200 Mbit/s), home
+  volume size (25 GiB) and Docker volume size (20 GiB). The limits sync applies the effective
+  value (the workspace's override, else the setting) for CPU, memory, processes and both network
+  directions to every running workspace; the Ansible profile values remain only as the starting
+  values an instance has before its first sync. Home and Docker sizes are read when a workspace is
+  created; existing volumes keep their size. Root disk size and disk speed stay in Ansible.
+
 ## Tasks
 
 "After" names the task PRs that must merge first. Machines: L = linux-dev (holds the rehearsal
@@ -41,13 +52,13 @@ VM), D = Todd-Desktop-2, P = pve1-dev.
 
 | Task | Agent, model | Machine | Files it may touch | Closes | After |
 |---|---|---|---|---|---|
-| T1 Foundation and split caps | builder, Opus medium | L | contracts (admin, controller, workspace, guard, health, new usage-window); migration 0094, migrations index, db schema; controller instance-usage, host, fakes; worker limits and guard (rename, rx/tx in samples); api workspace-view, workspace-summary, admin-workspaces limits route; web LimitsDialog, ResourcesSection, MonitorPane, FilesPane, WorkspacePage, users AccountRow and test-rows, test-utils; e2e/bandwidth-limit.spec.ts; SPEC.md 18.3, 19.4, 20.1, 23.6, 26; ADR 0089 | #3068 (app) | none |
+| T1 Foundation, split caps, site limits | builder, Opus medium | L | contracts (with the site-limit settings fields) (admin, controller, workspace, guard, health, new usage-window); migration 0094, migrations index, db schema; controller instance-usage, host, fakes; worker limits (effective values from settings, split caps) and guard (rx/tx in samples); where home and Docker sizes are chosen at creation; api workspace-view, workspace-summary, admin-workspaces limits route; web LimitsDialog, ResourcesSection, MonitorPane, FilesPane, WorkspacePage, users AccountRow and test-rows, test-utils; e2e/bandwidth-limit.spec.ts; SPEC.md 18.3, 19.4, 20.1, 23.6, 26; ADR 0089 | #3068 (app) | none |
 | T2 Storage figures | infra, Opus medium | L, VM | infra/ansible/roles/lvm/**; new controller volume-use.ts; worker health.ts (strip `volumes`) | | T1 |
-| T3a Network guard back end | builder, Opus medium | D | new worker network-guard.ts; worker guard, limits, lifecycle; api admin-workspaces (lift), admin (settings), workspace-view | #3067 | T1 |
-| T3b Network guard UI | ui-designer, Sonnet high | D | web admin settings (NumberSections, numberSettings, GuardPreview), guardFields, markers, WorkspaceDetail, workspace-detail GuardSection and shared, WorkspacePage, test-utils; new e2e/network-guard.spec.ts | #3067 | T1 |
+| T3a Network guard back end | builder, Opus medium | D | new worker network-guard.ts; worker guard, limits, lifecycle; api admin-workspaces (lift), admin (guard and site-limit settings), workspace-view | #3067 | T1 |
+| T3b Network guard and site-limits UI | ui-designer, Sonnet high | D | web admin settings (NumberSections, numberSettings, GuardPreview, new Workspace limits section), guardFields, markers, WorkspaceDetail, workspace-detail GuardSection and shared, WorkspacePage, test-utils; new e2e/network-guard.spec.ts | #3067 | T1 |
 | T4a Users usage API | builder, Sonnet high | P | api admin users, users-query; new usage-columns.ts | #3066 | T1 |
 | T4b Users usage UI | ui-designer, Sonnet high | P | apps/web/src/admin/users/**; new e2e/users-usage.spec.ts | #3066 | T1 |
-| T5 Shaping and per-direction infra | infra, Opus medium | L, VM | infra/ansible/roles/firewall/**, site.yml, roles/portikus_workspace_profile/**, packaging/site/write-settings and its tests and templates, infra/tests/bandwidth.sh, new infra/tests/shaping.sh | #3068 (infra), #3069 | T1 |
+| T5 Shaping and per-direction infra | infra, Opus medium | L, VM | infra/ansible/roles/firewall/**, site.yml, roles/portikus_workspace_profile/** (also drops the Ansible home and Docker size variables T1 stops reading), packaging/site/write-settings and its tests and templates, infra/tests/bandwidth.sh, new infra/tests/shaping.sh | #3068 (infra), #3069 | T1 |
 | T6 Health tab wiring | builder, Sonnet high | P | new controller shaping-status.ts; controller host.ts (wire `volumes` and `shaping`); web admin health HostCharts, HealthTab | #3069 | T1, T2 |
 | T8 Backup retention | infra, Opus medium | L | infra/host/backup.sh, backup-channel.sh, portikus-backup-lib.sh; packaging/systemd/portikus-backup*.service; packaging/site/write-settings and its tests; infra/tests/backup-*.sh; api admin-backups route; web admin/backups/**; SPEC.md backup section | #3070, #3071 | T1, T5 |
 | T7 Guides and Help | builder, Sonnet high | L | docs ADMIN-GUIDE, STUDENT-GUIDE, INSTALL (with the backup share pattern: `RequiresMountsFor=`, immutable empty mount point), OPERATIONS, CAPACITY; apps/web/src/help/content/** | | all above |
@@ -82,6 +93,8 @@ window, a backup run that prunes to make room, then the full smoke with the Dex 
 | Throttled rates (#3067) | 2 Mbit/s up, 10 Mbit/s down. |
 | Hold across restarts, per-workspace overrides (#3067) | Neither; the throttle drops at stop. |
 | Who is told (#3067) | The owner, and every administrator once per throttle, without the student's name. |
+| Site caps (#3068) | Settings values on the Settings tab, applied by the limits sync (Todd). |
+| Other site limits | CPU, memory, processes, home and Docker sizes are Settings values too (Todd); root disk size and disk speed stay in Ansible. Migration defaults equal today's `site.yml` values. |
 | Old single overrides (#3068) | Become the same value both ways in migration 0094. |
 | Previews under the upload cap (#3068) | Accepted and documented. |
 | Squid traffic (#3069) | Marked by its user `portikus-wsproxy`, so it counts against the budget. |
