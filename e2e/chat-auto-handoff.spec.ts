@@ -315,6 +315,11 @@ for (const colorScheme of ["dark", "light"] as const) {
 		const { id, view } = await awayAndNoted(page, context);
 		await post(id, "context", figures(70, 3600));
 		await post(id, "auto-handoff/note", { markdown: CHANGED });
+		// A send before the page has the cold figures goes straight to the chat.
+		await expect(view.getByTestId("composer-restart")).toHaveAttribute(
+			"data-state",
+			"now",
+		);
 		await sendMessage(view, "Now write the parser tests");
 		await view
 			.getByRole("button", { name: "Send in a fresh chat from the saved note" })
@@ -347,6 +352,11 @@ test("a fresh start from the cold-send choice that fails puts the message back a
 	const { id, view } = await awayAndNoted(page, context);
 	await post(id, "context", figures(70, 3600));
 	await post(id, "handoff-fail");
+	// A send before the page has the cold figures goes straight to the chat.
+	await expect(view.getByTestId("composer-restart")).toHaveAttribute(
+		"data-state",
+		"now",
+	);
 	await sendMessage(view, "Do not lose me");
 	await view
 		.getByRole("button", { name: "Send in a fresh chat from the saved note" })
