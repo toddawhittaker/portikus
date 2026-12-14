@@ -178,9 +178,8 @@ export function openTerminalSocket(
 		};
 
 		next.onclose = (event: CloseEvent) => {
-			// A stopped socket's close comes late, after any socket that replaced it opened.
-			if (stopped) return;
 			events.onClose();
+			if (stopped) return;
 			if (event.code === CloseCode.SESSION_ENDED) {
 				halt();
 				sessionEnded();
@@ -223,6 +222,8 @@ export function openTerminalSocket(
 		stop() {
 			halt();
 			if (retry !== undefined) clearTimeout(retry);
+			// A browser delivers this close late, after a pane's next socket may have opened.
+			if (socket) socket.onclose = null;
 			socket?.close();
 		},
 	};
