@@ -136,9 +136,13 @@ function harness(opts: {
 			}
 		},
 		/** One minute that ends in a reboot from inside: the counters start again from it. */
-		async rebootStep() {
-			rx = perMinute(down(minute));
-			tx = perMinute(up(minute));
+		/**
+		 * One minute that ends in a reboot from inside: the counters start again
+		 * from it, holding the last `secondsSinceBoot` of the minute's traffic.
+		 */
+		async rebootStep(secondsSinceBoot = 60) {
+			rx = (perMinute(down(minute)) * secondsSinceBoot) / 60;
+			tx = (perMinute(up(minute)) * secondsSinceBoot) / 60;
 			minute++;
 			boot++;
 			bootMinute = minute;
@@ -355,9 +359,10 @@ test.skipIf(skip)(
 			await h.steps(13);
 			await h.rebootStep();
 		}
-		expect(await throttleOf(ws.id)).toMatchObject({
-			up: { averageMbit: 8, thresholdMbit: 5, rateMbit: 2 },
-		});
+		// The reboot's minute also counts its stretch at the cap, so a little above 8.
+		const up = (await throttleOf(ws.id))?.up;
+		expect(up).toMatchObject({ thresholdMbit: 5, rateMbit: 2 });
+		expect(up?.averageMbit).toBeGreaterThanOrEqual(8);
 	},
 );
 
@@ -508,5 +513,21 @@ test.skipIf(skip)(
 			clearGuardAtStop(tdb.db.withPlugin(failAudits), ws.id),
 		).rejects.toThrow("audit insert failed");
 		expect(await throttleOf(ws.id)).not.toBeNull();
+	},
+);
+
+// SPEC.md section 19.4, as the CPU guard: the stretch before a reboot counts at the cap in force.
+test.skipIf(skip)(
+	"rebooting every 12 seconds at 8 Mbit/s under a 10 Mbit/s cap still trips",
+	async () => {
+		const ws = await insertWorkspace();
+		const h = harness({ instance: ws.instance, up: () => 8 });
+		await h.tick();
+		// Each sample sees only the 12 s since the latest reboot.
+		for (let i = 0; i < 15; i++) await h.rebootStep(12);
+		expect((await throttleOf(ws.id))?.up).toMatchObject({
+			thresholdMbit: 5,
+			rateMbit: 2,
+		});
 	},
 );

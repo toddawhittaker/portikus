@@ -13,7 +13,7 @@ import {
 } from "@portikus/db";
 import type { Logger } from "@portikus/observability";
 import { type Kysely, type Selectable, sql } from "kysely";
-import { networkOverWindow, usageSampleOf } from "./usage-sum.js";
+import { type NetworkCaps, networkOverWindow, usageSampleOf } from "./usage-sum.js";
 
 /** The `settings` columns the network guard reads (SPEC.md section 19.4). */
 export const NETWORK_GUARD_COLUMNS = [
@@ -89,17 +89,22 @@ function trippedAt(throttle: NetworkThrottle, direction: Direction): string {
 export async function judgeNetwork(
 	db: Kysely<Database>,
 	logger: Logger,
-	workspace: { id: string; network_throttle: NetworkThrottle | null },
+	workspace: {
+		id: string;
+		network_throttle: NetworkThrottle | null;
+		/** The caps in force on the instance, the throttle included. */
+		caps: NetworkCaps;
+	},
 	settings: NetworkGuardSettings,
 	at: Date,
 ): Promise<void> {
+	const { id, caps } = workspace;
 	const throttle = workspace.network_throttle;
-	if (throttle)
-		await judgeNetworkLift(db, logger, workspace.id, throttle, settings, at);
+	if (throttle) await judgeNetworkLift(db, logger, id, caps, throttle, settings, at);
 	if (settings.network_guard_enabled) {
 		const free = DIRECTIONS.filter((d) => !throttle?.[d]);
 		if (free.length > 0)
-			await judgeNetworkTrip(db, logger, workspace.id, free, settings, at);
+			await judgeNetworkTrip(db, logger, id, caps, free, settings, at);
 	}
 }
 
@@ -162,6 +167,7 @@ async function lastLiftAt(
 async function windowAverage(
 	db: Kysely<Database>,
 	id: string,
+	caps: NetworkCaps,
 	direction: Direction,
 	minutes: number,
 	at: Date,
@@ -174,6 +180,7 @@ async function windowAverage(
 		await loadSamples(db, id, since, minutes, at),
 		at,
 		minutes,
+		caps,
 	);
 	if (!window) return null;
 	return direction === "up" ? window.upMbit : window.downMbit;
@@ -183,6 +190,7 @@ async function judgeNetworkTrip(
 	db: Kysely<Database>,
 	logger: Logger,
 	id: string,
+	caps: NetworkCaps,
 	free: readonly Direction[],
 	settings: NetworkGuardSettings,
 	at: Date,
@@ -198,7 +206,7 @@ async function judgeNetworkTrip(
 			direction === "up"
 				? settings.network_throttle_up_mbit
 				: settings.network_throttle_down_mbit;
-		const average = await windowAverage(db, id, direction, windowMinutes, at);
+		const average = await windowAverage(db, id, caps, direction, windowMinutes, at);
 		if (average === null || !(average > thresholdMbit)) continue;
 		tripping[direction] = {
 			at: at.toISOString(),
@@ -280,6 +288,7 @@ async function judgeNetworkLift(
 	db: Kysely<Database>,
 	logger: Logger,
 	id: string,
+	caps: NetworkCaps,
 	throttle: NetworkThrottle,
 	settings: NetworkGuardSettings,
 	at: Date,
@@ -295,6 +304,7 @@ async function judgeNetworkLift(
 			await loadSamples(db, id, since, minutes, at),
 			at,
 			minutes,
+			caps,
 		);
 		if (!window) continue;
 		const average = direction === "up" ? window.upMbit : window.downMbit;
