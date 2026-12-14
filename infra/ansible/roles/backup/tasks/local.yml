@@ -55,6 +55,29 @@
     - /var/backups/portikus
     - /var/backups/portikus/local
 
+# A typo must not keep no sets, or more than the status report can carry.
+- name: Require a whole number of backup sets from 1 to 999
+  ansible.builtin.assert:
+    that:
+      - (portikus_backup_keep | string | trim) is match('^[1-9][0-9]{0,2}$')
+    fail_msg: >-
+      portikus_backup_keep is {{ portikus_backup_keep }}, but it must be a
+      whole number from 1 to 999.  Nothing was changed.
+    quiet: true
+
+# Both backup units read it.  Its name is not PORTIKUS_BACKUP_KEEP, which a
+# unit's own Environment= would lose to, so an older drop-in that sets that
+# still wins (SPEC.md section 24.9).
+- name: Write the number of backup sets kept
+  ansible.builtin.copy:
+    content: |
+      # Managed by portikus setup (backup role); change it with sudo dpkg-reconfigure portikus.
+      PORTIKUS_SETUP_BACKUP_KEEP={{ portikus_backup_keep | int }}
+    dest: /etc/portikus/backup.env
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Enable the nightly backup, the admin page's channel and the key socket
   ansible.builtin.systemd_service:
     name: "{{ item }}"

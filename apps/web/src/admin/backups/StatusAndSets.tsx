@@ -106,6 +106,14 @@ export function StatusPart({
 							? `Installed on ${local ? "this server" : "the host"}`
 							: `Not installed on ${local ? "this server" : "the host"}, so workspaces cannot be restored`}
 					</dd>
+					{host.floor?.keep !== undefined ? (
+						<>
+							<dt className="pk-muted">Sets kept</dt>
+							<dd className="m-0" data-testid="backups-keep">
+								<KeptText keep={host.floor.keep} local={local} />
+							</dd>
+						</>
+					) : null}
 					{host.offsite ? (
 						<>
 							<dt className="pk-muted flex items-center gap-1">
@@ -127,6 +135,20 @@ export function StatusPart({
 				</dl>
 			</div>
 		</FocusCatchGroup>
+	);
+}
+
+/** Read-only: the number of sets kept is a setup answer, never set from the web (SPEC.md §24.9). */
+function KeptText({ keep, local }: { keep: number; local: boolean }) {
+	const sets =
+		keep === 1 ? "The newest complete set" : `The newest ${keep} complete sets`;
+	if (!local) return <>{sets}, as set on the backup host.</>;
+	return (
+		<>
+			{sets}. To change it, run{" "}
+			<code className="pk-mono-body">sudo dpkg-reconfigure portikus</code> on this
+			server.
+		</>
 	);
 }
 

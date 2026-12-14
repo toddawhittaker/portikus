@@ -21,7 +21,10 @@
 #     reports;
 #   - backup.sh --local's retention gives a set credit only when its MAC
 #     verifies with the server's key or a replaced one, its MANIFEST names
-#     its folder and lists no failed volume, and every payload is there.
+#     its folder and lists no failed volume, and every payload is there;
+#   - a run short of space, at the start or at its byte budget, removes the
+#     sets retention could remove anyway, incomplete ones first, and tries
+#     once more; it removes nothing when the floor protects every set.
 #
 # Usage: ./infra/tests/backup-local-test.sh
 # shellcheck disable=SC2154  # pass and fail come from lib.sh
@@ -111,9 +114,14 @@ cat >"${work}/bin/dpkg-query" <<'EOF'
 #!/usr/bin/env bash
 printf '0.1.700'
 EOF
+# With FAKE_CAPACITY, a folder of that size: what the sets do not use is free.
 cat >"${work}/bin/df" <<'EOF'
 #!/usr/bin/env bash
-printf 'Avail\n%s\n' 107374182400
+if [ -n "${FAKE_CAPACITY:-}" ]; then
+  printf 'Avail\n%s\n' $((FAKE_CAPACITY - $(du -sb "$FAKE_QUOTA_DIR" | cut -f1)))
+else
+  printf 'Avail\n%s\n' 107374182400
+fi
 EOF
 # The local portikus command: pull prints the waiting request once, report keeps the document.
 cat >"${work}/bin/portikus" <<'EOF'
@@ -729,6 +737,66 @@ age-keygen -y "$key" >"${keydir}/recipients.txt"
 local_retention
 expect "replaced_key_sets_keep_credit: sets signed by a kept replaced key stay in the floor beside the new key's set" \
   "[ $? = 0 ] && [ -d '${sets}/${v2}' ] && [ -d '${sets}/${v1}' ] && [ \"\$(find '$sets' -mindepth 1 -maxdepth 1 -type d | wc -l)\" = 3 ]"
+
+echo "--- a run short of space makes room (SPEC.md section 21) ---"
+# Sets of about 2 MiB, so the run's own overheads stay small beside them.
+mkdir -p "${work}/bigtree/backup/volume"
+head -c 2M /dev/urandom >"${work}/bigtree/backup/volume/noise"
+tar -czf "${work}/home.tar.gz" -C "${work}/bigtree" backup
+rm -rf "$sets"
+mkdir -p "$sets"
+FAKE_ROOT=1 run_backup --local
+made=$(find "$sets" -mindepth 1 -maxdepth 1 -type d -name '20*' -printf '%f\n' | head -1)
+rm -rf "${work}/keep-set"
+mv "${sets}/${made}" "${work}/keep-set"
+size=$(du -sb "${work}/keep-set" | cut -f1)
+# short_run SPARE -- a local backup into a folder with SPARE bytes free
+# beyond the sets already in it; sets older than 7 days, past the newest
+# complete one, are retention's to remove.
+short_run() {
+  local cap=$(( $(du -sb "$backups" | cut -f1) + $1 ))
+  FAKE_ROOT=1 FAKE_CAPACITY=$cap FAKE_QUOTA_DIR="$backups" PORTIKUS_BACKUP_MIN_FREE_MB=0 \
+    PORTIKUS_BACKUP_MIN_AGE_DAYS=7 PORTIKUS_BACKUP_KEEP_COMPLETE=1 PORTIKUS_BACKUP_KEEP=14 run_backup --local
+}
+count_sets() { find "$sets" -mindepth 1 -maxdepth 1 -type d -name '20*' | wc -l; }
+fresh() { rm -rf "$sets"; mkdir -p "$sets"; for st in "$@"; do clone "$st"; done; }
+
+o1=$(ago 20) o2=$(ago 15) n1=$(ago 1)
+fresh "$o1" "$o2" "$n1"
+short_run $((size / 2))
+expect "space_pruned_at_start: a full folder with old sets makes room and the run succeeds" \
+  "[ $? = 0 ] && [ \"\$(count_sets)\" = 3 ] && [ -d '${sets}/${o2}' ] && [ -d '${sets}/${n1}' ]"
+expect "...removing only the oldest set, which retention could remove anyway" "[ ! -e '${sets}/${o1}' ]"
+expect "...and it logs the set and says so in the run's result" \
+  "grep -q 'short of space: removing old set ${o1}' '${work}/out' && grep -q 'made room by removing 1 old set' '${work}/out'"
+
+y1=$(ago 3) y2=$(ago 2)
+fresh "$o1" "$y1" "$y2" "$n1"
+echo "${INST}-home" >"${sets}/${y1}/FAILED"
+echo "${INST}-home" >"${sets}/${y2}/FAILED"
+echo "${INST}-home" >"${sets}/${n1}/FAILED"
+# shellcheck disable=SC2034  # read by the check expect evaluates
+before=$(find "$sets" ! -name .lock | sort)
+short_run $((size / 2))
+expect "space_floor_protects: when the floor protects every set, the run still fails" \
+  "[ $? != 0 ] && grep -q 'FAIL: refused by the host: not enough free space' '${work}/out'"
+expect "...and removes nothing" "[ \"\$(find '$sets' ! -name .lock | sort)\" = \"\$before\" ]"
+
+fresh "$o1" "$o2" "$n1"
+echo "${INST}-home" >"${sets}/${o2}/FAILED"
+short_run $((size / 2))
+expect "space_incomplete_first: an incomplete set goes before an older complete one" \
+  "[ $? = 0 ] && [ ! -e '${sets}/${o2}' ] && [ -d '${sets}/${o1}' ]"
+
+# The newest set is small, so the run starts, then passes its byte budget.
+n2=$(ago 2)
+fresh "$o1" "$o2" "$n2" "$n1"
+rm -f "${sets}/${n1}/${INST}-home.age"
+short_run $((size / 2))
+expect "space_pruned_at_budget: a run stopped at its byte budget makes room and tries once more" \
+  "[ $? = 0 ] && grep -q 'passed its byte budget' '${work}/out' && grep -q 'trying once more' '${work}/out'"
+expect "...removing the oldest set retention could remove" \
+  "[ ! -e '${sets}/${o1}' ] && [ -d '${sets}/${o2}' ] && [ -d '${sets}/${n2}' ] && [ \"\$(count_sets)\" = 4 ]"
 
 echo ""
 echo "--- backup local: ${pass} passed, ${fail} failed ---"

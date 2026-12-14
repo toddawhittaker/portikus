@@ -120,6 +120,9 @@
     # The size in GiB of the caches' own filesystem, a file on the main
     # disk.  A new size remakes it empty (docs/SPEC.md section 21.12).
     portikus_registry_cache_gib: 20
+    # How many complete backup sets the nightly run keeps on a server that
+    # backs itself up (SPEC.md section 24.9), from 1 to 999.
+    portikus_backup_keep: 14
     # The worker's listener for the caches' notifications, on 127.0.0.1.
     portikus_registry_events_port: 8792
 

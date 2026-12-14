@@ -6554,16 +6554,37 @@ restored from the admin Backups tab (section 20.1).
   guard count the same sets the host does.
   With no key to check sets with, the channel refuses every delete. `backup.sh`'s own
   retention keeps the newest 14 complete sets, never fewer than the newest
-  3, and removes no set younger than 14 days. Each report carries the channel's keep count and which sets were
-  requested, so the Backups tab can mark the sets it keeps; that copy is
-  advisory, and the host still refuses such a delete (ADR 0039). It
+  3, and removes no set younger than 14 days. On a server that backs itself
+  up, the number kept is a `portikus setup` answer, `backup_keep` (1 to 999,
+  default 14, `portikus_backup_keep` in portikus.yaml), so it survives
+  upgrades; `sudo dpkg-reconfigure portikus` asks it, or a hand edit of
+  portikus.yaml followed by `sudo portikus setup` changes it. Setup writes it to `/etc/portikus/backup.env` (root, 0644, that
+  value alone, as `PORTIKUS_SETUP_BACKUP_KEEP`), which both
+  `portikus-backup.service` and `portikus-backup-channel.service` read with
+  `EnvironmentFile=-`. A unit's own `PORTIKUS_BACKUP_KEEP`, as an older
+  systemd drop-in sets, still wins over it. It is never set from the web:
+  it drives a root script, and a web-editable value would be a new path from
+  the API into root. Each report carries the channel's keep count, the
+  number of sets kept, and which sets were requested, so the Backups tab can
+  mark the sets it keeps and show the number kept read-only, with where to
+  change it; that copy is advisory, and the host still refuses such a
+  delete (ADR 0039). It
   refuses a requested backup within 60 minutes of the last one, and once 3
   requested runs started within the minimum age, counted from the
   channel's own log in its state directory rather than from surviving
   sets, so deleting requested sets does not free the cap. Every run needs
   free space of at least the newest complete set plus a fifth, and at
   least 1 GiB, and then has a byte budget of the free space less that
-  floor; passing it stops the run and keeps nothing. Only the home and
+  floor; passing it stops the run and keeps nothing. A nightly run short of
+  space, refused at the start or stopped at its byte budget, first removes
+  this VM's sets that retention could remove anyway: incomplete sets first,
+  then the oldest complete ones, never a set younger than 14 days nor one of
+  the newest 3 complete sets. It removes only as many as free the space
+  needed (at the start, the floor above; at the budget, twice the budget it
+  had), and none when all of them would not be enough. It logs each set it
+  removes, says so in the run's result, and then tries once more; with
+  nothing to remove it fails as before. The channel still refuses a
+  requested backup that lacks the room, without removing anything. Only the home and
   recovery volumes of instances the VM listed are fetched. The per-file
   index, path lengths, entry counts and every answer from the VM are
   capped. One host-wide lock covers a run; the units have a 12-hour start

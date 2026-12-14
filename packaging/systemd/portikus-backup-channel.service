@@ -10,6 +10,8 @@ After=postgresql.service incus.service
 [Service]
 Type=oneshot
 Environment=PORTIKUS_BACKUP_DIR=/var/backups/portikus
+# The number of sets kept, from portikus setup (SPEC.md section 24.9).
+EnvironmentFile=-/etc/portikus/backup.env
 Environment=PORTIKUS_BACKUP_NIGHTLY=portikus-backup
 StateDirectory=portikus-backup-channel
 StateDirectoryMode=0700
