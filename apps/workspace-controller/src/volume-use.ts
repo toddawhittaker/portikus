@@ -6,13 +6,13 @@ import {
 } from "@portikus/contracts";
 
 /** Written every minute by the lvm role's root timer (ADR 0034). */
-export const THIN_VOLUMES_STATUS_PATH = "/run/portikus-thin-volumes.json";
+const THIN_VOLUMES_STATUS_PATH = "/run/portikus-thin-volumes.json";
 
 /**
  * A root timer's status file older than this is ignored, since its timer has
  * stopped. The thin-pool and thin-volume files share one timer.
  */
-export const ROOT_STATUS_MAX_AGE_MS = 5 * 60_000;
+const ROOT_STATUS_MAX_AGE_MS = 5 * 60_000;
 
 /** Incus's LVM driver doubles each hyphen in a project or volume name. */
 const fromLvName = (name: string) => name.replaceAll("--", "-");
