@@ -202,6 +202,9 @@
       [Service]
       Type=oneshot
       ExecStart=/usr/local/sbin/portikus-thinpool-status
+      # Under the timer's minute, so a hung lvs or thin_ls is killed, which
+      # releases the metadata snapshot, before the next run is due.
+      TimeoutStartSec=50s
     owner: root
     group: root
     mode: "0644"
