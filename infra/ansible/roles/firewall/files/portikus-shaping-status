@@ -5,11 +5,29 @@
 # null when the class is off.  Counts only, never an address.
 set -euo pipefail
 
+# The paths can be moved for the role's test; systemd sets none of them.
+env_file=${PORTIKUS_SHAPING_ENV:-/etc/portikus/shaping.env}
+out=${PORTIKUS_SHAPING_STATUS:-/run/portikus-shaping.json}
+rebuild=${PORTIKUS_SHAPING_REBUILD:-/usr/local/sbin/portikus-traffic-shaping}
 # shellcheck source=/dev/null
-. /etc/portikus/shaping.env
-out=/run/portikus-shaping.json
+. "$env_file"
 
-stats=$(tc -s -j qdisc show dev "$UPLINK" 2>/dev/null) || stats='[]'
+read_stats() { stats=$(tc -s -j qdisc show dev "$UPLINK" 2>/dev/null) || stats='[]'; }
+# missing RATE HANDLE -- whether a configured class has no queue.
+missing() {
+  [ -n "$1" ] && [ "$(jq --arg handle "$2:" '[.[] | select(.handle == $handle)] | length' <<<"$stats")" = 0 ]
+}
+
+read_stats
+# Re-creating the uplink (a netplan apply, a link flap) wipes its qdiscs,
+# and the shaping unit, a oneshot, never runs again; without this the tree
+# would stay gone and read as off.  So a configured class with no queue
+# rebuilds the whole tree once, and the classes are read again.
+if missing "$TUNNEL_MBIT" 10 || missing "$WORKSPACE_MBIT" 20; then
+  echo "a configured shaping class was missing from ${UPLINK}; rebuilding the tree" >&2
+  "$rebuild" || echo "rebuilding the shaping tree failed" >&2
+  read_stats
+fi
 
 # class RATE HANDLE -- the class as JSON, or null when off or not set up.
 class() {
@@ -22,7 +40,7 @@ class() {
      | if $q == null then null else {rateMbit: $rate, sentBytes: $q.bytes, drops: $q.drops} end' <<<"$stats"
 }
 
-tmp=$(mktemp /run/.portikus-shaping.XXXXXX)
+tmp=$(mktemp "$(dirname "$out")/.portikus-shaping.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 jq -n --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --argjson tunnel "$(class "$TUNNEL_MBIT" 10)" \

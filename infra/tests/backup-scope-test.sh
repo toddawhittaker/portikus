@@ -1162,5 +1162,75 @@ else
 fi
 
 echo ""
+echo "--- restore.sh recreates instances row by row ---"
+# Step 6 runs on the VM as a script on standard input; it is taken out of
+# restore.sh and run here against fake runuser, incus and curl.
+r6="${work}/step6"
+mkdir -p "${r6}/bin"
+# shellcheck disable=SC2016  # the line is matched as written, unexpanded
+awk -v start='vm_in "sudo bash -s -- '\''${INSTANCE_PATTERN}'\''" <<'\''EOF'\''' \
+  '$0 == start { on = 1; next } on && /^EOF$/ { exit } on' "${repo}/infra/host/restore.sh" >"${r6}/script"
+expect "the instance step is found in restore.sh" "grep -q 'recreated' '${r6}/script'"
+cat >"${r6}/bin/runuser" <<'EOF'
+#!/bin/bash
+case "$*" in
+  *"FROM settings"*) echo 20 ;;
+  *"FROM workspaces"*) cat "$FAKE_DIR/rows" ;;
+esac
+EOF
+cat >"${r6}/bin/incus" <<'EOF'
+#!/bin/bash
+case "$1 $2 $3" in
+  "storage volume get") grep -m1 "^$5 " "$FAKE_DIR/sizes" | cut -d' ' -f2 | grep . ;;
+  *) exit 1 ;;
+esac
+EOF
+cat >"${r6}/bin/curl" <<'EOF'
+#!/bin/bash
+while [ $# -gt 0 ]; do [ "$1" = -d ] && echo "$2" >>"$FAKE_DIR/created"; shift; done
+EOF
+cat >"${r6}/bin/cat" <<'EOF'
+#!/bin/bash
+[ "$*" = /etc/portikus/controller.token ] && { echo token; exit 0; }
+exec /bin/cat "$@"
+EOF
+cat >"${r6}/bin/grep" <<'EOF'
+#!/bin/bash
+[ "${!#}" = /etc/portikus/worker.env ] && { echo WORKSPACE_RECOVERY_SIZE_GIB=5; exit 0; }
+exec /usr/bin/grep "$@"
+EOF
+chmod +x "${r6}/bin/"*
+w() { printf 'ws-%024x' "$1"; }
+INSTANCE_PATTERN_TEST='^ws-[0-9a-f]{24}$'
+id() { printf '00000000-0000-4000-8000-%012x' "$1"; }
+# Row 1 has every size; rows 2 to 4 have none (made before sizes were
+# recorded); row 5 has only some.  Row 3's home volume is missing, so it has
+# no usable size; the rows after it must still be recreated.
+{
+  echo "$(id 1)|$(w 1)|30|15|6"
+  echo "$(id 2)|$(w 2)|||"
+  echo "$(id 3)|$(w 3)|||"
+  echo "$(id 4)|$(w 4)|||"
+  echo "$(id 5)|$(w 5)||12|"
+} >"${r6}/rows"
+printf '%s\n' "$(w 2)-home 40GiB" "$(w 4)-home 26843545600" "$(w 5)-home 25GiB" >"${r6}/sizes"
+FAKE_DIR="$r6" PATH="${r6}/bin:${PATH}" bash "${r6}/script" "$INSTANCE_PATTERN_TEST" >"${r6}/out" 2>&1
+r6_status=$?
+expect "the instance step finishes despite a row with no usable size" "[ $r6_status = 0 ]"
+expect "a row with every size is recreated with them" \
+  "grep -qxF '{\"name\":\"$(w 1)\",\"homeGiB\":30,\"dockerGiB\":15,\"recoveryGiB\":6}' '${r6}/created'"
+expect "a row without sizes takes its home volume's own size, the Docker setting and the recovery default" \
+  "grep -qxF '{\"name\":\"$(w 2)\",\"homeGiB\":40,\"dockerGiB\":20,\"recoveryGiB\":5}' '${r6}/created'"
+expect "a row with no home volume is not sent to the controller" "! grep -qF '$(w 3)' '${r6}/created'"
+expect "and is skipped with a line naming its workspace id" \
+  "grep -qE '^skipped workspace $(id 3): .*home' '${r6}/out'"
+expect "the rows after it are still recreated" \
+  "grep -qxF '{\"name\":\"$(w 4)\",\"homeGiB\":25,\"dockerGiB\":20,\"recoveryGiB\":5}' '${r6}/created'"
+expect "a row with some sizes keeps each in its own place" \
+  "grep -qxF '{\"name\":\"$(w 5)\",\"homeGiB\":25,\"dockerGiB\":12,\"recoveryGiB\":5}' '${r6}/created'"
+expect "the result counts what was recreated and skipped" "grep -qx 'recreated 4 instances, skipped 1' '${r6}/out'"
+expect "no request was malformed" "! grep -qE ':,|:}' '${r6}/created'"
+
+echo ""
 echo "--- backup scope: ${pass} passed, ${fail} failed ---"
 [ "$fail" -eq 0 ]
