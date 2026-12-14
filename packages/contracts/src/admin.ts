@@ -407,6 +407,14 @@ export const AuditPage = z.object({
 });
 export type AuditPage = z.infer<typeof AuditPage>;
 
+/** One traffic-shaping class as the Health tab shows it (SPEC.md §23.6). */
+export const HealthShapingClass = z.object({
+	rateMbit: z.number().int().positive(),
+	/** Mbit/s sent between the two newest samples; null when they cannot be compared. */
+	usedMbit: z.number().nonnegative().nullable(),
+});
+export type HealthShapingClass = z.infer<typeof HealthShapingClass>;
+
 /** Body of `GET /admin/health` (SPEC.md §25.6). */
 export const HealthReport = z.object({
 	/** When the newest sample was taken; null when there is none. */
@@ -437,6 +445,14 @@ export const HealthReport = z.object({
 			image: AliasImage,
 		})
 		.nullable(),
+	/** The upload shaping classes, a class null when it is off; null when the host reports none. */
+	shaping: z
+		.object({
+			workspaces: HealthShapingClass.nullable(),
+			tunnel: HealthShapingClass.nullable(),
+		})
+		.nullable()
+		.default(null),
 	workspacesByState: z.record(z.string(), z.number().int().nonnegative()),
 	agents: z.object({
 		answering: z.number().int().nonnegative(),

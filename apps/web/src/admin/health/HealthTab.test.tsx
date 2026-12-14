@@ -44,6 +44,7 @@ function report(overrides: Partial<HealthReport> = {}): HealthReport {
 			profileLimits: { cpu: "2", memory: "4GiB", processes: "2000" },
 			image: { fingerprint: "abcdef0123456789abcdef", serial: "2026.09.9" },
 		},
+		shaping: null,
 		workspacesByState: { running: 2, stopped: 5 },
 		agents: { answering: 1, running: 2 },
 		last24h: {
@@ -179,6 +180,49 @@ test("metadata use is shown, and warns on its own when it passes 70 percent", as
 	expect(screen.getByTestId("health-pool-warning").textContent).toBe(
 		"Storage pool metadata is over 70% full",
 	);
+});
+
+test("shaping shows use against each class's rate, off, or a dash, and nothing without it", async () => {
+	const { unmount } = await renderView(
+		<HealthView
+			report={report({
+				shaping: {
+					workspaces: { rateMbit: 100, usedMbit: 42.4 },
+					tunnel: null,
+				},
+			})}
+			now={NOW}
+		/>,
+	);
+	expect(screen.getByTestId("health-shaping-workspaces").textContent).toBe(
+		"42 of 100 Mbit/s",
+	);
+	expect(screen.getByTestId("health-shaping-tunnel").textContent).toBe("off");
+	expect(screen.getByText("Workspace uploads")).toBeTruthy();
+	unmount();
+
+	const second = await renderView(
+		<HealthView
+			report={report({
+				shaping: {
+					workspaces: { rateMbit: 100, usedMbit: null },
+					tunnel: { rateMbit: 20, usedMbit: 0.456 },
+				},
+			})}
+			now={NOW}
+		/>,
+	);
+	expect(screen.getByTestId("health-shaping-workspaces").textContent).toBe(
+		"— of 100 Mbit/s",
+	);
+	expect(screen.getByTestId("health-shaping-tunnel").textContent).toBe(
+		"0.5 of 20 Mbit/s",
+	);
+	second.unmount();
+
+	await renderView(<HealthView report={report()} now={NOW} />);
+	expect(screen.queryByTestId("health-shaping-workspaces")).toBeNull();
+	expect(screen.queryByTestId("health-shaping-tunnel")).toBeNull();
 });
 
 test("metadata use the host has not reported reads as such", async () => {

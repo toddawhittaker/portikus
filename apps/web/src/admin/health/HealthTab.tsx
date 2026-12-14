@@ -1,5 +1,6 @@
 import {
 	type HealthReport,
+	type HealthShapingClass,
 	POOL_FULL_PERCENT,
 	POOL_WARN_PERCENT,
 	WorkspaceState,
@@ -33,6 +34,18 @@ export function sampleAge(sampledAt: string, now: number): string {
 	if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
 	const hours = Math.floor(minutes / 60);
 	return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+}
+
+/** "12 of 100 Mbit/s", the use as a dash when two samples cannot be compared, or "off" for a class that is off. */
+export function shapingText(cls: HealthShapingClass | null): string {
+	if (cls === null) return "off";
+	const used =
+		cls.usedMbit === null
+			? "—"
+			: cls.usedMbit < 10
+				? cls.usedMbit.toFixed(1)
+				: String(Math.round(cls.usedMbit));
+	return `${used} of ${cls.rateMbit} Mbit/s`;
 }
 
 /** The Health tab's intro under its heading. */
@@ -336,6 +349,31 @@ export function HealthView({
 										? "Not reported"
 										: `${Math.round(host.pool.metadataPercent)}% used`}
 								</dd>
+								{report.shaping ? (
+									<>
+										<dt>
+											<Term
+												label="Workspace uploads"
+												help="What every workspace together sent out of the server in the last minute, against the site's shared upload budget. Over the budget, uploads are slowed to fit."
+											/>
+										</dt>
+										<dd
+											className="pk-num-inline"
+											data-testid="health-shaping-workspaces"
+										>
+											{shapingText(report.shaping.workspaces)}
+										</dd>
+										<dt>
+											<Term
+												label="Tunnel"
+												help="What the server sent through the tunnel in the last minute, against its rate. A dash means the last two samples could not be compared."
+											/>
+										</dt>
+										<dd className="pk-num-inline" data-testid="health-shaping-tunnel">
+											{shapingText(report.shaping.tunnel)}
+										</dd>
+									</>
+								) : null}
 								<dt>
 									<Term
 										label="Workspace limits"
