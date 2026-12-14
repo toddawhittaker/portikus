@@ -1,6 +1,8 @@
 import {
 	type AdminWorkspaceUsage,
+	GUARD_SAMPLE_SECONDS,
 	type HealthSample,
+	USAGE_WINDOW_MINUTES,
 	type UsageSample,
 	usageOverWindow,
 } from "@portikus/contracts";
@@ -8,11 +10,13 @@ import type { Database } from "@portikus/db";
 import type { Kysely } from "kysely";
 
 /**
- * How far back the Users list reads samples: the longest window (15 minutes)
- * plus two sample intervals, so the newest sample at or before the window's
- * start is among them (SPEC.md section 20.1).
+ * How far back the Users list reads samples. A window is measured back from
+ * the newest sample, which may be two sample intervals old, and starts at the
+ * newest sample at or before that, which may lie another interval earlier
+ * (SPEC.md section 20.1). So: the longest window plus three intervals.
  */
-const USAGE_LOOKBACK_MINUTES = 17;
+const USAGE_LOOKBACK_MINUTES =
+	Math.max(...USAGE_WINDOW_MINUTES.map(Number)) + (3 * GUARD_SAMPLE_SECONDS) / 60;
 
 type Host = NonNullable<HealthSample["host"]>;
 
@@ -54,6 +58,25 @@ export async function loadUsageSamples(
 	return byWorkspace;
 }
 
+/** The instance's thin-volume use from the host snapshot, or null when it has none. */
+function storageOf(
+	host: Host | null,
+	instanceName: string | null,
+): AdminWorkspaceUsage["storage"] {
+	if (!host || instanceName === null) return null;
+	const volumes = host.volumes?.[instanceName];
+	if (!volumes) return null;
+	return {
+		...volumes,
+		totalBytes:
+			volumes.rootBytes +
+			volumes.homeBytes +
+			volumes.dockerBytes +
+			volumes.recoveryBytes,
+		observedAt: host.observedAt,
+	};
+}
+
 /**
  * One workspace's usage for the Users list: all three windows, and its
  * thin-volume use from the newest host snapshot, null when that has none for
@@ -65,24 +88,12 @@ export function workspaceUsage(
 	instanceName: string | null,
 	at: Date,
 ): AdminWorkspaceUsage {
-	const volumes = instanceName === null ? undefined : host?.volumes?.[instanceName];
 	return {
 		windows: {
 			"1": usageOverWindow(samples, at, 1),
 			"5": usageOverWindow(samples, at, 5),
 			"15": usageOverWindow(samples, at, 15),
 		},
-		storage:
-			host && volumes
-				? {
-						...volumes,
-						totalBytes:
-							volumes.rootBytes +
-							volumes.homeBytes +
-							volumes.dockerBytes +
-							volumes.recoveryBytes,
-						observedAt: host.observedAt,
-					}
-				: null,
+		storage: storageOf(host, instanceName),
 	};
 }

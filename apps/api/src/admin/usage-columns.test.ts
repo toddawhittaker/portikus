@@ -1,6 +1,12 @@
 import { HostSnapshot, type UsageSample } from "@portikus/contracts";
-import { expect, test } from "vitest";
-import { workspaceUsage } from "./usage-columns.js";
+import {
+	createTestDb,
+	dbDescribe,
+	insertTestUser,
+	type TestDb,
+} from "@portikus/db/testing";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { loadUsageSamples, workspaceUsage } from "./usage-columns.js";
 
 /** The Users list's usage columns (SPEC.md section 20.1). */
 
@@ -144,4 +150,51 @@ test("storage is null with no host, no volumes figure, no entry for the instance
 	expect(workspaceUsage([], host(null), "ws-a", AT).storage).toBeNull();
 	expect(workspaceUsage([], host({ "ws-b": VOLUMES }), "ws-a", AT).storage).toBeNull();
 	expect(workspaceUsage([], host({ "ws-a": VOLUMES }), null, AT).storage).toBeNull();
+});
+
+dbDescribe("loadUsageSamples (SPEC.md section 20.1)", () => {
+	let t: TestDb;
+
+	beforeAll(async () => {
+		t = await createTestDb();
+	});
+	afterAll(async () => {
+		await t?.close();
+	});
+	beforeEach(async () => {
+		await t.truncate();
+	});
+
+	test("reaches the 15-minute window's start sample when the newest sample is 110 s old", async () => {
+		const owner = await insertTestUser(t.db);
+		const ws = await t.db
+			.insertInto("workspaces")
+			.values({ owner_user_id: owner, label: "long-run", state: "running" } as never)
+			.returning("id")
+			.executeTakeFirstOrThrow();
+		// An hour-long run, one sample every 61 s, the newest 110 s before the list loads.
+		const newest = AT.getTime() - 110_000;
+		for (let k = 0; k < 60; k++) {
+			await t.db
+				.insertInto("workspace_usage_samples")
+				.values({
+					workspace_id: ws.id,
+					observed_at: new Date(newest - k * 61_000).toISOString(),
+					cpu_usage_ns: (60 - k) * 30e9,
+					boot_marker: 7,
+					cpu_limit: 2,
+					memory_bytes: 1,
+					memory_limit_bytes: 2,
+					rx_bytes: 0,
+					tx_bytes: 0,
+				} as never)
+				.execute();
+		}
+
+		const samples = await loadUsageSamples(t.db, AT);
+		const usage = workspaceUsage(samples.get(ws.id) ?? [], null, null, AT);
+
+		expect(usage.windows["15"]?.short).toBe(false);
+		expect(usage.windows["5"]?.short).toBe(false);
+	});
 });
