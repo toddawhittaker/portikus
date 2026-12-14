@@ -223,13 +223,13 @@ for (const colorScheme of ["dark", "light"] as const) {
 		});
 
 		for (const width of [1500, 1000, 700]) {
-			test(`the network limit is found at the Users tab at ${width} px, with the Network column drawn or not`, async ({
+			test(`the network limit is found at the Users tab at ${width} px, with the usage columns drawn or not`, async ({
 				page,
 			}) => {
 				await page.setViewportSize({ width, height: 800 });
 				await openAdmin(page);
-				// The column steps aside in a table narrower than 50rem.
-				const column = page.getByTestId("admin-network-heading");
+				// The usage columns step aside in a table narrower than 56rem.
+				const column = page.getByTestId("sort-network");
 				if (width >= 1500) await expect(column).toBeVisible();
 				else await expect(column).toBeHidden();
 

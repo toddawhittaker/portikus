@@ -1,4 +1,4 @@
-import type { AdminWorkspaceSummary } from "@portikus/contracts";
+import type { AdminWorkspaceSummary, UsageWindowMinutes } from "@portikus/contracts";
 import type { SortState } from "../../table/sort.js";
 import { timeAgo } from "../../text.js";
 import type { AccountColumn } from "./sort.js";
@@ -12,6 +12,8 @@ export interface AccountFilters {
 	/** "all" or a role. */
 	role: string;
 	showArchived: boolean;
+	/** The minutes CPU and Network are averaged over, and sorted by. Not a filter: it hides no rows. */
+	window: UsageWindowMinutes;
 }
 
 export const NO_FILTERS: AccountFilters = {
@@ -20,6 +22,7 @@ export const NO_FILTERS: AccountFilters = {
 	image: "all",
 	role: "all",
 	showArchived: false,
+	window: "5",
 };
 
 /**
@@ -39,6 +42,7 @@ export function usersQueryString(
 	if (filters.state !== "all") params.set("state", filters.state);
 	if (filters.image !== "all") params.set("image", filters.image);
 	if (filters.showArchived) params.set("archived", "1");
+	params.set("window", filters.window);
 	params.set("sort", sort.column);
 	params.set("dir", sort.direction);
 	if (page) {

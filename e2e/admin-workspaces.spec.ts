@@ -582,7 +582,7 @@ for (const scheme of ["light", "dark"] as const) {
 test.describe("the Users table layout", () => {
 	test.use({ viewport: { width: 1280, height: 600 } });
 
-	test("six columns, a sticky header, a centred checkbox, no sideways scroll", async ({
+	test("nine columns, a sticky header, a centred checkbox, no sideways scroll", async ({
 		page,
 	}) => {
 		const tag = crypto.randomUUID().slice(0, 8);
@@ -602,7 +602,9 @@ test.describe("the Users table layout", () => {
 			"Account",
 			"Role",
 			"Workspace",
+			"CPU",
 			"Network",
+			"Storage",
 			"Activity",
 			"Actions",
 		]);
@@ -770,7 +772,7 @@ test.describe("the Users table layout", () => {
 		const table = page.getByTestId("admin-accounts");
 		const fit = await table.evaluate((t) => {
 			const wrap = (t.parentElement as HTMLElement).getBoundingClientRect();
-			// Network gives way below 50rem, and a hidden cell has no box to place.
+			// CPU, Network and Storage give way below 56rem, and a hidden cell has no box to place.
 			const drawn = [...t.querySelectorAll("th, td")].filter(
 				(cell) => cell.getBoundingClientRect().width > 0,
 			);

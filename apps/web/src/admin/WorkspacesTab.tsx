@@ -48,6 +48,11 @@ import {
 	type AccountColumn,
 	DEFAULT_ACCOUNT_SORT,
 } from "./users/sort.js";
+import {
+	isWindowMinutes,
+	USAGE_WINDOW_MINUTES,
+	windowLabel,
+} from "./users/usageText.js";
 import { WorkspaceDetail } from "./WorkspaceDetail.js";
 
 /** How long typing pauses before the search is sent to the server. */
@@ -310,6 +315,27 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 							</Toggletip>
 						</div>
 					</div>
+					<div className={SELECT_FIELD_CLASS}>
+						<label className={LABEL_CLASS} htmlFor="admin-filter-window">
+							Usage window
+						</label>
+						<select
+							id="admin-filter-window"
+							className={SELECT_CLASS}
+							data-testid="admin-filter-window"
+							value={filters.window}
+							onChange={(event) => {
+								if (isWindowMinutes(event.target.value))
+									set({ window: event.target.value });
+							}}
+						>
+							{USAGE_WINDOW_MINUTES.map((minutes) => (
+								<option key={minutes} value={minutes}>
+									Last {windowLabel(minutes)}
+								</option>
+							))}
+						</select>
+					</div>
 					{/* Centred on the controls' row, not on the labelled fields. */}
 					<div className="flex h-[var(--pk-control)] items-center gap-1">
 						<Checkbox
@@ -406,9 +432,47 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 											home stay.
 										</Toggletip>
 									</SortHeader>
-									<th scope="col" data-testid="admin-network-heading">
-										Network
-									</th>
+									<SortHeader
+										column="cpu"
+										label="CPU"
+										sort={sort}
+										onSort={sortBy}
+										first="descending"
+									>
+										<Toggletip label="CPU">
+											Percent of the workspace's CPU limit, averaged over the usage
+											window. A dash means the workspace is not running. Hover or focus
+											a figure to see all three windows.
+										</Toggletip>
+									</SortHeader>
+									<SortHeader
+										column="network"
+										label="Network"
+										sort={sort}
+										onSort={sortBy}
+										first="descending"
+									>
+										<Toggletip label="Network">
+											Download and upload in Mbit/s, averaged over the usage window;
+											sorting adds the two. Hover or focus a figure to see all three
+											windows and the caps in force. Change the caps in Edit limits.
+										</Toggletip>
+									</SortHeader>
+									<SortHeader
+										column="storage"
+										label="Storage"
+										sort={sort}
+										onSort={sortBy}
+										first="descending"
+									>
+										<Toggletip label="Storage">
+											Disk blocks in the pool that the student's volumes use, with the
+											Docker share in brackets. It counts stopped workspaces too, and
+											space shared with the image and with recovery snapshots, so the
+											totals can add up to more than the pool really uses. It can differ
+											a little from the sizes Monitor shows.
+										</Toggletip>
+									</SortHeader>
 									<SortHeader
 										column="activity"
 										label="Activity"
@@ -434,6 +498,7 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 										user={user}
 										now={now}
 										currentUserId={currentUserId}
+										usageWindow={filters.window}
 										selected={user.id === selectedId}
 										checked={checked.has(user.id)}
 										onCheck={(on) => toggle(user.id, on)}

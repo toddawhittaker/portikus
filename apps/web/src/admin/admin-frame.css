@@ -295,15 +295,18 @@
  * open detail panel) the Users table becomes a stack of rows: the name and
  * its menu on top, the address under it, then the workspace and its state,
  * so no column is cut off. Sorting and select-all keep their places in the
- * head row; Network and Activity are in the panel.
+ * head row; CPU, Network, Storage and Activity are in the panel.
  */
 .pk-users-wrap {
 	container: users-table / inline-size;
 }
-/* Below 50rem the six columns do not fit whole, so Network gives way first; it is in the panel. */
-@container users-table (width < 50rem) {
-	.pk-table--stack thead th:nth-child(5),
-	.pk-table--stack tbody td:nth-child(5) {
+/* The usage columns sit close together, so nine columns fit a 1280 px window. */
+.pk-users-wrap :is(thead th, tbody td):nth-child(n + 5):nth-child(-n + 7) {
+	padding-inline: var(--space-2) var(--space-1);
+}
+/* Below 56rem the nine columns do not fit whole, so the three usage columns give way first; the panel has the live figures. */
+@container users-table (width < 56rem) {
+	.pk-table--stack :is(thead th, tbody td):nth-child(n + 5):nth-child(-n + 7) {
 		display: none;
 	}
 }
@@ -361,11 +364,10 @@
 		align-items: center;
 		gap: var(--space-2);
 	}
-	.pk-table--stack tbody td:nth-child(5),
-	.pk-table--stack tbody td:nth-child(6) {
+	.pk-table--stack tbody td:nth-child(8) {
 		display: none;
 	}
-	.pk-table--stack tbody td:nth-child(7) {
+	.pk-table--stack tbody td:nth-child(9) {
 		grid-column: 3;
 		grid-row: 1 / span 3;
 	}
@@ -477,7 +479,7 @@
 .pk-adminframe-scroll:has(.pk-section-index) {
 	scroll-padding-block: 5rem 7rem;
 }
-@container settings (width < 62rem) {
+@container settings (width < 56rem) {
 	.pk-section-index {
 		flex-wrap: nowrap;
 		overflow-x: auto;

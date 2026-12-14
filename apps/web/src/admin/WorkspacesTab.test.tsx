@@ -104,7 +104,7 @@ test("any filter away from its default counts as filtering", () => {
 	expect(isFiltered({ ...NO_FILTERS, showArchived: true })).toBe(true);
 });
 
-test("the table has seven columns: selection, Account, Role, Workspace, Network, Activity and actions", async () => {
+test("the table has nine columns: selection, Account, Role, Workspace, CPU, Network, Storage, Activity and actions", async () => {
 	stubUsers();
 	await openTable();
 	const table = screen.getByTestId("admin-accounts");
@@ -117,7 +117,9 @@ test("the table has seven columns: selection, Account, Role, Workspace, Network,
 		"Account",
 		"Role",
 		"Workspace",
+		"CPU",
 		"Network",
+		"Storage",
 		"Activity",
 		"Actions",
 	]);
@@ -138,49 +140,6 @@ test("the table has seven columns: selection, Account, Role, Workspace, Network,
 			name: "No workspace",
 		}),
 	).toBeTruthy();
-});
-
-test("Network shows each workspace's upload and download caps, and a dash where there are none", async () => {
-	// Alice has the site values, Bob an override, Carol no workspace, Sam a workspace with unknown caps.
-	const rows = ROWS.map((row, index) => {
-		if (index === 1) {
-			return { ...row, workspace: { ...row.workspace, networkDownMbit: 20 } };
-		}
-		if (index === 2) {
-			return {
-				...row,
-				workspace: summary({ id: uuid(7), networkUpMbit: null, networkDownMbit: null }),
-			};
-		}
-		if (index === 4) {
-			return {
-				...row,
-				workspace: summary({ id: uuid(8), networkUpMbit: 100, networkDownMbit: 2500 }),
-			};
-		}
-		return row;
-	});
-	stubFetch((url) => {
-		if (url === "/auth/me") return json(200, ADMIN_ME);
-		if (isUsersList(url)) return usersBody(url, rows, false);
-		if (url === "/admin/settings") {
-			return json(200, { shutdownGraceSeconds: 600, logLevel: null, updatedAt: null });
-		}
-		throw new Error(`unexpected request: ${url}`);
-	});
-	await openTable();
-	const cell = (n: number) =>
-		screen.getByTestId(`account-network-${uuid(n)}`).textContent;
-	expect(cell(1)).toBe("10 up, 200 down Mbit/s");
-	expect(cell(2)).toBe("10 up, 20 down Mbit/s");
-	expect(cell(3)).toBe("—");
-	expect(cell(9)).toBe("—");
-	expect(cell(4)).toBe("100 up, 2,500 down Mbit/s");
-	// A dash is named for a screen reader: no workspace, or a cap the host has not reported.
-	const dash = (n: number) =>
-		within(screen.getByTestId(`account-network-${uuid(n)}`)).getByRole("img");
-	expect(dash(3).getAttribute("aria-label")).toBe("Not known");
-	expect(dash(9).getAttribute("aria-label")).toBe("No workspace");
 });
 
 test("the Account cell is the name, then the email or else the username", async () => {
@@ -728,6 +687,9 @@ test("the filters and column headers keep their help buttons (SPEC.md section 20
 		"About Account tags",
 		"About Role",
 		"About Old image",
+		"About CPU",
+		"About Network",
+		"About Storage",
 		"About Activity",
 	]);
 	// Help sits beside the header text, so the header still reads as its name.
@@ -740,7 +702,7 @@ test("the filters and column headers keep their help buttons (SPEC.md section 20
 
 test("the query string carries the filters, the sort and the page", () => {
 	expect(usersQueryString(NO_FILTERS, DEFAULT_ACCOUNT_SORT)).toBe(
-		"sort=account&dir=ascending",
+		"window=5&sort=account&dir=ascending",
 	);
 	expect(
 		usersQueryString(
@@ -750,12 +712,13 @@ test("the query string carries the filters, the sort and the page", () => {
 				image: "older",
 				role: "student",
 				showArchived: true,
+				window: "5",
 			},
 			{ column: "activity", direction: "descending" },
 			{ offset: 50, limit: 50 },
 		),
 	).toBe(
-		"q=ada&role=student&state=none&image=older&archived=1&sort=activity&dir=descending&limit=50&offset=50",
+		"q=ada&role=student&state=none&image=older&archived=1&window=5&sort=activity&dir=descending&limit=50&offset=50",
 	);
 });
 
@@ -789,7 +752,9 @@ test("the table asks for 50 accounts and pages with Previous and Next", async ()
 	const urls = stubManyUsers();
 	renderApp("/admin");
 	await screen.findByTestId(`account-row-${manyId(1)}`);
-	expect(urls).toContain("/admin/users?sort=account&dir=ascending&limit=50&offset=0");
+	expect(urls).toContain(
+		"/admin/users?window=5&sort=account&dir=ascending&limit=50&offset=0",
+	);
 	expect(screen.getAllByRole("row")).toHaveLength(51);
 	expect(screen.getByTestId("admin-account-count").textContent).toBe("120 accounts");
 	expect(screen.getByTestId("admin-page-label").textContent).toBe("Page 1 of 3");
@@ -802,7 +767,9 @@ test("the table asks for 50 accounts and pages with Previous and Next", async ()
 	fireEvent.click(screen.getByRole("checkbox", { name: "Select Student 001" }));
 	fireEvent.click(screen.getByTestId("admin-page-next"));
 	await screen.findByTestId(`account-row-${manyId(51)}`);
-	expect(urls).toContain("/admin/users?sort=account&dir=ascending&limit=50&offset=50");
+	expect(urls).toContain(
+		"/admin/users?window=5&sort=account&dir=ascending&limit=50&offset=50",
+	);
 	expect(screen.queryByTestId(`account-row-${manyId(1)}`)).toBeNull();
 	expect(screen.getByTestId("admin-page-announce").textContent).toBe(
 		"Page 2 of 3, accounts 51 to 100 of 120",
@@ -833,7 +800,7 @@ test("a filter or a sort sends the server a new query and returns to page one", 
 	});
 	await waitFor(() =>
 		expect(urls).toContain(
-			"/admin/users?q=student+01&sort=account&dir=ascending&limit=50&offset=0",
+			"/admin/users?q=student+01&window=5&sort=account&dir=ascending&limit=50&offset=0",
 		),
 	);
 	await waitFor(() =>
