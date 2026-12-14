@@ -1,29 +1,16 @@
-import {
-	createTestDb,
-	dbTest,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { dbTest, insertTestUser } from "@portikus/db/testing";
+import { beforeEach, expect } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import { holdLongOperation, releaseLongOperation } from "./long-operation.js";
 import { requestPendingOperation } from "./pending-operation.js";
 
-let tdb: TestDb;
+const world = useApiWorld({ mock: false, server: false });
 let userId: string;
 let workspaceId: string;
 
-beforeAll(async () => {
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	await tdb.close();
-});
-
 beforeEach(async () => {
-	await tdb.truncate();
-	userId = await insertTestUser(tdb.db);
-	const row = await tdb.db
+	userId = await insertTestUser(world.db);
+	const row = await world.db
 		.insertInto("workspaces")
 		.values({
 			label: "pending-op",
@@ -37,7 +24,7 @@ beforeEach(async () => {
 });
 
 function rebuild(args?: Record<string, unknown>) {
-	return requestPendingOperation(tdb.db, {
+	return requestPendingOperation(world.db, {
 		workspaceId,
 		userId,
 		operation: "rebuild",
@@ -48,7 +35,7 @@ function rebuild(args?: Record<string, unknown>) {
 }
 
 async function audits() {
-	return tdb.db
+	return world.db
 		.selectFrom("audit_events")
 		.select(["actor", "target", "action", "result", "metadata"])
 		.where("target", "=", workspaceId)
@@ -57,7 +44,7 @@ async function audits() {
 
 dbTest("records the operation and its audit row (SPEC.md §17.2)", async () => {
 	expect(await rebuild({ restoreRequestId: "r1" })).toBe("ok");
-	const row = await tdb.db
+	const row = await world.db
 		.selectFrom("workspaces")
 		.select(["pending_operation", "pending_operation_args", "pending_operation_by"])
 		.where("id", "=", workspaceId)
@@ -94,7 +81,7 @@ dbTest("a running restore or copy makes it busy and writes nothing", async () =>
 	} finally {
 		releaseLongOperation(workspaceId);
 	}
-	const row = await tdb.db
+	const row = await world.db
 		.selectFrom("workspaces")
 		.select("pending_operation")
 		.where("id", "=", workspaceId)

@@ -3,27 +3,12 @@
  * when a page load and the hourly tick see the same job at once.
  */
 import type { CertificateJobView } from "@portikus/contracts";
-import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { dbDescribe } from "@portikus/db/testing";
+import { expect, test } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import { auditSummary, noteFinished, queuedView } from "./jobs.js";
 
-const skip = !hasTestDb();
-let testDb: TestDb;
-
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-});
-
-beforeEach(async () => {
-	if (skip) return;
-	await testDb.truncate();
-});
+const world = useApiWorld({ mock: false, server: false });
 
 dbDescribe("noteFinished", () => {
 	test("concurrent callers write one audit row per finished job", async () => {
@@ -32,8 +17,8 @@ dbDescribe("noteFinished", () => {
 			state: "succeeded",
 			finishedAt: "2026-09-30T12:00:00.000Z",
 		};
-		await Promise.all(Array.from({ length: 8 }, () => noteFinished(testDb.db, [job])));
-		const rows = await testDb.db
+		await Promise.all(Array.from({ length: 8 }, () => noteFinished(world.db, [job])));
+		const rows = await world.db
 			.selectFrom("audit_events")
 			.select("target")
 			.where("action", "=", "certificate.job_finished")

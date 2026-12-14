@@ -1,38 +1,25 @@
 import {
-	createTestDb,
 	dbTest,
 	insertTestLtiMembership,
 	insertTestLtiUser,
 	insertTestUser,
-	type TestDb,
 } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect } from "vitest";
+import { describe, expect } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import { effectiveProfile, setCourseProfile } from "./profile.js";
 
 /** Which profile a person gets, and the audited change of a course's profile (SPEC.md §8.7). */
 
-let testDb: TestDb;
-
-beforeAll(async () => {
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	await testDb.close();
-});
-
-beforeEach(async () => {
-	await testDb.truncate();
-});
+const world = useApiWorld({ mock: false, server: false });
 
 /** A course with this profile, taught by an instructor of its own; returns its id and context id. */
 async function course(contextId: string, profile: "agentic" | "traditional") {
-	const teacher = await insertTestLtiUser(testDb.db, undefined, { role: "instructor" });
-	const id = await insertTestLtiMembership(testDb.db, teacher, {
+	const teacher = await insertTestLtiUser(world.db, undefined, { role: "instructor" });
+	const id = await insertTestLtiMembership(world.db, teacher, {
 		contextId,
 		role: "instructor",
 	});
-	await testDb.db
+	await world.db
 		.updateTable("lti_contexts")
 		.set({ profile })
 		.where("id", "=", id)
@@ -42,36 +29,36 @@ async function course(contextId: string, profile: "agentic" | "traditional") {
 
 /** A student-role user with a student seat in each given course. */
 async function student(...courses: Array<{ contextId: string }>) {
-	const id = await insertTestLtiUser(testDb.db);
+	const id = await insertTestLtiUser(world.db);
 	for (const { contextId } of courses) {
-		await insertTestLtiMembership(testDb.db, id, { contextId });
+		await insertTestLtiMembership(world.db, id, { contextId });
 	}
 	return { id, role: "student" as const };
 }
 
 describe("effectiveProfile", () => {
 	dbTest("a user in no course gets the whole interface", async () => {
-		expect(await effectiveProfile(testDb.db, await student())).toBe("agentic");
+		expect(await effectiveProfile(world.db, await student())).toBe("agentic");
 	});
 
 	dbTest("a student of a Traditional course gets Traditional", async () => {
 		const cs = await course("cs", "traditional");
-		expect(await effectiveProfile(testDb.db, await student(cs))).toBe("traditional");
+		expect(await effectiveProfile(world.db, await student(cs))).toBe("traditional");
 	});
 
 	dbTest("a student of an Agentic course gets Agentic", async () => {
 		const cs = await course("cs", "agentic");
-		expect(await effectiveProfile(testDb.db, await student(cs))).toBe("agentic");
+		expect(await effectiveProfile(world.db, await student(cs))).toBe("agentic");
 	});
 
 	dbTest("the fullest profile among several courses wins", async () => {
 		const plain = await course("plain", "traditional");
 		const rich = await course("rich", "agentic");
 		const other = await course("other", "traditional");
-		expect(await effectiveProfile(testDb.db, await student(plain, rich))).toBe(
+		expect(await effectiveProfile(world.db, await student(plain, rich))).toBe(
 			"agentic",
 		);
-		expect(await effectiveProfile(testDb.db, await student(plain, other))).toBe(
+		expect(await effectiveProfile(world.db, await student(plain, other))).toBe(
 			"traditional",
 		);
 	});
@@ -81,13 +68,13 @@ describe("effectiveProfile", () => {
 		async () => {
 			const taught = await course("taught", "agentic");
 			const studied = await course("studied", "traditional");
-			const id = await insertTestLtiUser(testDb.db);
-			await insertTestLtiMembership(testDb.db, id, {
+			const id = await insertTestLtiUser(world.db);
+			await insertTestLtiMembership(world.db, id, {
 				contextId: taught.contextId,
 				role: "instructor",
 			});
-			await insertTestLtiMembership(testDb.db, id, { contextId: studied.contextId });
-			expect(await effectiveProfile(testDb.db, { id, role: "student" })).toBe(
+			await insertTestLtiMembership(world.db, id, { contextId: studied.contextId });
+			expect(await effectiveProfile(world.db, { id, role: "student" })).toBe(
 				"traditional",
 			);
 		},
@@ -98,9 +85,9 @@ describe("effectiveProfile", () => {
 		async () => {
 			const cs = await course("cs", "traditional");
 			for (const role of ["instructor", "administrator"] as const) {
-				const id = await insertTestUser(testDb.db, { role });
-				await insertTestLtiMembership(testDb.db, id, { contextId: cs.contextId });
-				expect(await effectiveProfile(testDb.db, { id, role })).toBe("agentic");
+				const id = await insertTestUser(world.db, { role });
+				await insertTestLtiMembership(world.db, id, { contextId: cs.contextId });
+				expect(await effectiveProfile(world.db, { id, role })).toBe("agentic");
 			}
 		},
 	);
@@ -109,22 +96,22 @@ describe("effectiveProfile", () => {
 describe("setCourseProfile", () => {
 	dbTest("changes the profile and audits from and to", async () => {
 		const cs = await course("cs", "agentic");
-		const actor = await insertTestUser(testDb.db, { role: "administrator" });
-		const result = await setCourseProfile(testDb.db, {
+		const actor = await insertTestUser(world.db, { role: "administrator" });
+		const result = await setCourseProfile(world.db, {
 			courseId: cs.id,
 			profile: "traditional",
 			actorUserId: actor,
 		});
 		expect(result).toEqual({ id: cs.id, profile: "traditional" });
 
-		const stored = await testDb.db
+		const stored = await world.db
 			.selectFrom("lti_contexts")
 			.select("profile")
 			.where("id", "=", cs.id)
 			.executeTakeFirstOrThrow();
 		expect(stored.profile).toBe("traditional");
 
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("audit_events")
 			.selectAll()
 			.where("action", "=", "course.profile_changed")
@@ -140,14 +127,14 @@ describe("setCourseProfile", () => {
 
 	dbTest("setting the profile it already has writes no audit row", async () => {
 		const cs = await course("cs", "traditional");
-		const actor = await insertTestUser(testDb.db, { role: "administrator" });
-		const result = await setCourseProfile(testDb.db, {
+		const actor = await insertTestUser(world.db, { role: "administrator" });
+		const result = await setCourseProfile(world.db, {
 			courseId: cs.id,
 			profile: "traditional",
 			actorUserId: actor,
 		});
 		expect(result).toEqual({ id: cs.id, profile: "traditional" });
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("audit_events")
 			.select("id")
 			.where("action", "=", "course.profile_changed")
@@ -156,14 +143,14 @@ describe("setCourseProfile", () => {
 	});
 
 	dbTest("a course that does not exist is null and writes nothing", async () => {
-		const actor = await insertTestUser(testDb.db, { role: "administrator" });
-		const result = await setCourseProfile(testDb.db, {
+		const actor = await insertTestUser(world.db, { role: "administrator" });
+		const result = await setCourseProfile(world.db, {
 			courseId: crypto.randomUUID(),
 			profile: "traditional",
 			actorUserId: actor,
 		});
 		expect(result).toBeNull();
-		const rows = await testDb.db.selectFrom("audit_events").select("id").execute();
+		const rows = await world.db.selectFrom("audit_events").select("id").execute();
 		expect(rows).toEqual([]);
 	});
 
@@ -171,13 +158,13 @@ describe("setCourseProfile", () => {
 		const cs = await course("cs", "agentic");
 		// PostgreSQL text cannot hold a NUL byte, so the audit insert fails.
 		await expect(
-			setCourseProfile(testDb.db, {
+			setCourseProfile(world.db, {
 				courseId: cs.id,
 				profile: "traditional",
 				actorUserId: "bad\u0000actor",
 			}),
 		).rejects.toThrow();
-		const stored = await testDb.db
+		const stored = await world.db
 			.selectFrom("lti_contexts")
 			.select("profile")
 			.where("id", "=", cs.id)

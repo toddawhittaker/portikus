@@ -1,4 +1,8 @@
-import type { AdminBackups, BackupRequestView } from "@portikus/contracts";
+import {
+	type AdminBackups,
+	type BackupRequestView,
+	workspaceInstanceName,
+} from "@portikus/contracts";
 import { json, stubFetch, USER } from "../../test-utils.js";
 
 /** Shared sets, requests and stubs for the Backups tab's tests. */
@@ -8,8 +12,8 @@ export const NEW = "20260924T023000Z";
 export const FAILED = "20260925T023000Z";
 export const ALICE_WS = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 export const BOB_WS = "bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee";
-export const ALICE_INSTANCE = `ws-${"a".repeat(24)}`;
-export const BOB_INSTANCE = `ws-${"b".repeat(24)}`;
+export const ALICE_INSTANCE = workspaceInstanceName(ALICE_WS);
+export const BOB_INSTANCE = workspaceInstanceName(BOB_WS);
 export const COPY_ID = "cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 
 export function view(overrides: Partial<BackupRequestView>): BackupRequestView {

@@ -1,10 +1,11 @@
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 import {
 	createSecondFactorCounts,
 	SECOND_FACTOR_DAILY_LIMIT,
 } from "./second-factor-throttle.js";
+import { useApiWorld } from "./testing/test-support.js";
 
 // SPEC.md section 24.13: ten wrong codes per account in ten minutes, and a
 // daily cap, across every route that checks a code, kept in PostgreSQL
@@ -12,25 +13,16 @@ import {
 
 dbDescribe("createSecondFactorCounts", () => {
 	const MINUTE = 60_000;
-	let t: TestDb;
+	const world = useApiWorld({ mock: false, server: false });
 	let clock: number;
 
-	beforeAll(async () => {
-		t = await createTestDb();
-	});
-
-	afterAll(async () => {
-		await t.close();
-	});
-
 	beforeEach(async () => {
-		await t.truncate();
 		clock = Date.parse("2026-10-06T12:00:00Z");
 	});
 
 	function counts() {
 		return createSecondFactorCounts({
-			db: t.db,
+			db: world.db,
 			logger: collectingLogger("debug").logger,
 			now: () => clock,
 		});

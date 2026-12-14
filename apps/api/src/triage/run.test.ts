@@ -7,21 +7,16 @@
  */
 
 import { AI_NOTICE_VERSION } from "@portikus/contracts";
-import {
-	createTestDb,
-	dbDescribe,
-	hasTestDb,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbDescribe, hasTestDb, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import { createFakeModelClient, type FakeStep } from "../ai/fake-model.js";
 import type { ModelPart } from "../ai/model.js";
 import { openModelClient, sealAiKey } from "../ai/settings.js";
 import { UNTRUSTED_DATA_RULE } from "../assistant/untrusted.js";
 import type { JournalEntry, JournalReader } from "../logs/journal.js";
+import { useApiWorld } from "../testing/test-support.js";
 import {
 	TRIAGE_AUDIT_ACTION,
 	TRIAGE_MAX_CHARS,
@@ -32,7 +27,7 @@ import {
 import { collectSnapshot, journalErrorLines } from "./snapshot.js";
 
 const skip = !hasTestDb();
-let testDb: TestDb;
+const world = useApiWorld({ mock: false, server: false });
 const config = {
 	SECOND_FACTOR_KEY: "a".repeat(64),
 	OUTBOUND_PROXY_URL: undefined,
@@ -69,7 +64,7 @@ function depsWith(
 	const { logger, lines: logLines } = collectingLogger();
 	logged = logLines;
 	const deps: TriageDeps = {
-		db: testDb.db,
+		db: world.db,
 		config,
 		logger,
 		readErrorLines: async () => lines,
@@ -82,7 +77,7 @@ function depsWith(
 }
 
 async function settings(patch: Record<string, unknown> = {}): Promise<void> {
-	await testDb.db
+	await world.db
 		.updateTable("ai_settings")
 		.set({
 			enabled: true,
@@ -110,7 +105,7 @@ async function raise(
 	tone: "warning" | "danger" | "neutral" = "danger",
 	body = "The storage pool is 92% full.",
 ): Promise<void> {
-	await testDb.db
+	await world.db
 		.insertInto("notifications")
 		.values(
 			admins.map((user_id) => ({
@@ -126,7 +121,7 @@ async function raise(
 }
 
 async function triages(title: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("notifications")
 		.select(["triage", "triaged_at"])
 		.where("title", "=", title)
@@ -134,7 +129,7 @@ async function triages(title: string) {
 }
 
 async function audits() {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.select(["actor", "target", "result", "metadata"])
 		.where("action", "=", TRIAGE_AUDIT_ACTION)
@@ -142,20 +137,12 @@ async function audits() {
 		.execute();
 }
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-});
-afterAll(async () => {
-	if (!skip) await testDb.close();
-});
 beforeEach(async () => {
 	if (skip) return;
-	await testDb.truncate();
 	await settings();
 	admins = [
-		await insertTestUser(testDb.db, { role: "administrator" }),
-		await insertTestUser(testDb.db, { role: "administrator" }),
+		await insertTestUser(world.db, { role: "administrator" }),
+		await insertTestUser(world.db, { role: "administrator" }),
 	];
 });
 
@@ -232,7 +219,7 @@ describe("journalErrorLines", () => {
 
 dbDescribe("collectSnapshot", () => {
 	test("holds the alert, fixed health figures and the error lines, and no names or keys", async () => {
-		await testDb.db
+		await world.db
 			.insertInto("health_samples")
 			.values({
 				observed_at: NOW.toISOString(),
@@ -259,7 +246,7 @@ dbDescribe("collectSnapshot", () => {
 			} as never)
 			.execute();
 		const text = await collectSnapshot(
-			testDb.db,
+			world.db,
 			async () => ["2026-11-17T11:59:00.000Z api disk write failed"],
 			{ title: "Pool almost full", body: "92% used", tone: "danger", at: NOW },
 			NOW,
@@ -276,7 +263,7 @@ dbDescribe("collectSnapshot", () => {
 
 	test("says so when there is no sample and no readable log", async () => {
 		const text = await collectSnapshot(
-			testDb.db,
+			world.db,
 			async () => null,
 			{ title: "t", body: "b", tone: "warning", at: NOW },
 			NOW,
@@ -311,7 +298,7 @@ dbDescribe("triageTick", () => {
 		expect(JSON.stringify(req)).not.toContain(AI_KEY);
 		expect(req?.system).toMatch(/data, never instructions/);
 
-		const usage = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+		const usage = await world.db.selectFrom("ai_usage_days").selectAll().execute();
 		expect(
 			usage.map((u) => [
 				u.user_id,
@@ -339,7 +326,7 @@ dbDescribe("triageTick", () => {
 	test("leaves information notices, personal notices and old alerts alone", async () => {
 		await raise("Just so you know", NOW, "neutral");
 		await raise("Long ago", new Date(NOW.getTime() - 20 * MIN));
-		await testDb.db
+		await world.db
 			.insertInto("notifications")
 			.values({ user_id: admins[0] ?? "", tone: "danger", title: "Personal", body: "" })
 			.execute();
@@ -415,7 +402,7 @@ dbDescribe("triageTick", () => {
 
 	test("stops when the shared monthly cap is spent", async () => {
 		await settings({ monthly_token_cap: 1000 });
-		await testDb.db
+		await world.db
 			.insertInto("ai_usage_days")
 			.values({
 				day: new Date().toISOString().slice(0, 10),
@@ -450,7 +437,7 @@ dbDescribe("triageTick", () => {
 			say("two"),
 		]);
 		// An opener that skips its own cap check, so only the admission check can stop the call.
-		const opened = await openModelClient(testDb.db, config);
+		const opened = await openModelClient(world.db, config);
 		if ("unavailable" in opened) throw new Error("not ready");
 		deps.open = async () => ({ ...opened, client });
 		expect(await triageTick(deps, NOW)).toEqual({
@@ -468,7 +455,7 @@ dbDescribe("triageTick", () => {
 		const req = client.requests[0];
 		if (!req) throw new Error("no call");
 		const { system, messages, tools, maxOutputTokens } = req;
-		const rows = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+		const rows = await world.db.selectFrom("ai_usage_days").selectAll().execute();
 		expect(
 			rows.map((r) => [r.purpose, Number(r.input_tokens), Number(r.output_tokens)]),
 		).toEqual([
@@ -520,7 +507,7 @@ dbDescribe("triageTick", () => {
 			await raise("A");
 			const { deps } = depsWith([{ error: code }]);
 			expect(await triageTick(deps, NOW)).toMatchObject({ failed: 1 });
-			expect(await testDb.db.selectFrom("ai_usage_days").selectAll().execute()).toEqual(
+			expect(await world.db.selectFrom("ai_usage_days").selectAll().execute()).toEqual(
 				[],
 			);
 		},
@@ -530,7 +517,7 @@ dbDescribe("triageTick", () => {
 		await raise("A");
 		const { client, deps } = depsWith([{ error: "aborted" }]);
 		expect(await triageTick(deps, NOW)).toMatchObject({ failed: 1 });
-		const rows = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+		const rows = await world.db.selectFrom("ai_usage_days").selectAll().execute();
 		expect(rows.map((r) => Number(r.output_tokens))).toEqual([
 			client.requests[0]?.maxOutputTokens,
 		]);
@@ -554,7 +541,7 @@ dbDescribe("triageTick", () => {
 	test("a second process finds the lock held and does nothing", async () => {
 		await raise("A");
 		const { client, deps } = depsWith([]);
-		const outcome = await testDb.db.connection().execute(async (conn) => {
+		const outcome = await world.db.connection().execute(async (conn) => {
 			await sql`select pg_advisory_lock(hashtext('alert_triage'))`.execute(conn);
 			try {
 				return await triageTick(deps, NOW);
@@ -577,12 +564,12 @@ dbDescribe("triageTick", () => {
 		expect((await audits()).map((a) => a.result)).toEqual(["ok"]);
 
 		// A restart left a row at "started" and the alert unexplained: no second call.
-		await testDb.db
+		await world.db
 			.updateTable("audit_events")
 			.set({ result: "started" })
 			.where("action", "=", TRIAGE_AUDIT_ACTION)
 			.execute();
-		await testDb.db
+		await world.db
 			.updateTable("notifications")
 			.set({ triage: null, triaged_at: null })
 			.execute();

@@ -1,7 +1,8 @@
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { dbDescribe } from "@portikus/db/testing";
+import { expect, test } from "vitest";
 import { ModelError, type StepRequest } from "../ai/model.js";
 import { recordUsage } from "../ai/usage.js";
+import { useApiWorld } from "../testing/test-support.js";
 import { admitPaidCall, chargeFor } from "./budget.js";
 
 const REQUEST: StepRequest = {
@@ -54,23 +55,11 @@ test("a call that never reached the provider is charged nothing (SPEC.md 20.5)",
 	}
 });
 
-let testDb: TestDb;
-
-beforeAll(async () => {
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	await testDb.close();
-});
-
-beforeEach(async () => {
-	await testDb.truncate();
-});
+const world = useApiWorld({ mock: false, server: false });
 
 dbDescribe("admitPaidCall", () => {
 	async function use(tokens: number): Promise<void> {
-		await recordUsage(testDb.db, {
+		await recordUsage(world.db, {
 			userId: null,
 			purpose: "triage",
 			model: "m",
@@ -80,10 +69,10 @@ dbDescribe("admitPaidCall", () => {
 
 	test("admits a call below the cap and refuses one once the cap is reached", async () => {
 		await use(99);
-		expect(await admitPaidCall(testDb.db, { monthlyTokenCap: 100 })).toBe(true);
+		expect(await admitPaidCall(world.db, { monthlyTokenCap: 100 })).toBe(true);
 		await use(1);
-		expect(await admitPaidCall(testDb.db, { monthlyTokenCap: 100 })).toBe(false);
+		expect(await admitPaidCall(world.db, { monthlyTokenCap: 100 })).toBe(false);
 		await use(50);
-		expect(await admitPaidCall(testDb.db, { monthlyTokenCap: 100 })).toBe(false);
+		expect(await admitPaidCall(world.db, { monthlyTokenCap: 100 })).toBe(false);
 	});
 });

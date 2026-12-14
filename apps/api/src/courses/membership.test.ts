@@ -1,12 +1,7 @@
-import {
-	createTestDb,
-	dbTest,
-	insertTestLtiMembership,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbTest, insertTestLtiMembership, insertTestUser } from "@portikus/db/testing";
 import type { FastifyRequest } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect } from "vitest";
+import { describe, expect } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import {
 	liveHelpAudience,
 	shareAudience,
@@ -16,23 +11,11 @@ import {
 	teachesCourseAsInstructor,
 } from "./membership.js";
 
-let testDb: TestDb;
-
-beforeAll(async () => {
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	await testDb.close();
-});
-
-beforeEach(async () => {
-	await testDb.truncate();
-});
+const world = useApiWorld({ mock: false, server: false });
 
 /** Two courses: Ivy teaches CS 101, where Sam studies; Olga teaches CS 202, where Pat studies. */
 async function seed() {
-	const db = testDb.db;
+	const db = world.db;
 	const ivy = await insertTestUser(db, { role: "instructor" });
 	const sam = await insertTestUser(db);
 	const olga = await insertTestUser(db, { role: "instructor" });
@@ -53,7 +36,7 @@ async function seed() {
 describe("teachesCourse", () => {
 	dbTest("is true only for an instructor of that course", async () => {
 		const { ivy, sam, olga, cs101 } = await seed();
-		const db = testDb.db;
+		const db = world.db;
 		expect(await teachesCourse(db, { userId: ivy, courseId: cs101 })).toBe(true);
 		// A student of the course, and an instructor of another course, do not teach it.
 		expect(await teachesCourse(db, { userId: sam, courseId: cs101 })).toBe(false);
@@ -68,8 +51,8 @@ describe("teachesCourse", () => {
 
 	dbTest("ignores the account role; only the membership counts", async () => {
 		const { cs101 } = await seed();
-		const admin = await insertTestUser(testDb.db, { role: "administrator" });
-		expect(await teachesCourse(testDb.db, { userId: admin, courseId: cs101 })).toBe(
+		const admin = await insertTestUser(world.db, { role: "administrator" });
+		expect(await teachesCourse(world.db, { userId: admin, courseId: cs101 })).toBe(
 			false,
 		);
 	});
@@ -79,7 +62,7 @@ describe("sharesCourseWith", () => {
 	dbTest("is true for a member of a course the instructor teaches", async () => {
 		const { ivy, sam, cs101 } = await seed();
 		expect(
-			await sharesCourseWith(testDb.db, {
+			await sharesCourseWith(world.db, {
 				instructorId: ivy,
 				memberId: sam,
 				courseId: cs101,
@@ -89,7 +72,7 @@ describe("sharesCourseWith", () => {
 
 	dbTest("is false across courses", async () => {
 		const { ivy, sam, olga, pat, cs101, cs202 } = await seed();
-		const db = testDb.db;
+		const db = world.db;
 		// Pat is not in Ivy's course.
 		expect(
 			await sharesCourseWith(db, { instructorId: ivy, memberId: pat, courseId: cs101 }),
@@ -118,10 +101,10 @@ describe("sharesCourseWith", () => {
 
 	dbTest("is false for a student looking at a classmate", async () => {
 		const { sam, cs101 } = await seed();
-		const classmate = await insertTestUser(testDb.db);
-		await insertTestLtiMembership(testDb.db, classmate, { contextId: "cs101" });
+		const classmate = await insertTestUser(world.db);
+		await insertTestLtiMembership(world.db, classmate, { contextId: "cs101" });
 		expect(
-			await sharesCourseWith(testDb.db, {
+			await sharesCourseWith(world.db, {
 				instructorId: sam,
 				memberId: classmate,
 				courseId: cs101,
@@ -131,13 +114,13 @@ describe("sharesCourseWith", () => {
 
 	dbTest("is false once the member's membership is removed", async () => {
 		const { ivy, sam, cs101 } = await seed();
-		await testDb.db
+		await world.db
 			.deleteFrom("lti_memberships")
 			.where("context_id", "=", cs101)
 			.where("user_id", "=", sam)
 			.execute();
 		expect(
-			await sharesCourseWith(testDb.db, {
+			await sharesCourseWith(world.db, {
 				instructorId: ivy,
 				memberId: sam,
 				courseId: cs101,
@@ -150,7 +133,7 @@ describe("shareAudience", () => {
 	dbTest(
 		"lists each of the user's courses with its other instructors, by name",
 		async () => {
-			const db = testDb.db;
+			const db = world.db;
 			const sam = await insertTestUser(db, { display_name: "Sam" });
 			const ivy = await insertTestUser(db, { display_name: "Ivy", role: "instructor" });
 			const ian = await insertTestUser(db, { display_name: "Ian", role: "instructor" });
@@ -197,7 +180,7 @@ describe("taughtCourseId", () => {
 
 	dbTest("gives the course id only to its instructor", async () => {
 		const { ivy, sam, cs101 } = await seed();
-		const db = testDb.db;
+		const db = world.db;
 		expect(await taughtCourseId(db, asRequest(ivy, { courseId: cs101 }))).toBe(cs101);
 		expect(await taughtCourseId(db, asRequest(sam, { courseId: cs101 }))).toBeNull();
 		// A malformed id is treated like a course that does not exist.
@@ -207,7 +190,7 @@ describe("taughtCourseId", () => {
 
 describe("an administrator who keeps a teaching membership (SPEC.md section 5.2)", () => {
 	async function promote(userId: string) {
-		await testDb.db
+		await world.db
 			.updateTable("users")
 			.set({ role: "administrator" })
 			.where("id", "=", userId)
@@ -218,7 +201,7 @@ describe("an administrator who keeps a teaching membership (SPEC.md section 5.2)
 		const { ivy, sam, cs101 } = await seed();
 		await promote(ivy);
 		expect(
-			await sharesCourseWith(testDb.db, {
+			await sharesCourseWith(world.db, {
 				instructorId: ivy,
 				memberId: sam,
 				courseId: cs101,
@@ -228,20 +211,20 @@ describe("an administrator who keeps a teaching membership (SPEC.md section 5.2)
 
 	dbTest("is left out of the live help and share audiences", async () => {
 		const { ivy, sam } = await seed();
-		const ian = await insertTestUser(testDb.db, {
+		const ian = await insertTestUser(world.db, {
 			display_name: "Ian",
 			role: "instructor",
 		});
-		await insertTestLtiMembership(testDb.db, ian, {
+		await insertTestLtiMembership(world.db, ian, {
 			contextId: "cs101",
 			role: "instructor",
 		});
 		await promote(ivy);
-		const audience = await liveHelpAudience(testDb.db, sam);
+		const audience = await liveHelpAudience(world.db, sam);
 		expect(audience.map((course) => course.instructors)).toEqual([
 			[{ userId: ian, displayName: "Ian" }],
 		]);
-		expect((await shareAudience(testDb.db, sam))[0]?.instructors).toEqual(["Ian"]);
+		expect((await shareAudience(world.db, sam))[0]?.instructors).toEqual(["Ian"]);
 	});
 
 	dbTest(
@@ -249,13 +232,13 @@ describe("an administrator who keeps a teaching membership (SPEC.md section 5.2)
 		async () => {
 			const { ivy, cs101 } = await seed();
 			expect(
-				await teachesCourseAsInstructor(testDb.db, { userId: ivy, courseId: cs101 }),
+				await teachesCourseAsInstructor(world.db, { userId: ivy, courseId: cs101 }),
 			).toBe(true);
 			await promote(ivy);
 			expect(
-				await teachesCourseAsInstructor(testDb.db, { userId: ivy, courseId: cs101 }),
+				await teachesCourseAsInstructor(world.db, { userId: ivy, courseId: cs101 }),
 			).toBe(false);
-			expect(await teachesCourse(testDb.db, { userId: ivy, courseId: cs101 })).toBe(
+			expect(await teachesCourse(world.db, { userId: ivy, courseId: cs101 })).toBe(
 				true,
 			);
 		},
@@ -265,26 +248,26 @@ describe("an administrator who keeps a teaching membership (SPEC.md section 5.2)
 describe("a closed course", () => {
 	dbTest("is left out of the live help and share audiences (SPEC.md 5.2)", async () => {
 		const { ivy, sam, cs101 } = await seed();
-		const cs240 = await insertTestLtiMembership(testDb.db, ivy, {
+		const cs240 = await insertTestLtiMembership(world.db, ivy, {
 			contextId: "cs240",
 			role: "instructor",
 		});
-		await insertTestLtiMembership(testDb.db, sam, { contextId: "cs240" });
+		await insertTestLtiMembership(world.db, sam, { contextId: "cs240" });
 		expect(
-			(await liveHelpAudience(testDb.db, sam)).map((c) => c.courseId).sort(),
+			(await liveHelpAudience(world.db, sam)).map((c) => c.courseId).sort(),
 		).toEqual([cs101, cs240].sort());
-		await testDb.db
+		await world.db
 			.updateTable("lti_contexts")
 			.set({ closed_at: new Date().toISOString() })
 			.where("id", "=", cs101)
 			.execute();
-		expect((await liveHelpAudience(testDb.db, sam)).map((c) => c.courseId)).toEqual([
+		expect((await liveHelpAudience(world.db, sam)).map((c) => c.courseId)).toEqual([
 			cs240,
 		]);
-		expect((await shareAudience(testDb.db, sam)).map((c) => c.courseId)).toEqual([
+		expect((await shareAudience(world.db, sam)).map((c) => c.courseId)).toEqual([
 			cs240,
 		]);
 		// Its instructor still teaches it.
-		expect(await teachesCourse(testDb.db, { userId: ivy, courseId: cs101 })).toBe(true);
+		expect(await teachesCourse(world.db, { userId: ivy, courseId: cs101 })).toBe(true);
 	});
 });

@@ -1,13 +1,7 @@
 import { createSession, hashSessionToken } from "@portikus/auth";
-import {
-	createTestDb,
-	dbDescribe,
-	hasTestDb,
-	insertTestLtiUser,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { dbDescribe, insertTestLtiUser, insertTestUser } from "@portikus/db/testing";
+import { expect, test } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import {
 	clearPreviewLookups,
 	createGrant,
@@ -18,28 +12,15 @@ import {
 	PREVIEW_LOOKUP_TTL_MS,
 } from "./store.js";
 
-const skip = !hasTestDb();
 const PRESENCE = { PRESENCE_TTL_SECONDS: 60 };
-let testDb: TestDb;
-
-beforeAll(async () => {
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (!skip) await testDb.close();
-});
-
-beforeEach(async () => {
-	if (!skip) await testDb.truncate();
-});
+const world = useApiWorld({ mock: false, server: false });
 
 async function sessionId(
 	userId: string,
 	method: "oidc" | "lti",
 	courseUserId: string | null = null,
 ): Promise<string> {
-	const { token } = await createSession(testDb.db, userId, 600, {
+	const { token } = await createSession(world.db, userId, 600, {
 		method,
 		courseUserId,
 	});
@@ -49,24 +30,24 @@ async function sessionId(
 // The preview gateway applies the same rules as loadSession.
 dbDescribe("loadMainSessionUser", () => {
 	test("returns the user of a live session", async () => {
-		const user = await insertTestUser(testDb.db);
+		const user = await insertTestUser(world.db);
 		expect(
-			(await loadMainSessionUser(testDb.db, await sessionId(user, "oidc")))?.id,
+			(await loadMainSessionUser(world.db, await sessionId(user, "oidc")))?.id,
 		).toBe(user);
 	});
 
 	test("refuses a launch session whose account is an administrator", async () => {
-		const admin = await insertTestUser(testDb.db, { role: "administrator" });
-		const course = await insertTestLtiUser(testDb.db);
+		const admin = await insertTestUser(world.db, { role: "administrator" });
+		const course = await insertTestLtiUser(world.db);
 		const id = await sessionId(admin, "lti", course);
-		expect(await loadMainSessionUser(testDb.db, id)).toBeNull();
+		expect(await loadMainSessionUser(world.db, id)).toBeNull();
 	});
 
 	test("refuses a course account retired by a link", async () => {
-		const sso = await insertTestUser(testDb.db);
-		const course = await insertTestLtiUser(testDb.db);
+		const sso = await insertTestUser(world.db);
+		const course = await insertTestLtiUser(world.db);
 		const id = await sessionId(course, "lti");
-		await testDb.db
+		await world.db
 			.insertInto("account_links")
 			.values({
 				course_user_id: course,
@@ -75,20 +56,20 @@ dbDescribe("loadMainSessionUser", () => {
 				archived_at: null,
 			})
 			.execute();
-		expect(await loadMainSessionUser(testDb.db, id)).toBeNull();
+		expect(await loadMainSessionUser(world.db, id)).toBeNull();
 	});
 });
 
 // ── The authorize lookup cache (ADR 0034 rulings 10 and 11) ──
 
 dbDescribe("createPreviewLookupCache", () => {
-	async function world() {
-		const user = await insertTestUser(testDb.db);
-		const { token: mainToken } = await createSession(testDb.db, user, 600, {
+	async function scene() {
+		const user = await insertTestUser(world.db);
+		const { token: mainToken } = await createSession(world.db, user, 600, {
 			method: "oidc",
 			courseUserId: null,
 		});
-		const workspace = await testDb.db
+		const workspace = await world.db
 			.insertInto("workspaces")
 			.values({
 				owner_user_id: user,
@@ -97,7 +78,7 @@ dbDescribe("createPreviewLookupCache", () => {
 			})
 			.returning("id")
 			.executeTakeFirstOrThrow();
-		const token = await createPreviewSession(testDb.db, {
+		const token = await createPreviewSession(world.db, {
 			userId: user,
 			sessionId: hashSessionToken(mainToken),
 			workspaceId: workspace.id,
@@ -110,7 +91,7 @@ dbDescribe("createPreviewLookupCache", () => {
 	/** The test database, counting every query it runs. */
 	function countingDb() {
 		let queries = 0;
-		const db = testDb.db.withPlugin({
+		const db = world.db.withPlugin({
 			transformQuery(args) {
 				queries += 1;
 				return args.node;
@@ -123,7 +104,7 @@ dbDescribe("createPreviewLookupCache", () => {
 	}
 
 	test("returns all three rows and serves repeats from memory for two seconds", async () => {
-		const { user, workspaceId, token } = await world();
+		const { user, workspaceId, token } = await scene();
 		const { db, count } = countingDb();
 		let clock = 0;
 		const cache = createPreviewLookupCache(db, PRESENCE, () => clock);
@@ -142,12 +123,12 @@ dbDescribe("createPreviewLookupCache", () => {
 	});
 
 	test("after the window a stop and a sign-out are seen", async () => {
-		const { workspaceId, mainToken, token } = await world();
+		const { workspaceId, mainToken, token } = await scene();
 		let clock = 0;
-		const cache = createPreviewLookupCache(testDb.db, PRESENCE, () => clock);
+		const cache = createPreviewLookupCache(world.db, PRESENCE, () => clock);
 		expect((await cache.get(token)).workspace?.state).toBe("running");
 
-		await testDb.db
+		await world.db
 			.updateTable("workspaces")
 			.set({ state: "stopped" })
 			.where("id", "=", workspaceId)
@@ -155,7 +136,7 @@ dbDescribe("createPreviewLookupCache", () => {
 		clock += PREVIEW_LOOKUP_TTL_MS;
 		expect((await cache.get(token)).workspace?.state).toBe("stopped");
 
-		await testDb.db
+		await world.db
 			.deleteFrom("sessions")
 			.where("id", "=", hashSessionToken(mainToken))
 			.execute();
@@ -164,11 +145,11 @@ dbDescribe("createPreviewLookupCache", () => {
 	});
 
 	test("keeps nothing for an unknown or revoked cookie", async () => {
-		const { token } = await world();
-		const cache = createPreviewLookupCache(testDb.db, PRESENCE);
+		const { token } = await scene();
+		const cache = createPreviewLookupCache(world.db, PRESENCE);
 		expect((await cache.get("made-up")).session).toBeNull();
 		expect(cache.size).toBe(0);
-		await testDb.db
+		await world.db
 			.updateTable("preview_sessions")
 			.set({ revoked_at: new Date().toISOString() })
 			.execute();
@@ -177,9 +158,9 @@ dbDescribe("createPreviewLookupCache", () => {
 	});
 
 	test("is keyed by the cookie: another cookie gets its own rows", async () => {
-		const a = await world();
-		const b = await world();
-		const cache = createPreviewLookupCache(testDb.db, PRESENCE);
+		const a = await scene();
+		const b = await scene();
+		const cache = createPreviewLookupCache(world.db, PRESENCE);
 		expect((await cache.get(a.token)).user?.id).toBe(a.user);
 		expect((await cache.get(b.token)).user?.id).toBe(b.user);
 		expect((await cache.get(a.token)).user?.id).toBe(a.user);
@@ -189,8 +170,8 @@ dbDescribe("createPreviewLookupCache", () => {
 	});
 
 	test("a lookup in flight when the cache is cleared does not store its rows", async () => {
-		const { token } = await world();
-		const cache = createPreviewLookupCache(testDb.db, PRESENCE);
+		const { token } = await scene();
+		const cache = createPreviewLookupCache(world.db, PRESENCE);
 		const pending = cache.get(token);
 		clearPreviewLookups();
 		expect((await pending).user).not.toBeNull();
@@ -198,8 +179,8 @@ dbDescribe("createPreviewLookupCache", () => {
 	});
 
 	test("a closed cache holds nothing and is no longer cleared with the rest", async () => {
-		const { token } = await world();
-		const cache = createPreviewLookupCache(testDb.db, PRESENCE);
+		const { token } = await scene();
+		const cache = createPreviewLookupCache(world.db, PRESENCE);
 		await cache.get(token);
 		cache.close();
 		expect(cache.size).toBe(0);
@@ -209,10 +190,10 @@ dbDescribe("createPreviewLookupCache", () => {
 	});
 
 	test("drops expired entries as it adds new ones", async () => {
-		const a = await world();
-		const b = await world();
+		const a = await scene();
+		const b = await scene();
 		let clock = 0;
-		const cache = createPreviewLookupCache(testDb.db, PRESENCE, () => clock);
+		const cache = createPreviewLookupCache(world.db, PRESENCE, () => clock);
 		await cache.get(a.token);
 		clock += PREVIEW_LOOKUP_TTL_MS;
 		await cache.get(b.token);
@@ -224,14 +205,14 @@ dbDescribe("createPreviewLookupCache", () => {
 
 dbDescribe("exchangeGrant", () => {
 	test("a session that fails to start leaves the ticket unspent", async () => {
-		const user = await insertTestUser(testDb.db);
-		const workspace = await testDb.db
+		const user = await insertTestUser(world.db);
+		const workspace = await world.db
 			.insertInto("workspaces")
 			.values({ owner_user_id: user, label: "spend-check", state: "running" })
 			.returning("id")
 			.executeTakeFirstOrThrow();
 		const host = "spend-check-5173.preview.localhost";
-		const { ticket } = await createGrant(testDb.db, {
+		const { ticket } = await createGrant(world.db, {
 			userId: user,
 			sessionId: await sessionId(user, "oidc"),
 			workspaceId: workspace.id,
@@ -242,7 +223,7 @@ dbDescribe("exchangeGrant", () => {
 		});
 		// The first session insert fails, as a lost connection would.
 		let failed = false;
-		const failingOnce = testDb.db.withPlugin({
+		const failingOnce = world.db.withPlugin({
 			transformQuery(args) {
 				const node = args.node as {
 					kind: string;
@@ -266,10 +247,10 @@ dbDescribe("exchangeGrant", () => {
 			exchangeGrant(failingOnce, ticket, host, ["top-level"]),
 		).rejects.toThrow("the session insert failed");
 		expect(failed).toBe(true);
-		const exchanged = await exchangeGrant(testDb.db, ticket, host, ["top-level"]);
+		const exchanged = await exchangeGrant(world.db, ticket, host, ["top-level"]);
 		expect(exchanged?.grant.workspace_id).toBe(workspace.id);
 		expect(exchanged?.token).toEqual(expect.any(String));
 		// Spent now, so a replay is refused.
-		expect(await exchangeGrant(testDb.db, ticket, host, ["top-level"])).toBeNull();
+		expect(await exchangeGrant(world.db, ticket, host, ["top-level"])).toBeNull();
 	});
 });
