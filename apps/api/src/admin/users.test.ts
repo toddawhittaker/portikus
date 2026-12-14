@@ -264,6 +264,12 @@ dbDescribe("listAdminUsers fills each workspace's usage (SPEC.md section 20.1)",
 		await t.truncate();
 	});
 
+	/** When the test began; samples are stamped from it, so their spacing is exact. */
+	let base = Date.now();
+	beforeEach(() => {
+		base = Date.now();
+	});
+
 	async function addWorkspace(label: string, instance: string | null): Promise<string> {
 		const owner = await insertTestUser(t.db, { display_name: label });
 		const row = await t.db
@@ -289,7 +295,7 @@ dbDescribe("listAdminUsers fills each workspace's usage (SPEC.md section 20.1)",
 			.insertInto("workspace_usage_samples")
 			.values({
 				workspace_id: workspaceId,
-				observed_at: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+				observed_at: new Date(base - minutesAgo * 60_000).toISOString(),
 				cpu_usage_ns: n * 30e9,
 				boot_marker: extra.boot ?? 7,
 				cpu_limit: 2,
@@ -348,11 +354,8 @@ dbDescribe("listAdminUsers fills each workspace's usage (SPEC.md section 20.1)",
 		const byLabel = new Map(users.map((u) => [u.workspace?.label, u.workspace?.usage]));
 
 		const runner = byLabel.get("Runner");
-		// The samples are stamped as they are inserted, so the spans are a few milliseconds off.
-		expect(runner?.windows["15"]?.short).toBe(true);
-		expect(runner?.windows["15"]?.seconds).toBeCloseTo(120, 0);
-		expect(runner?.windows["1"]?.short).toBe(false);
-		expect(runner?.windows["1"]?.seconds).toBeCloseTo(60, 0);
+		expect(runner?.windows["15"]).toMatchObject({ short: true, seconds: 120 });
+		expect(runner?.windows["1"]).toMatchObject({ short: false, seconds: 60 });
 		expect(runner?.windows["5"]?.cpuPercent).toBeCloseTo(25, 3);
 		expect(runner?.storage).toMatchObject({ totalBytes: 10, dockerBytes: 3 });
 

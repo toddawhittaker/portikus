@@ -12,7 +12,7 @@ import type { Kysely } from "kysely";
  * plus two sample intervals, so the newest sample at or before the window's
  * start is among them (SPEC.md section 20.1).
  */
-export const USAGE_LOOKBACK_MINUTES = 17;
+const USAGE_LOOKBACK_MINUTES = 17;
 
 type Host = NonNullable<HealthSample["host"]>;
 
