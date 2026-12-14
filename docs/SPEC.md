@@ -6557,7 +6557,8 @@ restored from the admin Backups tab (section 20.1).
   3, and removes no set younger than 14 days. On a server that backs itself
   up, the number kept is a `portikus setup` answer, `backup_keep` (1 to 999,
   default 14, `portikus_backup_keep` in portikus.yaml), so it survives
-  upgrades. Setup writes it to `/etc/portikus/backup.env` (root, 0644, that
+  upgrades; `sudo dpkg-reconfigure portikus` asks it, or a hand edit of
+  portikus.yaml followed by `sudo portikus setup` changes it. Setup writes it to `/etc/portikus/backup.env` (root, 0644, that
   value alone, as `PORTIKUS_SETUP_BACKUP_KEEP`), which both
   `portikus-backup.service` and `portikus-backup-channel.service` read with
   `EnvironmentFile=-`. A unit's own `PORTIKUS_BACKUP_KEEP`, as an older

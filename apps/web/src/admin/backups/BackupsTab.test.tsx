@@ -131,7 +131,7 @@ test("the sets kept read as the host reports them, with where to change them", a
 	expect(within(row).queryAllByRole("button")).toEqual([]);
 });
 
-test("on a server that backs itself up, the sets kept say to change them with portikus setup", async () => {
+test("on a server that backs itself up, the sets kept say to change them with dpkg-reconfigure", async () => {
 	const host = backups().host;
 	if (!host) throw new Error("no host");
 	const data = backups({ host: { ...host, floor: { keepComplete: 3, keep: 1 } } });
@@ -152,7 +152,7 @@ test("on a server that backs itself up, the sets kept say to change them with po
 	const row = await screen.findByTestId("backups-keep");
 	await waitFor(() =>
 		expect(row.textContent).toBe(
-			"The newest complete set. To change it, run sudo portikus setup on this server.",
+			"The newest complete set. To change it, run sudo dpkg-reconfigure portikus on this server.",
 		),
 	);
 });

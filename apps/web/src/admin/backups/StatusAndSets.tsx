@@ -146,7 +146,8 @@ function KeptText({ keep, local }: { keep: number; local: boolean }) {
 	return (
 		<>
 			{sets}. To change it, run{" "}
-			<code className="pk-mono-body">sudo portikus setup</code> on this server.
+			<code className="pk-mono-body">sudo dpkg-reconfigure portikus</code> on this
+			server.
 		</>
 	);
 }

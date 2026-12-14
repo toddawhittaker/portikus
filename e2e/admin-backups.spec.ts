@@ -309,7 +309,7 @@ test("the status card shows the sets the server keeps, read-only, and where to c
 	await openTab(page);
 	const row = page.getByTestId("backups-keep");
 	await expect(row).toHaveText(
-		/^The newest 30 complete sets(\. To change it, run sudo portikus setup on this server\.|, as set on the backup host\.)$/,
+		/^The newest 30 complete sets(\. To change it, run sudo dpkg-reconfigure portikus on this server\.|, as set on the backup host\.)$/,
 	);
 	await expect(row.getByRole("button")).toHaveCount(0);
 	await expect(row.getByRole("textbox")).toHaveCount(0);
