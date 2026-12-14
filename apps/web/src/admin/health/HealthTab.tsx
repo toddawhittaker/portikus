@@ -37,7 +37,7 @@ export function sampleAge(sampledAt: string, now: number): string {
 }
 
 /** "12 of 100 Mbit/s", the use as a dash when two samples cannot be compared, or "off" for a class that is off. */
-export function shapingText(cls: HealthShapingClass | null): string {
+function shapingText(cls: HealthShapingClass | null): string {
 	if (cls === null) return "off";
 	const used =
 		cls.usedMbit === null
