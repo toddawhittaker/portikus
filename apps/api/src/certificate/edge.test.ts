@@ -5,21 +5,16 @@
  */
 import type { ApiConfig } from "@portikus/config";
 import type { ListeningService } from "@portikus/contracts";
-import {
-	createTestDb,
-	dbDescribe,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { testConfig } from "../testing/test-support.js";
+import { dbDescribe, insertTestUser } from "@portikus/db/testing";
+import { beforeAll, expect, test } from "vitest";
+import { testConfig, useApiWorld } from "../testing/test-support.js";
 import {
 	askAllows,
 	NEW_NAMES_PER_WORKSPACE_PER_HOUR,
 	PreviewApprovals,
 } from "./edge.js";
 
-let testDb: TestDb;
+const world = useApiWorld({ mock: false, server: false });
 let config: ApiConfig;
 
 /** A registry where only `listening` (workspace id and port) has a listener. */
@@ -33,25 +28,16 @@ function registry(listening: Array<[string, number]>, system: number[] = []) {
 }
 
 async function workspace(label: string, state: "running" | "stopped") {
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("workspaces")
-		.values({ owner_user_id: await insertTestUser(testDb.db), state, label })
+		.values({ owner_user_id: await insertTestUser(world.db), state, label })
 		.returning("id")
 		.executeTakeFirstOrThrow();
 	return row.id;
 }
 
 beforeAll(async () => {
-	testDb = await createTestDb();
 	config = testConfig("https://issuer.invalid");
-});
-
-afterAll(async () => {
-	await testDb.close();
-});
-
-beforeEach(async () => {
-	await testDb.truncate();
 });
 
 dbDescribe("askAllows", () => {
@@ -61,13 +47,13 @@ dbDescribe("askAllows", () => {
 	test("allows the site name", async () => {
 		const site = new URL(config.PUBLIC_URL).hostname;
 		expect(
-			await askAllows(testDb.db, config, registry([]), new PreviewApprovals(), site),
+			await askAllows(world.db, config, registry([]), new PreviewApprovals(), site),
 		).toBe(true);
 	});
 
 	test("allows exactly the clearing host, and nothing beside it", async () => {
 		const ask = (name: string) =>
-			askAllows(testDb.db, config, registry([]), new PreviewApprovals(), name);
+			askAllows(world.db, config, registry([]), new PreviewApprovals(), name);
 		const suffix = config.PREVIEW_SUFFIX;
 		expect(await ask(`clear.${suffix}`)).toBe(true);
 		expect(await ask(`CLEAR.${suffix}`)).toBe(true);
@@ -88,7 +74,7 @@ dbDescribe("askAllows", () => {
 		const live = registry([[id, 3000]]);
 		expect(
 			await askAllows(
-				testDb.db,
+				world.db,
 				config,
 				live,
 				new PreviewApprovals(),
@@ -97,7 +83,7 @@ dbDescribe("askAllows", () => {
 		).toBe(true);
 		expect(
 			await askAllows(
-				testDb.db,
+				world.db,
 				config,
 				live,
 				new PreviewApprovals(),
@@ -106,7 +92,7 @@ dbDescribe("askAllows", () => {
 		).toBe(true);
 		expect(
 			await askAllows(
-				testDb.db,
+				world.db,
 				config,
 				live,
 				new PreviewApprovals(),
@@ -115,7 +101,7 @@ dbDescribe("askAllows", () => {
 		).toBe(false);
 		expect(
 			await askAllows(
-				testDb.db,
+				world.db,
 				config,
 				live,
 				new PreviewApprovals(),
@@ -124,7 +110,7 @@ dbDescribe("askAllows", () => {
 		).toBe(false);
 		expect(
 			await askAllows(
-				testDb.db,
+				world.db,
 				config,
 				registry([]),
 				new PreviewApprovals(),
@@ -137,7 +123,7 @@ dbDescribe("askAllows", () => {
 		const id = await workspace("bob", "stopped");
 		expect(
 			await askAllows(
-				testDb.db,
+				world.db,
 				config,
 				registry([[id, 3000]]),
 				new PreviewApprovals(),
@@ -150,7 +136,7 @@ dbDescribe("askAllows", () => {
 		await workspace("alice", "running");
 		expect(
 			await askAllows(
-				testDb.db,
+				world.db,
 				config,
 				registry([]),
 				new PreviewApprovals(),
@@ -164,7 +150,7 @@ dbDescribe("askAllows", () => {
 		const live = registry([[id, 5355]], [5355]);
 		expect(
 			await askAllows(
-				testDb.db,
+				world.db,
 				config,
 				live,
 				new PreviewApprovals(),
@@ -188,7 +174,7 @@ dbDescribe("askAllows", () => {
 			() => clock,
 		);
 		const ask = (label: string, port: number) =>
-			askAllows(testDb.db, config, live, approvals, preview(label, port));
+			askAllows(world.db, config, live, approvals, preview(label, port));
 		for (const port of ports.slice(0, NEW_NAMES_PER_WORKSPACE_PER_HOUR)) {
 			expect(await ask("alice", port)).toBe(true);
 		}

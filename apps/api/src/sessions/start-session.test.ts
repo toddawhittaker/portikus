@@ -5,9 +5,9 @@
  */
 import { DEX_ACCOUNT_ISSUER, dexLocalSubject, dexSubject } from "@portikus/auth";
 import type { SiteView } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import type { FastifyReply } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { REMOVED_NAMESPACE } from "../site/removed-namespace.js";
 import {
@@ -15,7 +15,7 @@ import {
 	providerNamespace,
 	upstreamIssuerOf,
 } from "../site/signin.js";
-import { testConfig } from "../testing/test-support.js";
+import { testConfig, useApiWorld } from "../testing/test-support.js";
 import { completeSignIn } from "./start-session.js";
 
 const VIEW: SiteView = {
@@ -44,17 +44,7 @@ const NEW_HOST: SiteView = {
 };
 
 const auth = toAuthOptions(testConfig("http://127.0.0.1:1"));
-let t: TestDb;
-
-beforeAll(async () => {
-	t = await createTestDb();
-});
-afterAll(async () => {
-	await t?.close();
-});
-beforeEach(async () => {
-	await t.truncate();
-});
+const world = useApiWorld({ mock: false, server: false });
 
 function reply(): FastifyReply {
 	return { setCookie: vi.fn() } as unknown as FastifyReply;
@@ -72,7 +62,7 @@ function person(userId: string, email: string) {
 
 /** An OIDC sign-in through the provider `view` describes. */
 function signIn(identity: ReturnType<typeof person>, view: SiteView | null) {
-	return completeSignIn(t.db, auth, reply(), {
+	return completeSignIn(world.db, auth, reply(), {
 		identity,
 		role: "student",
 		method: "oidc",
@@ -83,7 +73,7 @@ function signIn(identity: ReturnType<typeof person>, view: SiteView | null) {
 }
 
 async function account(subject: string) {
-	return t.db
+	return world.db
 		.selectFrom("users")
 		.selectAll()
 		.where("oidc_subject", "=", subject)
@@ -91,7 +81,7 @@ async function account(subject: string) {
 }
 
 async function sessionsOf(userId: string) {
-	return t.db
+	return world.db
 		.selectFrom("sessions")
 		.select("id")
 		.where("user_id", "=", userId)
@@ -100,7 +90,7 @@ async function sessionsOf(userId: string) {
 
 /** An administrator to receive site alerts, and an instructor grant for the old person. */
 async function seed() {
-	await t.db
+	await world.db
 		.insertInto("users")
 		.values({
 			oidc_issuer: DEX_ACCOUNT_ISSUER,
@@ -111,7 +101,7 @@ async function seed() {
 		})
 		.execute();
 	const old = person("u-1001", "ada@example.edu");
-	await t.db
+	await world.db
 		.insertInto("users")
 		.values({
 			oidc_issuer: old.issuer,
@@ -151,7 +141,7 @@ dbDescribe("upstream issuer at sign-in", () => {
 		// No session and no change to the old account, its grant or its binding.
 		expect(await sessionsOf(before.id)).toEqual(sessionsBefore);
 		expect(await account(old.subject)).toEqual(before);
-		const denied = await t.db
+		const denied = await world.db
 			.selectFrom("audit_events")
 			.selectAll()
 			.where("action", "=", "auth.login")
@@ -164,7 +154,7 @@ dbDescribe("upstream issuer at sign-in", () => {
 				metadata: { reason: "issuer_changed" },
 			}),
 		]);
-		const alerts = await t.db
+		const alerts = await world.db
 			.selectFrom("notifications")
 			.innerJoin("users", "users.id", "notifications.user_id")
 			.select(["users.role", "notifications.tone", "notifications.site_alert"])
@@ -180,7 +170,7 @@ dbDescribe("upstream issuer at sign-in", () => {
 			reason: "not_invited",
 		});
 		// ... but claims an invitation of their own, and gets none of the old grants.
-		await t.db
+		await world.db
 			.insertInto("account_invitations")
 			.values({ email: newcomer.email, display_name: "Bea", role: "student" })
 			.execute();
@@ -200,7 +190,7 @@ dbDescribe("upstream issuer at sign-in", () => {
 		if (!before) throw new Error("no account");
 
 		const invitee = { ...old, email: "mallory@other.example.org" };
-		await t.db
+		await world.db
 			.insertInto("account_invitations")
 			.values({ email: invitee.email, display_name: "Mallory", role: "instructor" })
 			.execute();
@@ -212,7 +202,7 @@ dbDescribe("upstream issuer at sign-in", () => {
 			});
 		}
 		// The invitation still waits, so it works once the older account is carried over or removed.
-		const invitation = await t.db
+		const invitation = await world.db
 			.selectFrom("account_invitations")
 			.select(["claimed_at", "claimed_by", "revoked_at"])
 			.executeTakeFirstOrThrow();
@@ -225,7 +215,7 @@ dbDescribe("upstream issuer at sign-in", () => {
 		expect(await account(old.subject)).toEqual(before);
 		expect(await sessionsOf(before.id)).toHaveLength(1);
 		// Administrators are told once, and the notice names both ways out.
-		const alerts = await t.db
+		const alerts = await world.db
 			.selectFrom("notifications")
 			.select(["title", "body"])
 			.where("site_alert", "=", true)
@@ -272,7 +262,7 @@ dbDescribe("upstream issuer at sign-in", () => {
 	});
 
 	test("a course launch is never checked", async () => {
-		const result = await completeSignIn(t.db, auth, reply(), {
+		const result = await completeSignIn(world.db, auth, reply(), {
 			identity: {
 				issuer: "lti:https://lms.example.edu",
 				subject: "learner-1",
@@ -291,7 +281,7 @@ dbDescribe("upstream issuer at sign-in", () => {
 });
 
 async function alertCount() {
-	const row = await t.db
+	const row = await world.db
 		.selectFrom("notifications")
 		.select((eb) => eb.fn.countAll<string>().as("n"))
 		.executeTakeFirstOrThrow();
@@ -301,7 +291,7 @@ async function alertCount() {
 dbDescribe("a removed single sign-on account (SPEC.md section 24.13)", () => {
 	test("is refused as disabled under any provider, with no alert and nothing changed", async () => {
 		const old = await seed();
-		await t.db
+		await world.db
 			.updateTable("users")
 			.set({
 				upstream_issuer: REMOVED_NAMESPACE,
@@ -317,7 +307,7 @@ dbDescribe("a removed single sign-on account (SPEC.md section 24.13)", () => {
 		expect(await alertCount()).toBe(0);
 		expect(await sessionsOf(before?.id ?? "")).toEqual([]);
 		expect(await account(old.subject)).toEqual(before);
-		const denied = await t.db
+		const denied = await world.db
 			.selectFrom("audit_events")
 			.select(["target", "metadata"])
 			.where("action", "=", "auth.login")
@@ -345,7 +335,7 @@ dbDescribe("the refused-sign-in alert", () => {
 		}
 		expect(await alertCount()).toBe(1);
 		// Each refusal is still audited.
-		const denied = await t.db
+		const denied = await world.db
 			.selectFrom("audit_events")
 			.select("id")
 			.where("action", "=", "auth.login")
@@ -360,7 +350,7 @@ dbDescribe("the refused-sign-in alert", () => {
 		// Carried over to the new issuer, then the issuer changes back: alert again.
 		const admin = await account(dexLocalSubject("local-admin"));
 		await carryOverAccounts(
-			t.db,
+			world.db,
 			{ namespace: providerNamespace(NEW_ISSUER) ?? "", connector: "oidc" },
 			admin?.id ?? "",
 			"trial-1",
@@ -434,7 +424,7 @@ dbDescribe("an LDAP namespace names the directory", () => {
 	test("another directory's same uid does not reach the account", async () => {
 		await seed();
 		const jdoe = { ...person("x", "jdoe@example.edu"), subject: uid.subject };
-		await t.db
+		await world.db
 			.insertInto("users")
 			.values({
 				oidc_issuer: DEX_ACCOUNT_ISSUER,

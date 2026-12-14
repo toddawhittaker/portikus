@@ -5,9 +5,10 @@
  */
 import { aiKeySealKey, openSecret, secondFactorKey } from "@portikus/auth";
 import { AI_NOTICE_VERSION, AssistantUnavailableReason } from "@portikus/contracts";
-import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { OUTBOUND_DESTINATIONS } from "@portikus/observability";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import type { ModelSettings } from "./model.js";
 
 const made = vi.hoisted(() => ({
@@ -43,8 +44,7 @@ const {
 } = await import("./settings.js");
 const { recordUsage } = await import("./usage.js");
 
-const skip = !hasTestDb();
-let testDb: TestDb;
+const world = useApiWorld({ mock: false, server: false });
 
 const KEY = "fake-provider-key-for-tests-WXYZ";
 const CONFIG = {
@@ -53,27 +53,15 @@ const CONFIG = {
 	AI_TEST_BASE_URL: undefined as string | undefined,
 };
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-});
-
 beforeEach(async () => {
 	made.calls.length = 0;
 	made.proxyUrls.length = 0;
 	made.destinations.length = 0;
-	if (skip) return;
-	await testDb.truncate();
 });
 
 /** A fully set up, switched-on row. */
 async function ready(over: Record<string, unknown> = {}): Promise<void> {
-	await testDb.db
+	await world.db
 		.updateTable("ai_settings")
 		.set({
 			enabled: true,
@@ -90,7 +78,7 @@ async function ready(over: Record<string, unknown> = {}): Promise<void> {
 
 dbDescribe("loadAiSettings", () => {
 	test("reads the row migration 0061 inserts: off, no key, the default limits", async () => {
-		expect(await loadAiSettings(testDb.db)).toEqual({
+		expect(await loadAiSettings(world.db)).toEqual({
 			enabled: false,
 			providerKind: null,
 			baseUrl: null,
@@ -113,7 +101,7 @@ dbDescribe("loadAiSettings", () => {
 dbDescribe("openModelClient", () => {
 	test("is off until switched on, whatever else is set", async () => {
 		await ready({ enabled: false });
-		expect(await openModelClient(testDb.db, CONFIG)).toEqual({ unavailable: "off" });
+		expect(await openModelClient(world.db, CONFIG)).toEqual({ unavailable: "off" });
 		expect(made.calls).toEqual([]);
 	});
 
@@ -124,12 +112,12 @@ dbDescribe("openModelClient", () => {
 			{ model: null },
 		]) {
 			await ready(missing);
-			expect(await openModelClient(testDb.db, CONFIG), JSON.stringify(missing)).toEqual(
-				{ unavailable: "incomplete" },
-			);
+			expect(await openModelClient(world.db, CONFIG), JSON.stringify(missing)).toEqual({
+				unavailable: "incomplete",
+			});
 		}
 		await ready({ key_sealed: null, key_hint: null });
-		expect(await openModelClient(testDb.db, CONFIG)).toEqual({ unavailable: "no-key" });
+		expect(await openModelClient(world.db, CONFIG)).toEqual({ unavailable: "no-key" });
 	});
 
 	test("a saved address the base address rule now refuses is incomplete, and no client is made", async () => {
@@ -139,7 +127,7 @@ dbDescribe("openModelClient", () => {
 			"http://api.openai.com/v1",
 		]) {
 			await ready({ base_url });
-			expect(await openModelClient(testDb.db, CONFIG), base_url).toEqual({
+			expect(await openModelClient(world.db, CONFIG), base_url).toEqual({
 				unavailable: "incomplete",
 			});
 		}
@@ -149,7 +137,7 @@ dbDescribe("openModelClient", () => {
 	test("a sealed key that no longer opens (a restore without the key file) is key-unreadable", async () => {
 		await ready();
 		expect(
-			await openModelClient(testDb.db, {
+			await openModelClient(world.db, {
 				...CONFIG,
 				SECOND_FACTOR_KEY: "a0".repeat(32),
 			}),
@@ -158,28 +146,28 @@ dbDescribe("openModelClient", () => {
 
 	test("needs the notice accepted at the current version", async () => {
 		await ready({ notice_version: null });
-		expect(await openModelClient(testDb.db, CONFIG)).toEqual({ unavailable: "notice" });
+		expect(await openModelClient(world.db, CONFIG)).toEqual({ unavailable: "notice" });
 		await ready({ notice_version: AI_NOTICE_VERSION - 1 });
-		expect(await openModelClient(testDb.db, CONFIG)).toEqual({ unavailable: "notice" });
+		expect(await openModelClient(world.db, CONFIG)).toEqual({ unavailable: "notice" });
 	});
 
 	test("stops when this month's tokens reach the cap, counting every purpose", async () => {
 		await ready({ monthly_token_cap: 1000 });
 		const usage = { input: 400, output: 100, cacheRead: 0, cacheWrite: 0 };
-		await recordUsage(testDb.db, {
+		await recordUsage(world.db, {
 			userId: null,
 			purpose: "assistant",
 			model: "m",
 			usage,
 		});
-		expect(await openModelClient(testDb.db, CONFIG)).not.toHaveProperty("unavailable");
-		await recordUsage(testDb.db, {
+		expect(await openModelClient(world.db, CONFIG)).not.toHaveProperty("unavailable");
+		await recordUsage(world.db, {
 			userId: null,
 			purpose: "pricing",
 			model: "m",
 			usage,
 		});
-		expect(await openModelClient(testDb.db, CONFIG)).toEqual({
+		expect(await openModelClient(world.db, CONFIG)).toEqual({
 			unavailable: "monthly-cap",
 		});
 	});
@@ -189,7 +177,7 @@ dbDescribe("openModelClient", () => {
 			provider_kind: "anthropic",
 			base_url: "https://api.anthropic.com/v1",
 		});
-		const opened = await openModelClient(testDb.db, CONFIG);
+		const opened = await openModelClient(world.db, CONFIG);
 		expect(opened).toHaveProperty("client");
 		expect(opened).toMatchObject({
 			settings: {
@@ -211,7 +199,7 @@ dbDescribe("openModelClient", () => {
 
 	test("the test address replaces the saved one and skips the proxy, under the same row, for the browser run", async () => {
 		await ready();
-		await openModelClient(testDb.db, {
+		await openModelClient(world.db, {
 			...CONFIG,
 			AI_TEST_BASE_URL: "http://127.0.0.1:9/v1",
 		});
@@ -227,7 +215,7 @@ dbDescribe("openModelClient", () => {
 dbDescribe("modelClientFor", () => {
 	test("works while the feature is off, so the page can test before switching on", async () => {
 		await ready({ enabled: false, notice_version: null });
-		expect(modelClientFor(await loadAiSettings(testDb.db), CONFIG)).not.toBeNull();
+		expect(modelClientFor(await loadAiSettings(world.db), CONFIG)).not.toBeNull();
 	});
 });
 

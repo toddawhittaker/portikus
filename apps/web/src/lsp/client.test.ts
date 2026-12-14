@@ -6,6 +6,7 @@
 import { CloseCode, LANGUAGE_SERVER_MAX_DOCUMENT_BYTES } from "@portikus/contracts";
 import type * as Monaco from "monaco-editor";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { FakeWebSocket } from "../test-socket.js";
 import {
 	answerServerRequest,
 	fitsDocumentLimit,
@@ -26,49 +27,24 @@ interface Sent {
 	error?: unknown;
 }
 
-class FakeWebSocket {
-	static OPEN = 1;
-	static all: FakeWebSocket[] = [];
-	readyState = 0;
-	sent: Sent[] = [];
-	onopen: (() => void) | null = null;
-	onmessage: ((event: { data: string }) => void) | null = null;
-	onclose: ((event: { code: number; reason: string }) => void) | null = null;
-	onerror: (() => void) | null = null;
-	constructor(readonly url: string) {
-		FakeWebSocket.all.push(this);
-	}
-	send(data: string) {
-		this.sent.push(JSON.parse(data));
-	}
-	close() {
-		this.readyState = 3;
-	}
-	open() {
-		this.readyState = 1;
-		this.onopen?.();
-	}
-	receive(message: object) {
-		this.onmessage?.({ data: JSON.stringify({ jsonrpc: "2.0", ...message }) });
-	}
-	serverClose(code: number, reason = "") {
-		this.readyState = 3;
-		this.onclose?.({ code, reason });
-	}
-	methods() {
-		return this.sent.map((message) => message.method);
-	}
-	/** Open and answer `initialize` with these capabilities. */
-	async ready(capabilities: object = {}) {
-		this.open();
-		const init = this.sent.find((message) => message.method === "initialize");
-		this.receive({ id: init?.id, result: { capabilities } });
-		await Promise.resolve();
-		await Promise.resolve();
-	}
+/** What the client sent, parsed. */
+const sent = (socket: FakeWebSocket) => socket.sentJson() as unknown as Sent[];
+const methods = (socket: FakeWebSocket) =>
+	sent(socket).map((message) => message.method);
+/** Delivers one JSON-RPC message from the server. */
+const receive = (socket: FakeWebSocket, message: object) =>
+	socket.text({ jsonrpc: "2.0", ...message });
+
+/** Open and answer `initialize` with these capabilities. */
+async function ready(socket: FakeWebSocket, capabilities: object = {}) {
+	socket.open();
+	const init = sent(socket).find((message) => message.method === "initialize");
+	receive(socket, { id: init?.id, result: { capabilities } });
+	await Promise.resolve();
+	await Promise.resolve();
 }
 
-const latest = () => FakeWebSocket.all[FakeWebSocket.all.length - 1] as FakeWebSocket;
+const latest = () => FakeWebSocket.last as FakeWebSocket;
 
 function fakeModel(text: string, language = "python") {
 	let version = 1;
@@ -113,7 +89,7 @@ function makeClient(onDisabled = vi.fn()) {
 const status = () => useCodeHelpStore.getState().status.p1?.python;
 
 beforeEach(() => {
-	FakeWebSocket.all = [];
+	FakeWebSocket.reset();
 	setModelMarkers.mockClear();
 	useCodeHelpStore.getState().clearProject("p1");
 	vi.stubGlobal("WebSocket", FakeWebSocket);
@@ -206,14 +182,14 @@ test("a tracked model opens the socket, initializes, then is opened on the serve
 	client.track(asModel(model), "src/main.py");
 	expect(FakeWebSocket.all).toHaveLength(1);
 	expect(status()?.state).toBe("starting");
-	await latest().ready();
+	await ready(latest());
 	expect(status()?.state).toBe("ready");
-	expect(latest().methods()).toEqual([
+	expect(methods(latest())).toEqual([
 		"initialize",
 		"initialized",
 		"textDocument/didOpen",
 	]);
-	const open = latest().sent[2]?.params;
+	const open = sent(latest())[2]?.params;
 	expect(open.textDocument).toMatchObject({
 		uri: "file:///home/student/projects/demo/src/main.py",
 		languageId: "python",
@@ -227,7 +203,7 @@ test("an edit is sent as an incremental change with 0-based positions", async ()
 	const client = makeClient();
 	const model = fakeModel("x = 1\n");
 	client.track(asModel(model), "main.py");
-	await latest().ready();
+	await ready(latest());
 	model.edit("x = 12\n");
 	client.change(asModel(model), {
 		changes: [
@@ -239,7 +215,7 @@ test("an edit is sent as an incremental change with 0-based positions", async ()
 			},
 		],
 	} as unknown as Monaco.editor.IModelContentChangedEvent);
-	const change = latest().sent.find((m) => m.method === "textDocument/didChange");
+	const change = sent(latest()).find((m) => m.method === "textDocument/didChange");
 	expect(change?.params).toEqual({
 		textDocument: { uri: "file:///home/student/projects/demo/main.py", version: 2 },
 		contentChanges: [
@@ -256,8 +232,8 @@ test("an edit is sent as an incremental change with 0-based positions", async ()
 test("a file over the limit is never sent", async () => {
 	const client = makeClient();
 	client.track(asModel(fakeModel("a".repeat(600 * 1024))), "big.py");
-	await latest().ready();
-	expect(latest().methods()).not.toContain("textDocument/didOpen");
+	await ready(latest());
+	expect(methods(latest())).not.toContain("textDocument/didOpen");
 	client.dispose();
 });
 
@@ -266,8 +242,8 @@ test("an error answer to initialize shows unavailable, not starting for ever", a
 	client.track(asModel(fakeModel("x = 1\n")), "main.py");
 	const socket = latest();
 	socket.open();
-	const init = socket.sent.find((message) => message.method === "initialize");
-	socket.receive({ id: init?.id, error: { code: -32603, message: "broken install" } });
+	const init = sent(socket).find((message) => message.method === "initialize");
+	receive(socket, { id: init?.id, error: { code: -32603, message: "broken install" } });
 	await Promise.resolve();
 	await Promise.resolve();
 	expect(status()?.state).toBe("unavailable");
@@ -284,8 +260,8 @@ test("a file with no problems left keeps no entry in the store", async () => {
 	const client = makeClient();
 	const model = fakeModel("x\n");
 	client.track(asModel(model), "main.py");
-	await latest().ready();
-	latest().receive({
+	await ready(latest());
+	receive(latest(), {
 		method: "textDocument/publishDiagnostics",
 		params: {
 			uri: "file:///home/student/projects/demo/main.py",
@@ -307,8 +283,8 @@ test("pushed diagnostics become markers and problems", async () => {
 	const client = makeClient();
 	const model = fakeModel("x\n");
 	client.track(asModel(model), "main.py");
-	await latest().ready();
-	latest().receive({
+	await ready(latest());
+	receive(latest(), {
 		method: "textDocument/publishDiagnostics",
 		params: {
 			uri: "file:///home/student/projects/demo/main.py",
@@ -342,9 +318,9 @@ test("pushed diagnostics become markers and problems", async () => {
 test("a pull-diagnostics server is asked after open", async () => {
 	const client = makeClient();
 	client.track(asModel(fakeModel("let x\n", "typescript")), "a.ts");
-	await latest().ready({ diagnosticProvider: { interFileDependencies: true } });
+	await ready(latest(), { diagnosticProvider: { interFileDependencies: true } });
 	vi.advanceTimersByTime(400);
-	const pull = latest().sent.find((m) => m.method === "textDocument/diagnostic");
+	const pull = sent(latest()).find((m) => m.method === "textDocument/diagnostic");
 	expect(pull?.params).toEqual({
 		textDocument: { uri: "file:///home/student/projects/demo/a.ts" },
 	});
@@ -358,13 +334,13 @@ test("a server's diagnostic refresh pulls the open files again", async () => {
 	expect(params.capabilities.workspace?.diagnostics?.refreshSupport).toBe(true);
 	const client = makeClient();
 	client.track(asModel(fakeModel("let x\n", "typescript")), "a.ts");
-	await latest().ready({ diagnosticProvider: { interFileDependencies: true } });
+	await ready(latest(), { diagnosticProvider: { interFileDependencies: true } });
 	vi.advanceTimersByTime(400);
 	const pulls = () =>
-		latest().sent.filter((m) => m.method === "textDocument/diagnostic").length;
+		sent(latest()).filter((m) => m.method === "textDocument/diagnostic").length;
 	const before = pulls();
-	latest().receive({ id: 7, method: "workspace/diagnostic/refresh" });
-	expect(latest().sent.find((m) => m.id === 7)).toMatchObject({ result: null });
+	receive(latest(), { id: 7, method: "workspace/diagnostic/refresh" });
+	expect(sent(latest()).find((m) => m.id === 7)).toMatchObject({ result: null });
 	vi.advanceTimersByTime(400);
 	expect(pulls()).toBe(before + 1);
 	client.dispose();
@@ -373,33 +349,33 @@ test("a server's diagnostic refresh pulls the open files again", async () => {
 test("the server's own requests are answered on the socket", async () => {
 	const client = makeClient();
 	client.track(asModel(fakeModel("x\n")), "main.py");
-	await latest().ready();
-	latest().receive({
+	await ready(latest());
+	receive(latest(), {
 		id: 7,
 		method: "client/registerCapability",
 		params: { registrations: [] },
 	});
-	latest().receive({
+	receive(latest(), {
 		id: 8,
 		method: "workspace/configuration",
 		params: { items: [{}] },
 	});
-	latest().receive({ id: 9, method: "workspace/executeCommand", params: {} });
-	expect(latest().sent.find((m) => m.id === 7)).toMatchObject({ result: null });
-	expect(latest().sent.find((m) => m.id === 8)).toMatchObject({ result: [{}] });
-	expect(latest().sent.find((m) => m.id === 9)?.error).toBeDefined();
+	receive(latest(), { id: 9, method: "workspace/executeCommand", params: {} });
+	expect(sent(latest()).find((m) => m.id === 7)).toMatchObject({ result: null });
+	expect(sent(latest()).find((m) => m.id === 8)).toMatchObject({ result: [{}] });
+	expect(sent(latest()).find((m) => m.id === 9)?.error).toBeDefined();
 	client.dispose();
 });
 
 test("files changed on disk are sent as watched-file changes", async () => {
 	const client = makeClient();
 	client.track(asModel(fakeModel("x\n")), "main.py");
-	await latest().ready();
+	await ready(latest());
 	client.filesChanged(["lib/util.py"]);
-	const sent = latest().sent.find(
+	const watched = sent(latest()).find(
 		(m) => m.method === "workspace/didChangeWatchedFiles",
 	);
-	expect(sent?.params).toEqual({
+	expect(watched?.params).toEqual({
 		changes: [{ uri: "file:///home/student/projects/demo/lib/util.py", type: 2 }],
 	});
 	client.dispose();
@@ -408,8 +384,8 @@ test("files changed on disk are sent as watched-file changes", async () => {
 test("REPLACED stops and waits for Use here", async () => {
 	const client = makeClient();
 	client.track(asModel(fakeModel("x\n")), "main.py");
-	await latest().ready();
-	latest().serverClose(CloseCode.LANGUAGE_SERVER_REPLACED);
+	await ready(latest());
+	latest().drop(CloseCode.LANGUAGE_SERVER_REPLACED);
 	expect(status()?.state).toBe("replaced");
 	vi.advanceTimersByTime(60_000);
 	client.wake();
@@ -424,8 +400,8 @@ test("IDLE shows nothing and reconnects at the next edit or focus", async () => 
 	const client = makeClient();
 	const model = fakeModel("x\n");
 	client.track(asModel(model), "main.py");
-	await latest().ready();
-	latest().serverClose(CloseCode.LANGUAGE_SERVER_IDLE);
+	await ready(latest());
+	latest().drop(CloseCode.LANGUAGE_SERVER_IDLE);
 	expect(status()?.state).toBe("quiet");
 	vi.advanceTimersByTime(60_000);
 	expect(FakeWebSocket.all).toHaveLength(1);
@@ -433,8 +409,8 @@ test("IDLE shows nothing and reconnects at the next edit or focus", async () => 
 		changes: [],
 	} as unknown as Monaco.editor.IModelContentChangedEvent);
 	expect(FakeWebSocket.all).toHaveLength(2);
-	await latest().ready();
-	expect(latest().methods()).toContain("textDocument/didOpen");
+	await ready(latest());
+	expect(methods(latest())).toContain("textDocument/didOpen");
 	client.dispose();
 });
 
@@ -443,10 +419,10 @@ test("CRASHED and UNAVAILABLE show their state and wait for Restart", async () =
 		[CloseCode.LANGUAGE_SERVER_CRASHED, "crashed"],
 		[CloseCode.LANGUAGE_SERVER_UNAVAILABLE, "unavailable"],
 	] as const) {
-		FakeWebSocket.all = [];
+		FakeWebSocket.reset();
 		const client = makeClient();
 		client.track(asModel(fakeModel("x\n")), "main.py");
-		latest().serverClose(code);
+		latest().drop(code);
 		expect(status()?.state).toBe(state);
 		vi.advanceTimersByTime(60_000);
 		expect(FakeWebSocket.all).toHaveLength(1);
@@ -458,7 +434,7 @@ test("DISABLED tells the manager and is never retried", async () => {
 	const onDisabled = vi.fn();
 	const client = makeClient(onDisabled);
 	client.track(asModel(fakeModel("x\n")), "main.py");
-	latest().serverClose(CloseCode.LANGUAGE_SERVER_DISABLED);
+	latest().drop(CloseCode.LANGUAGE_SERVER_DISABLED);
 	expect(onDisabled).toHaveBeenCalledTimes(1);
 	vi.advanceTimersByTime(60_000);
 	expect(FakeWebSocket.all).toHaveLength(1);
@@ -468,14 +444,14 @@ test("DISABLED tells the manager and is never retried", async () => {
 test("a socket refused for too many sockets is retried with backoff", async () => {
 	const client = makeClient();
 	client.track(asModel(fakeModel("x\n")), "main.py");
-	latest().serverClose(CloseCode.TOO_MANY_SOCKETS);
+	latest().drop(CloseCode.TOO_MANY_SOCKETS);
 	expect(status()?.state).toBe("starting");
 	vi.advanceTimersByTime(999);
 	expect(FakeWebSocket.all).toHaveLength(1);
 	vi.advanceTimersByTime(1);
 	expect(FakeWebSocket.all).toHaveLength(2);
 	// The second wait is longer, so a busy server is not hammered.
-	latest().serverClose(CloseCode.TOO_MANY_SOCKETS);
+	latest().drop(CloseCode.TOO_MANY_SOCKETS);
 	vi.advanceTimersByTime(1999);
 	expect(FakeWebSocket.all).toHaveLength(2);
 	vi.advanceTimersByTime(1);
@@ -493,14 +469,14 @@ test("young drops double the wait; after one that lived 5 s, the next wait start
 		vi.advanceTimersByTime(1);
 		expect(FakeWebSocket.all).toHaveLength(count + 1);
 	};
-	latest().serverClose(1006);
+	latest().drop(1006);
 	nextAfter(1_000);
-	latest().serverClose(1006);
+	latest().drop(1006);
 	nextAfter(2_000);
 	vi.advanceTimersByTime(5_000);
-	latest().serverClose(1006);
+	latest().drop(1006);
 	nextAfter(4_000);
-	latest().serverClose(1006);
+	latest().drop(1006);
 	nextAfter(1_000);
 	client.dispose();
 });
@@ -508,7 +484,7 @@ test("young drops double the wait; after one that lived 5 s, the next wait start
 test("a dropped socket is retried with backoff and shows starting", async () => {
 	const client = makeClient();
 	client.track(asModel(fakeModel("x\n")), "main.py");
-	latest().serverClose(1006);
+	latest().drop(1006);
 	expect(status()?.state).toBe("starting");
 	vi.advanceTimersByTime(999);
 	expect(FakeWebSocket.all).toHaveLength(1);

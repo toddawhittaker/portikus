@@ -3,28 +3,16 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RestoreNotice } from "@portikus/contracts";
-import {
-	createTestDb,
-	dbDescribe,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbDescribe, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	test,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
 	copyRestoreMarker,
 	dismissRestoreNotice,
 	parseRestoreMarker,
 	readRestoreNotice,
 } from "./restore-notice.js";
+import { useApiWorld } from "./testing/test-support.js";
 
 /**
  * After a whole-server restore the API raises an administrator notice from
@@ -84,19 +72,12 @@ describe("parseRestoreMarker", () => {
 });
 
 dbDescribe("restore notice", () => {
-	let t: TestDb;
+	const world = useApiWorld({ mock: false, server: false });
 	let dir = "";
 	let marker = "";
 
-	beforeAll(async () => {
-		t = await createTestDb();
-	});
-	afterAll(async () => {
-		await t?.close();
-	});
 	beforeEach(async () => {
-		await t.truncate();
-		await t.db
+		await world.db
 			.insertInto("settings")
 			.values({ id: 1, shutdown_grace_seconds: 60 })
 			.execute();
@@ -108,7 +89,7 @@ dbDescribe("restore notice", () => {
 	});
 
 	async function stored() {
-		return t.db
+		return world.db
 			.selectFrom("settings")
 			.select(["restore_id", "restore_dismissed_at", "restore_dismissed_by"])
 			.executeTakeFirstOrThrow();
@@ -116,45 +97,45 @@ dbDescribe("restore notice", () => {
 
 	test("no marker is the usual start: no notice and nothing logged", async () => {
 		const { logger, lines } = collectingLogger();
-		await copyRestoreMarker(t.db, logger, marker);
-		expect(await readRestoreNotice(t.db)).toBeNull();
+		await copyRestoreMarker(world.db, logger, marker);
+		expect(await readRestoreNotice(world.db)).toBeNull();
 		expect(lines).toEqual([]);
 	});
 
 	test("a marker is copied once; later starts leave a dismissal alone", async () => {
-		const admin = await insertTestUser(t.db, { role: "administrator" });
+		const admin = await insertTestUser(world.db, { role: "administrator" });
 		const id = randomUUID();
 		await writeFile(marker, markerLine({ restore_id: id }));
 		const { logger } = collectingLogger();
 
-		await copyRestoreMarker(t.db, logger, marker);
-		const notice = await readRestoreNotice(t.db);
+		await copyRestoreMarker(world.db, logger, marker);
+		const notice = await readRestoreNotice(world.db);
 		expect(notice).toMatchObject({
 			restoreId: id,
 			backupDate: "2026-11-30T02:30:00.000Z",
 			restoredAt: "2026-12-07T15:04:05.000Z",
 		});
 
-		expect(await dismissRestoreNotice(t.db, admin)).toBe(true);
-		await copyRestoreMarker(t.db, logger, marker);
-		expect(await readRestoreNotice(t.db)).toBeNull();
+		expect(await dismissRestoreNotice(world.db, admin)).toBe(true);
+		await copyRestoreMarker(world.db, logger, marker);
+		expect(await readRestoreNotice(world.db)).toBeNull();
 		expect((await stored()).restore_dismissed_by).toBe(admin);
 	});
 
 	test("each restore alerts every administrator once, and a repeat start alerts nobody", async () => {
-		const admin = await insertTestUser(t.db, { role: "administrator" });
-		const student = await insertTestUser(t.db, { role: "student" });
+		const admin = await insertTestUser(world.db, { role: "administrator" });
+		const student = await insertTestUser(world.db, { role: "student" });
 		const { logger } = collectingLogger();
 		const alerts = (userId: string) =>
-			t.db
+			world.db
 				.selectFrom("notifications")
 				.select(["title", "body"])
 				.where("user_id", "=", userId)
 				.execute();
 
 		await writeFile(marker, markerLine());
-		await copyRestoreMarker(t.db, logger, marker);
-		await copyRestoreMarker(t.db, logger, marker);
+		await copyRestoreMarker(world.db, logger, marker);
+		await copyRestoreMarker(world.db, logger, marker);
 		expect(await alerts(admin)).toEqual([
 			{
 				title: "Server restored from a backup",
@@ -167,24 +148,24 @@ dbDescribe("restore notice", () => {
 			marker,
 			markerLine({ restore_id: randomUUID(), backup_date: "2026-12-06T02:30:00Z" }),
 		);
-		await copyRestoreMarker(t.db, logger, marker);
+		await copyRestoreMarker(world.db, logger, marker);
 		expect(await alerts(admin)).toHaveLength(2);
 	});
 
 	test("a second restore raises the notice again after a dismissal", async () => {
-		const admin = await insertTestUser(t.db, { role: "administrator" });
+		const admin = await insertTestUser(world.db, { role: "administrator" });
 		const { logger } = collectingLogger();
 		await writeFile(marker, markerLine());
-		await copyRestoreMarker(t.db, logger, marker);
-		await dismissRestoreNotice(t.db, admin);
+		await copyRestoreMarker(world.db, logger, marker);
+		await dismissRestoreNotice(world.db, admin);
 
 		const second = randomUUID();
 		await writeFile(
 			marker,
 			markerLine({ restore_id: second, backup_date: "2026-12-06T02:30:00Z" }),
 		);
-		await copyRestoreMarker(t.db, logger, marker);
-		expect(await readRestoreNotice(t.db)).toMatchObject({
+		await copyRestoreMarker(world.db, logger, marker);
+		expect(await readRestoreNotice(world.db)).toMatchObject({
 			restoreId: second,
 			backupDate: "2026-12-06T02:30:00.000Z",
 		});
@@ -199,10 +180,10 @@ dbDescribe("restore notice", () => {
 		const id = randomUUID();
 		const { logger, lines } = collectingLogger();
 		await writeFile(marker, markerLine({ restore_id: id }));
-		await copyRestoreMarker(t.db, logger, marker);
+		await copyRestoreMarker(world.db, logger, marker);
 
 		await writeFile(marker, '{"restore_id":"x"}\n');
-		await copyRestoreMarker(t.db, logger, marker);
+		await copyRestoreMarker(world.db, logger, marker);
 		expect((await stored()).restore_id).toBe(id);
 		expect(lines.map((line) => line.msg)).toContain(
 			"restore notice marker malformed; no notice raised",
@@ -214,35 +195,35 @@ dbDescribe("restore notice", () => {
 		const { logger, lines } = collectingLogger();
 		await writeFile(marker, markerLine());
 		await chmod(marker, 0o000);
-		await copyRestoreMarker(t.db, logger, marker);
-		expect(await readRestoreNotice(t.db)).toBeNull();
+		await copyRestoreMarker(world.db, logger, marker);
+		expect(await readRestoreNotice(world.db)).toBeNull();
 		expect(lines.map((line) => line.msg)).toEqual(["restore notice marker unreadable"]);
 	});
 
 	test("the notice lists every staff account and every disabled account as they are now", async () => {
-		const admin = await insertTestUser(t.db, {
+		const admin = await insertTestUser(world.db, {
 			role: "administrator",
 			display_name: "Ada Admin",
 			email: "ada@example.edu",
 		});
-		const instructor = await insertTestUser(t.db, {
+		const instructor = await insertTestUser(world.db, {
 			role: "instructor",
 			display_name: "Ian Instructor",
 		});
-		const gone = await insertTestUser(t.db, {
+		const gone = await insertTestUser(world.db, {
 			role: "instructor",
 			display_name: "Dora Disabled",
 			disabled_at: "2026-12-01T00:00:00Z",
 		});
-		const student = await insertTestUser(t.db, {
+		const student = await insertTestUser(world.db, {
 			display_name: "Sam Student",
 			disabled_at: "2026-12-02T00:00:00Z",
 		});
-		await insertTestUser(t.db, { display_name: "Active Student" });
+		await insertTestUser(world.db, { display_name: "Active Student" });
 		await writeFile(marker, markerLine());
-		await copyRestoreMarker(t.db, collectingLogger().logger, marker);
+		await copyRestoreMarker(world.db, collectingLogger().logger, marker);
 
-		const notice = RestoreNotice.parse(await readRestoreNotice(t.db));
+		const notice = RestoreNotice.parse(await readRestoreNotice(world.db));
 		expect(notice.staff.map((a) => [a.id, a.role, a.disabledAt])).toEqual([
 			[admin, "administrator", null],
 			[gone, "instructor", "2026-12-01T00:00:00.000Z"],
@@ -255,23 +236,25 @@ dbDescribe("restore notice", () => {
 		expect(notice.disabled.map((a) => a.id)).toEqual([gone, student]);
 
 		// Read at display time, not stored: a change since shows at once.
-		await t.db
+		await world.db
 			.updateTable("users")
 			.set({ disabled_at: null })
 			.where("id", "=", student)
 			.execute();
-		expect((await readRestoreNotice(t.db))?.disabled.map((a) => a.id)).toEqual([gone]);
+		expect((await readRestoreNotice(world.db))?.disabled.map((a) => a.id)).toEqual([
+			gone,
+		]);
 	});
 
 	test("dismissal is audited once, and a second dismissal changes nothing", async () => {
-		const admin = await insertTestUser(t.db, { role: "administrator" });
+		const admin = await insertTestUser(world.db, { role: "administrator" });
 		const id = randomUUID();
 		await writeFile(marker, markerLine({ restore_id: id }));
-		await copyRestoreMarker(t.db, collectingLogger().logger, marker);
+		await copyRestoreMarker(world.db, collectingLogger().logger, marker);
 
-		expect(await dismissRestoreNotice(t.db, admin)).toBe(true);
-		expect(await dismissRestoreNotice(t.db, admin)).toBe(false);
-		const rows = await t.db
+		expect(await dismissRestoreNotice(world.db, admin)).toBe(true);
+		expect(await dismissRestoreNotice(world.db, admin)).toBe(false);
+		const rows = await world.db
 			.selectFrom("audit_events")
 			.select(["actor", "target", "action", "result", "metadata"])
 			.where("action", "=", "restore.notice_dismissed")
@@ -288,9 +271,9 @@ dbDescribe("restore notice", () => {
 	});
 
 	test("with no restore there is nothing to dismiss and nothing audited", async () => {
-		const admin = await insertTestUser(t.db, { role: "administrator" });
-		expect(await dismissRestoreNotice(t.db, admin)).toBe(false);
-		const rows = await t.db.selectFrom("audit_events").select("id").execute();
+		const admin = await insertTestUser(world.db, { role: "administrator" });
+		expect(await dismissRestoreNotice(world.db, admin)).toBe(false);
+		const rows = await world.db.selectFrom("audit_events").select("id").execute();
 		expect(rows).toEqual([]);
 	});
 });

@@ -7,16 +7,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SITE_JOB_STALE_MS, type SiteJobView } from "@portikus/contracts";
-import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	test,
-} from "vitest";
+import { dbDescribe } from "@portikus/db/testing";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import {
 	allSiteJobs,
 	noteSiteJobsFinished,
@@ -185,24 +178,9 @@ test("readSiteView tolerates a missing or malformed file", async () => {
 	expect(await readSiteView(path)).toBeNull();
 });
 
-const skip = !hasTestDb();
-let testDb: TestDb;
-
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-});
+const world = useApiWorld({ mock: false, server: false });
 
 dbDescribe("with the database", () => {
-	beforeEach(async () => {
-		await testDb.truncate();
-	});
-
 	test("site.job_finished is written once per ended job, even for concurrent callers", async () => {
 		const ended = job({ kind: "address", state: "reverted", code: "trial_expired" });
 		const open = job({
@@ -211,9 +189,9 @@ dbDescribe("with the database", () => {
 			state: "trial",
 		});
 		await Promise.all(
-			Array.from({ length: 8 }, () => noteSiteJobsFinished(testDb.db, [ended, open])),
+			Array.from({ length: 8 }, () => noteSiteJobsFinished(world.db, [ended, open])),
 		);
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("audit_events")
 			.selectAll()
 			.where("action", "=", "site.job_finished")

@@ -1,23 +1,12 @@
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { dbTest } from "@portikus/db/testing";
+import { expect } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import { hostSeries, newestCpuCount } from "./host.js";
 import { seriesWindow } from "./range.js";
 
 const GiB = 1024 ** 3;
 const NOW = new Date("2026-09-26T14:07:30.000Z");
-let testDb: TestDb;
-
-beforeAll(async () => {
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	await testDb.close();
-});
-
-beforeEach(async () => {
-	await testDb.truncate();
-});
+const world = useApiWorld({ mock: false, server: false });
 
 function host(poolUsedGiB: number, load: [number, number, number], cpuCount = 4) {
 	return {
@@ -33,7 +22,7 @@ function host(poolUsedGiB: number, load: [number, number, number], cpuCount = 4)
 }
 
 async function seed(at: string, value: unknown): Promise<void> {
-	await testDb.db
+	await world.db
 		.insertInto("health_samples")
 		.values({ observed_at: at, sample: JSON.stringify(value) } as never)
 		.execute();
@@ -56,7 +45,7 @@ dbTest("each bucket holds the maxima of its samples", async () => {
 		host: host(10, [0, 0, 0]),
 	});
 
-	const points = await hostSeries(testDb.db, seriesWindow("6h", NOW));
+	const points = await hostSeries(world.db, seriesWindow("6h", NOW));
 
 	expect(points).toEqual([
 		{
@@ -88,7 +77,7 @@ dbTest("samples without host figures leave a gap", async () => {
 		host: null,
 	});
 
-	const points = await hostSeries(testDb.db, seriesWindow("1h", NOW));
+	const points = await hostSeries(world.db, seriesWindow("1h", NOW));
 
 	expect(points.map((point) => point.at)).toEqual(["2026-09-26T13:50:00.000Z"]);
 });
@@ -98,11 +87,11 @@ dbTest("samples outside the window are left out", async () => {
 		controller: reachable,
 		host: host(20, [1, 1, 1]),
 	});
-	expect(await hostSeries(testDb.db, seriesWindow("1h", NOW))).toEqual([]);
+	expect(await hostSeries(world.db, seriesWindow("1h", NOW))).toEqual([]);
 });
 
 dbTest("the CPU count comes from the newest sample with a host", async () => {
-	expect(await newestCpuCount(testDb.db)).toBeNull();
+	expect(await newestCpuCount(world.db)).toBeNull();
 	await seed("2026-09-26T13:00:00Z", {
 		controller: reachable,
 		host: host(1, [0, 0, 0], 2),
@@ -112,5 +101,5 @@ dbTest("the CPU count comes from the newest sample with a host", async () => {
 		host: host(1, [0, 0, 0], 6),
 	});
 	await seed("2026-09-26T14:00:00Z", { controller: reachable, host: null });
-	expect(await newestCpuCount(testDb.db)).toBe(6);
+	expect(await newestCpuCount(world.db)).toBe(6);
 });

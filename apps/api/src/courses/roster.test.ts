@@ -1,10 +1,5 @@
 import type { LtiPlatform } from "@portikus/auth";
-import {
-	createTestDb,
-	dbTest,
-	insertTestLtiUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbTest, insertTestLtiUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import {
@@ -19,6 +14,7 @@ import {
 	startRosterLms,
 	toolKeyPem,
 } from "../testing/fake-roster-lms.js";
+import { useApiWorld } from "../testing/test-support.js";
 import { type RosterDeps, syncCourseRoster } from "./roster.js";
 
 /**
@@ -26,27 +22,24 @@ import { type RosterDeps, syncCourseRoster } from "./roster.js";
  * a roster fetched before a newer launch (SPEC.md 5.2, 24.1; ADR 0058).
  */
 
-let testDb: TestDb;
+const world = useApiWorld({ mock: false, server: false });
 let lms: RosterLms;
 
 beforeAll(async () => {
 	lms = await startRosterLms();
-	testDb = await createTestDb();
 });
 
 afterAll(async () => {
 	await lms.close();
-	await testDb.close();
 });
 
 beforeEach(async () => {
 	lms.reset();
-	await testDb.truncate();
 });
 
 function deps(platform: LtiPlatform = lms.platform()): RosterDeps {
 	return {
-		db: testDb.db,
+		db: world.db,
 		lti: { platforms: [platform], toolKeyPem },
 		proxyUrl: null,
 		log: collectingLogger("debug").logger,
@@ -58,7 +51,7 @@ function sync(courseId: string, platform?: LtiPlatform) {
 }
 
 async function setRosterUrl(courseId: string, url: string) {
-	await testDb.db
+	await world.db
 		.updateTable("lti_contexts")
 		.set({ nrps_url: url })
 		.where("id", "=", courseId)
@@ -66,7 +59,7 @@ async function setRosterUrl(courseId: string, url: string) {
 }
 
 async function course(courseId: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("lti_contexts")
 		.select(["roster_sync_result", "roster_synced_at"])
 		.where("id", "=", courseId)
@@ -74,7 +67,7 @@ async function course(courseId: string) {
 }
 
 async function syncAudits() {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.select(["result", "metadata"])
 		.where("action", "=", "course.roster_synced")
@@ -83,7 +76,7 @@ async function syncAudits() {
 
 /** What a launch writes in its one transaction: the course touched and the membership refreshed. */
 async function launchMoves(courseId: string, userId: string, role: string) {
-	await testDb.db.transaction().execute(async (trx) => {
+	await world.db.transaction().execute(async (trx) => {
 		await trx
 			.updateTable("lti_contexts")
 			.set({ updated_at: new Date().toISOString() })
@@ -101,14 +94,14 @@ async function launchMoves(courseId: string, userId: string, role: string) {
 dbTest(
 	"a roster on an unapproved origin gets no token request and applies nothing",
 	async () => {
-		const { ivy, sam, courseId } = await seedRosterCourse(testDb.db, lms);
+		const { ivy, sam, courseId } = await seedRosterCourse(world.db, lms);
 		await setRosterUrl(courseId, "https://elsewhere.test.invalid/members");
 		lms.members = [ivyOnRoster];
 		const run = await sync(courseId);
 		expect(run.outcome).toBe("invalid");
 		expect(run.response.roster.result).toBe("invalid");
 		expect(lms.tokenHits + lms.memberHits).toBe(0);
-		expect(await courseMemberships(testDb.db, courseId)).toEqual({
+		expect(await courseMemberships(world.db, courseId)).toEqual({
 			[ivy]: "instructor",
 			[sam]: "student",
 		});
@@ -121,14 +114,14 @@ dbTest(
 dbTest(
 	"a roster whose next page link cannot be read is invalid and removes nobody",
 	async () => {
-		const { ivy, sam, courseId } = await seedRosterCourse(testDb.db, lms);
+		const { ivy, sam, courseId } = await seedRosterCourse(world.db, lms);
 		// Sam is on the page the link fails to name; read as the whole roster,
 		// this first page would remove him.
 		lms.members = [ivyOnRoster];
 		lms.link = '<http://[not-a-host/p2>; rel="next"';
 		const run = await sync(courseId);
 		expect(run.outcome).toBe("invalid");
-		expect(await courseMemberships(testDb.db, courseId)).toEqual({
+		expect(await courseMemberships(world.db, courseId)).toEqual({
 			[ivy]: "instructor",
 			[sam]: "student",
 		});
@@ -140,7 +133,7 @@ dbTest(
 );
 
 dbTest("an origin the registration lists in serviceOrigins is approved", async () => {
-	const { courseId } = await seedRosterCourse(testDb.db, lms);
+	const { courseId } = await seedRosterCourse(world.db, lms);
 	// The same server under another name is another origin.
 	const other = lms.url.replace("127.0.0.1", "localhost");
 	await setRosterUrl(courseId, `${other}/members`);
@@ -155,8 +148,8 @@ dbTest("an origin the registration lists in serviceOrigins is approved", async (
 });
 
 dbTest("a roster for another course changes no membership", async () => {
-	const { ivy, sam, courseId } = await seedRosterCourse(testDb.db, lms);
-	await testDb.db
+	const { ivy, sam, courseId } = await seedRosterCourse(world.db, lms);
+	await world.db
 		.insertInto("lti_roster_members")
 		.values({
 			context_id: courseId,
@@ -171,11 +164,11 @@ dbTest("a roster for another course changes no membership", async () => {
 	const run = await sync(courseId);
 	expect(run.outcome).toBe("invalid");
 	expect(run.response).toMatchObject({ matched: 0, removed: 0, notStarted: 0 });
-	expect(await courseMemberships(testDb.db, courseId)).toEqual({
+	expect(await courseMemberships(world.db, courseId)).toEqual({
 		[ivy]: "instructor",
 		[sam]: "student",
 	});
-	const rows = await testDb.db
+	const rows = await world.db
 		.selectFrom("lti_roster_members")
 		.select("subject")
 		.execute();
@@ -183,7 +176,7 @@ dbTest("a roster for another course changes no membership", async () => {
 });
 
 dbTest("a roster that names no course is refused the same way", async () => {
-	const { courseId } = await seedRosterCourse(testDb.db, lms);
+	const { courseId } = await seedRosterCourse(world.db, lms);
 	lms.contextId = null;
 	lms.members = [ivyOnRoster];
 	expect((await sync(courseId)).outcome).toBe("invalid");
@@ -192,7 +185,7 @@ dbTest("a roster that names no course is refused the same way", async () => {
 dbTest(
 	"a roster fetched before a launch is not applied; the retry applies the newer roster",
 	async () => {
-		const { ivy, sam, courseId } = await seedRosterCourse(testDb.db, lms);
+		const { ivy, sam, courseId } = await seedRosterCourse(world.db, lms);
 		// The roster as first fetched has dropped Sam.
 		lms.members = [ivyOnRoster];
 		const first = lms.hold();
@@ -206,11 +199,11 @@ dbTest(
 		const run = await running;
 		expect(run.outcome).toBe("ok");
 		expect(lms.memberHits).toBe(2);
-		expect(await courseMemberships(testDb.db, courseId)).toEqual({
+		expect(await courseMemberships(world.db, courseId)).toEqual({
 			[ivy]: "instructor",
 			[sam]: "instructor",
 		});
-		const removed = await testDb.db
+		const removed = await world.db
 			.selectFrom("audit_events")
 			.select("target")
 			.where("action", "=", "course.member_removed")
@@ -222,14 +215,14 @@ dbTest(
 dbTest(
 	"a source that changes during both fetches applies and records nothing",
 	async () => {
-		const { ivy, sam, courseId } = await seedRosterCourse(testDb.db, lms);
+		const { ivy, sam, courseId } = await seedRosterCourse(world.db, lms);
 		lms.members = [ivyOnRoster];
 		const first = lms.hold();
 		const running = sync(courseId);
 		await first.reached;
 		const second = lms.hold();
 		// A launch from a new roster URL on the same LMS.
-		await testDb.db
+		await world.db
 			.updateTable("lti_contexts")
 			.set({ nrps_url: `${lms.url}/members?v=2` })
 			.where("id", "=", courseId)
@@ -242,7 +235,7 @@ dbTest(
 		const run = await running;
 		expect(run.outcome).toBe("stale");
 		expect(run.response).toMatchObject({ matched: 0, removed: 0 });
-		expect(await courseMemberships(testDb.db, courseId)).toEqual({
+		expect(await courseMemberships(world.db, courseId)).toEqual({
 			[ivy]: "instructor",
 			[sam]: "student",
 		});
@@ -255,7 +248,7 @@ dbTest(
 );
 
 dbTest("a failed fetch that went stale is not recorded or counted", async () => {
-	const { sam, courseId } = await seedRosterCourse(testDb.db, lms);
+	const { sam, courseId } = await seedRosterCourse(world.db, lms);
 	lms.membersStatus = 500;
 	const first = lms.hold();
 	const running = sync(courseId);
@@ -273,11 +266,11 @@ dbTest("a failed fetch that went stale is not recorded or counted", async () => 
 });
 
 dbTest("a member removed in Portikus is not listed as not started", async () => {
-	const { courseId } = await seedRosterCourse(testDb.db, lms);
-	const rosa = await insertTestLtiUser(testDb.db, LMS_ISSUER, {
+	const { courseId } = await seedRosterCourse(world.db, lms);
+	const rosa = await insertTestLtiUser(world.db, LMS_ISSUER, {
 		oidc_subject: "sub-rosa",
 	});
-	await testDb.db
+	await world.db
 		.insertInto("lti_membership_removals")
 		.values({ context_id: courseId, user_id: rosa })
 		.execute();
@@ -290,11 +283,11 @@ dbTest("a member removed in Portikus is not listed as not started", async () => 
 	const run = await sync(courseId);
 	expect(run.outcome).toBe("ok");
 	expect(run.response.notStarted).toBe(1);
-	const rows = await testDb.db
+	const rows = await world.db
 		.selectFrom("lti_roster_members")
 		.select("subject")
 		.execute();
 	expect(rows).toEqual([{ subject: "sub-ned" }]);
-	const memberships = await courseMemberships(testDb.db, courseId);
+	const memberships = await courseMemberships(world.db, courseId);
 	expect(memberships[rosa]).toBeUndefined();
 });

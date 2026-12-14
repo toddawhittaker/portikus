@@ -1,11 +1,7 @@
 import type { ApiConfig } from "@portikus/config";
-import {
-	createTestDb,
-	dbTest,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
+import { dbTest, insertTestUser } from "@portikus/db/testing";
+import { beforeEach, expect, vi } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import {
 	countActive,
 	countActiveByWorkspace,
@@ -15,7 +11,7 @@ import {
 	workspaceViews,
 } from "./workspace-view.js";
 
-let tdb: TestDb;
+const world = useApiWorld({ mock: false, server: false });
 
 // The views read only the recovery size and the presence TTL from the config.
 const config = {
@@ -34,28 +30,19 @@ const throttle = {
 };
 const flag = { at, averagePercent: 93.2, thresholdPercent: 90, windowMinutes: 30 };
 
-beforeAll(async () => {
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	await tdb.close();
-});
-
 beforeEach(async () => {
-	await tdb.truncate();
-	await tdb.db
+	await world.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 600 })
 		.execute();
 });
 
 async function workspaceRow(values: Record<string, unknown>) {
-	const row = await tdb.db
+	const row = await world.db
 		.insertInto("workspaces")
 		.values({
 			label: `ws-view-${Math.random().toString(16).slice(2, 10)}`,
-			owner_user_id: await insertTestUser(tdb.db),
+			owner_user_id: await insertTestUser(world.db),
 			state: "running",
 			desired_state: "running",
 			...values,
@@ -69,7 +56,12 @@ dbTest(
 	"a throttle shows when it lifts, never the average or the allowance",
 	async () => {
 		const row = await workspaceRow({ cpu_throttle: JSON.stringify(throttle) });
-		const view = await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db));
+		const view = await toWorkspace(
+			row,
+			0,
+			config,
+			await loadWorkspaceSettings(world.db),
+		);
 		expect(view.cpuThrottle).toEqual({
 			at,
 			thresholdPercent: 80,
@@ -83,20 +75,20 @@ dbTest(
 
 dbTest("the lift facts follow the settings, and are null when off", async () => {
 	const row = await workspaceRow({ cpu_throttle: JSON.stringify(throttle) });
-	await tdb.db
+	await world.db
 		.updateTable("settings")
 		.set({ cpu_idle_lift_minutes: 12, cpu_idle_lift_percent: 3 })
 		.execute();
 	expect(
-		(await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db)))
+		(await toWorkspace(row, 0, config, await loadWorkspaceSettings(world.db)))
 			.cpuThrottle,
 	).toMatchObject({
 		idleLiftMinutes: 12,
 		idleLiftPercent: 3,
 	});
-	await tdb.db.updateTable("settings").set({ cpu_idle_lift_percent: 0 }).execute();
+	await world.db.updateTable("settings").set({ cpu_idle_lift_percent: 0 }).execute();
 	expect(
-		(await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db)))
+		(await toWorkspace(row, 0, config, await loadWorkspaceSettings(world.db)))
 			.cpuThrottle,
 	).toMatchObject({
 		idleLiftMinutes: null,
@@ -109,7 +101,7 @@ dbTest("a small share lowers the quiet percent to half of it", async () => {
 		cpu_throttle: JSON.stringify({ ...throttle, sharePercent: 5 }),
 	});
 	expect(
-		(await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db)))
+		(await toWorkspace(row, 0, config, await loadWorkspaceSettings(world.db)))
 			.cpuThrottle,
 	).toMatchObject({
 		idleLiftPercent: 2,
@@ -122,7 +114,12 @@ dbTest(
 		const row = await workspaceRow({
 			cpu_throttle: JSON.stringify({ ...throttle, held: { count: 3, hours: 24 } }),
 		});
-		const view = await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db));
+		const view = await toWorkspace(
+			row,
+			0,
+			config,
+			await loadWorkspaceSettings(world.db),
+		);
 		expect(view.cpuThrottle?.held).toEqual({ count: 3, hours: 24 });
 		expect(view.cpuThrottle).not.toHaveProperty("allowance");
 	},
@@ -130,14 +127,14 @@ dbTest(
 
 dbTest("the memory flag reaches the owner's view", async () => {
 	const row = await workspaceRow({ memory_flag: JSON.stringify(flag) });
-	const view = await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db));
+	const view = await toWorkspace(row, 0, config, await loadWorkspaceSettings(world.db));
 	expect(view.memoryFlag).toEqual(flag);
 	expect(view.cpuThrottle).toBeNull();
 });
 
 dbTest("with neither set, both are null", async () => {
 	const row = await workspaceRow({});
-	const view = await toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db));
+	const view = await toWorkspace(row, 0, config, await loadWorkspaceSettings(world.db));
 	expect(view.cpuThrottle).toBeNull();
 	expect(view.memoryFlag).toBeNull();
 });
@@ -148,7 +145,7 @@ dbTest(
 		const busy = await workspaceRow({});
 		const idle = await workspaceRow({});
 		const stale = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-		await tdb.db
+		await world.db
 			.insertInto("workspace_connections")
 			.values([
 				{ workspace_id: busy.id },
@@ -157,11 +154,11 @@ dbTest(
 				{ workspace_id: idle.id, last_seen_at: stale },
 			])
 			.execute();
-		const views = await workspaceViews(tdb.db, config, [busy, idle]);
+		const views = await workspaceViews(world.db, config, [busy, idle]);
 		expect(views.map((view) => view.activeConnections)).toEqual([2, 0]);
 		expect(views).toEqual([
-			await workspaceView(tdb.db, config, busy),
-			await workspaceView(tdb.db, config, idle),
+			await workspaceView(world.db, config, busy),
+			await workspaceView(world.db, config, idle),
 		]);
 	},
 );
@@ -172,12 +169,12 @@ dbTest(
 		const row = await workspaceRow({});
 		const now = new Date("2026-10-02T12:00:00.000Z");
 		const verifiedAt = async (checked: Date | null) => {
-			await tdb.db
+			await world.db
 				.updateTable("settings")
 				.set({ controller_checked_at: checked?.toISOString() ?? null })
 				.where("id", "=", 1)
 				.execute();
-			return toWorkspace(row, 0, config, await loadWorkspaceSettings(tdb.db), now)
+			return toWorkspace(row, 0, config, await loadWorkspaceSettings(world.db), now)
 				.stateVerified;
 		};
 		expect(await verifiedAt(new Date(now.getTime() - 119_000))).toBe(true);
@@ -207,7 +204,7 @@ dbTest(
 		const throttled = await workspaceRow({
 			network_throttle: JSON.stringify(networkThrottle),
 		});
-		const views = await workspaceViews(tdb.db, config, [plain, capped, throttled]);
+		const views = await workspaceViews(world.db, config, [plain, capped, throttled]);
 		expect(
 			views.map((v) => [v.networkUpMbit, v.networkDownMbit, v.networkThrottle]),
 		).toEqual([
@@ -216,11 +213,11 @@ dbTest(
 			[2, 200, networkThrottle],
 		]);
 
-		await tdb.db
+		await world.db
 			.updateTable("settings")
 			.set({ workspace_network_up_mbit: 25 })
 			.execute();
-		expect((await workspaceView(tdb.db, config, plain)).networkUpMbit).toBe(25);
+		expect((await workspaceView(world.db, config, plain)).networkUpMbit).toBe(25);
 
 		// Before the settings row exists nothing is known.
 		const view = toWorkspace(capped, 0, config, undefined);
@@ -233,11 +230,11 @@ dbTest(
 	"a workspace with no stored sizes shows the site's home and Docker sizes",
 	async () => {
 		const row = await workspaceRow({ quota_config: null });
-		await tdb.db
+		await world.db
 			.updateTable("settings")
 			.set({ workspace_home_gib: 40, workspace_docker_gib: 30 })
 			.execute();
-		expect((await workspaceView(tdb.db, config, row)).quotaConfig).toEqual({
+		expect((await workspaceView(world.db, config, row)).quotaConfig).toEqual({
 			homeGiB: 40,
 			dockerGiB: 30,
 			recoveryGiB: 10,
@@ -252,7 +249,7 @@ dbTest(
 );
 
 async function connectionSeen(workspaceId: string, secondsAgo: number) {
-	await tdb.db
+	await world.db
 		.insertInto("workspace_connections")
 		.values({
 			workspace_id: workspaceId,
@@ -263,29 +260,29 @@ async function connectionSeen(workspaceId: string, secondsAgo: number) {
 
 dbTest("a workspace with no connection has no one present", async () => {
 	const row = await workspaceRow({});
-	expect(await countActive(tdb.db, row.id, config)).toBe(0);
+	expect(await countActive(world.db, row.id, config)).toBe(0);
 });
 
 dbTest("a connection seen within the presence TTL counts as present", async () => {
 	const row = await workspaceRow({});
 	await connectionSeen(row.id, 5);
 	await connectionSeen(row.id, 30);
-	expect(await countActive(tdb.db, row.id, config)).toBe(2);
+	expect(await countActive(world.db, row.id, config)).toBe(2);
 });
 
 dbTest("a connection past the presence TTL is not present", async () => {
 	const row = await workspaceRow({});
 	await connectionSeen(row.id, 120);
 	await connectionSeen(row.id, 5);
-	expect(await countActive(tdb.db, row.id, config)).toBe(1);
+	expect(await countActive(world.db, row.id, config)).toBe(1);
 });
 
 dbTest("another workspace's connection is not this one's presence", async () => {
 	const row = await workspaceRow({});
 	const other = await workspaceRow({});
 	await connectionSeen(other.id, 5);
-	expect(await countActive(tdb.db, row.id, config)).toBe(0);
-	expect(await countActive(tdb.db, other.id, config)).toBe(1);
+	expect(await countActive(world.db, row.id, config)).toBe(0);
+	expect(await countActive(world.db, other.id, config)).toBe(1);
 });
 
 dbTest("both presence counts share one window edge", async () => {
@@ -299,9 +296,9 @@ dbTest("both presence counts share one window edge", async () => {
 		await connectionSeen(edge.id, config.PRESENCE_TTL_SECONDS);
 		await connectionSeen(inside.id, config.PRESENCE_TTL_SECONDS - 1);
 
-		expect(await countActive(tdb.db, edge.id, config)).toBe(0);
-		expect(await countActive(tdb.db, inside.id, config)).toBe(1);
-		const byWorkspace = await countActiveByWorkspace(tdb.db, config);
+		expect(await countActive(world.db, edge.id, config)).toBe(0);
+		expect(await countActive(world.db, inside.id, config)).toBe(1);
+		const byWorkspace = await countActiveByWorkspace(world.db, config);
 		expect(byWorkspace.get(edge.id)).toBeUndefined();
 		expect(byWorkspace.get(inside.id)).toBe(1);
 	} finally {

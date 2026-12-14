@@ -2,9 +2,10 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NOTIFY_FILE_OFF, type NotifySmtp } from "@portikus/contracts";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import type { MailTransportFactory } from "@portikus/observability";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import { resetMessage } from "./messages.js";
 import { type AccountEmailDeps, sendAccountEmail } from "./send.js";
 
@@ -32,33 +33,30 @@ function fakeTransport(fail = false) {
 }
 
 dbDescribe("sending account email", () => {
-	let t: TestDb;
+	const world = useApiWorld({ mock: false, server: false });
 	let dir: string;
 	let notifyFile: string;
 	const message = resetMessage("https://portikus.school.edu", "a".repeat(43));
 
 	beforeAll(async () => {
-		t = await createTestDb();
 		dir = await mkdtemp(join(tmpdir(), "account-email-"));
 		notifyFile = join(dir, "notify.json");
 	});
 	afterAll(async () => {
-		await t?.close();
 		await rm(dir, { recursive: true, force: true });
 	});
 	beforeEach(async () => {
-		await t.truncate();
 		await writeFile(notifyFile, JSON.stringify({ ...NOTIFY_FILE_OFF, smtp }));
 	});
 
 	const switchOn = (on: boolean) =>
-		t.db
+		world.db
 			.insertInto("settings")
 			.values({ id: 1, shutdown_grace_seconds: 600, account_email_enabled: on })
 			.execute();
 
 	const deps = (extra: Partial<AccountEmailDeps> = {}): AccountEmailDeps => ({
-		db: t.db,
+		db: world.db,
 		notifyFile,
 		...extra,
 	});

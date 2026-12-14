@@ -16,9 +16,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ImageJobView } from "@portikus/contracts";
-import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { dbDescribe, hasTestDb } from "@portikus/db/testing";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { failAuditFor } from "../testing/fail-audit.js";
+import { useApiWorld } from "../testing/test-support.js";
 import {
 	AUTO_UPDATE_HOUR,
 	decideAgentsAutoUpdate,
@@ -121,19 +122,12 @@ const skip = !hasTestDb();
 if (skip) console.log("TEST_DATABASE_URL is not set — skipping auto-update run tests.");
 
 dbDescribe("runAgentsAutoUpdate", () => {
-	let t: TestDb;
+	const world = useApiWorld({ mock: false, server: false });
 	let root: string;
 	let jobsDir: string;
 	let imagesDir: string;
 
-	beforeAll(async () => {
-		t = await createTestDb();
-	});
-	afterAll(async () => {
-		await t?.close();
-	});
 	beforeEach(async () => {
-		await t.truncate();
 		if (root) await rm(root, { recursive: true, force: true });
 		root = await mkdtemp(join(tmpdir(), "agents-auto-"));
 		jobsDir = join(root, "image-jobs");
@@ -160,7 +154,7 @@ dbDescribe("runAgentsAutoUpdate", () => {
 	});
 
 	async function setting(on: boolean): Promise<void> {
-		await t.db
+		await world.db
 			.insertInto("settings")
 			.values({ id: 1, shutdown_grace_seconds: 30, coding_agents_auto_update: on })
 			.execute();
@@ -171,11 +165,11 @@ dbDescribe("runAgentsAutoUpdate", () => {
 	}
 
 	test("a new site has the setting off, and nothing is queued", async () => {
-		await t.db
+		await world.db
 			.insertInto("settings")
 			.values({ id: 1, shutdown_grace_seconds: 30 })
 			.execute();
-		expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT)).toBe(
+		expect(await runAgentsAutoUpdate(world.db, jobsDir, imagesDir, log, TONIGHT)).toBe(
 			"off",
 		);
 		expect(await requestFiles()).toEqual([]);
@@ -184,7 +178,7 @@ dbDescribe("runAgentsAutoUpdate", () => {
 	test("sweeps a temp request file a crash left behind, then queues", async () => {
 		await setting(true);
 		await writeFile(join(jobsDir, ".request-stale.tmp"), "{}");
-		expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT)).toBe(
+		expect(await runAgentsAutoUpdate(world.db, jobsDir, imagesDir, log, TONIGHT)).toBe(
 			"start",
 		);
 		expect((await readdir(jobsDir)).filter((n) => n.endsWith(".tmp"))).toEqual([]);
@@ -192,7 +186,7 @@ dbDescribe("runAgentsAutoUpdate", () => {
 
 	test("queues agents-update as the system and audits it like a button press", async () => {
 		await setting(true);
-		expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT)).toBe(
+		expect(await runAgentsAutoUpdate(world.db, jobsDir, imagesDir, log, TONIGHT)).toBe(
 			"start",
 		);
 		const [name] = await requestFiles();
@@ -200,7 +194,7 @@ dbDescribe("runAgentsAutoUpdate", () => {
 		const file = JSON.parse(await readFile(join(jobsDir, name), "utf8"));
 		expect(file.requestedBy).toBe("system");
 		expect(file.request).toEqual({ kind: "agents-update" });
-		const audit = await t.db
+		const audit = await world.db
 			.selectFrom("audit_events")
 			.select(["actor", "action", "target", "result", "metadata"])
 			.execute();
@@ -214,7 +208,7 @@ dbDescribe("runAgentsAutoUpdate", () => {
 			},
 		]);
 		// The request is now queued, and tonight's one attempt is spent.
-		expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT)).toBe(
+		expect(await runAgentsAutoUpdate(world.db, jobsDir, imagesDir, log, TONIGHT)).toBe(
 			"tried-tonight",
 		);
 		expect(await requestFiles()).toHaveLength(1);
@@ -222,10 +216,10 @@ dbDescribe("runAgentsAutoUpdate", () => {
 
 	test("a lost audit row leaves no request file, and the lock is then free", async () => {
 		await setting(true);
-		const undo = await failAuditFor(t.db, "image.job_requested");
+		const undo = await failAuditFor(world.db, "image.job_requested");
 		try {
 			await expect(
-				runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT),
+				runAgentsAutoUpdate(world.db, jobsDir, imagesDir, log, TONIGHT),
 			).rejects.toThrow(/audit refused/);
 		} finally {
 			await undo();
@@ -242,12 +236,12 @@ dbDescribe("runAgentsAutoUpdate", () => {
 			await chmod(jobsDir, 0o500);
 			try {
 				await expect(
-					runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT),
+					runAgentsAutoUpdate(world.db, jobsDir, imagesDir, log, TONIGHT),
 				).rejects.toThrow(/EACCES/);
 			} finally {
 				await chmod(jobsDir, 0o700);
 			}
-			const rows = await t.db
+			const rows = await world.db
 				.selectFrom("audit_events")
 				.select(["actor", "target", "result", "metadata"])
 				.where("action", "=", "image.job_requested")
@@ -270,18 +264,18 @@ dbDescribe("runAgentsAutoUpdate", () => {
 			await chmod(jobsDir, 0o500);
 			try {
 				await expect(
-					runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT),
+					runAgentsAutoUpdate(world.db, jobsDir, imagesDir, log, TONIGHT),
 				).rejects.toThrow(/EACCES/);
 			} finally {
 				await chmod(jobsDir, 0o700);
 			}
 			const later = new Date(TONIGHT.getTime() + 15 * 60_000);
-			expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, later)).toBe(
+			expect(await runAgentsAutoUpdate(world.db, jobsDir, imagesDir, log, later)).toBe(
 				"start",
 			);
 			expect(await requestFiles()).toHaveLength(1);
 			// The retry's request was written, so tonight's attempt is now spent.
-			expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, later)).toBe(
+			expect(await runAgentsAutoUpdate(world.db, jobsDir, imagesDir, log, later)).toBe(
 				"tried-tonight",
 			);
 		},
@@ -304,7 +298,7 @@ dbDescribe("runAgentsAutoUpdate", () => {
 				finishedAt: null,
 			}),
 		);
-		expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT)).toBe(
+		expect(await runAgentsAutoUpdate(world.db, jobsDir, imagesDir, log, TONIGHT)).toBe(
 			"busy",
 		);
 		expect(await requestFiles()).toEqual([]);
@@ -314,9 +308,9 @@ dbDescribe("runAgentsAutoUpdate", () => {
 		await setting(true);
 		imageJobLock.held = true;
 		try {
-			expect(await runAgentsAutoUpdate(t.db, jobsDir, imagesDir, log, TONIGHT)).toBe(
-				"busy",
-			);
+			expect(
+				await runAgentsAutoUpdate(world.db, jobsDir, imagesDir, log, TONIGHT),
+			).toBe("busy");
 		} finally {
 			imageJobLock.held = false;
 		}
