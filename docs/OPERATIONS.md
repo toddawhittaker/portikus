@@ -920,6 +920,17 @@ egress rules.
   through Caddy on the same VM. The play prints the list, and it is in
   `/etc/squid/squid.conf` on the VM. The Network page reads the same list
   from `/etc/portikus/operator-proxy-hosts.json`.
+- **The loopback pin and cloud-init.** Setup pins the site name to
+  `127.0.0.1` in `/etc/hosts` with the marker `# portikus site address`.
+  Where cloud-init manages `/etc/hosts` (`manage_etc_hosts: true`, the
+  default on cloud images), it rebuilds the file from
+  `/etc/cloud/templates/hosts.debian.tmpl` at every boot and would drop
+  the line, leaving the name on cloud-init's `127.0.1.1` entry, which the
+  proxy refuses, so sign-in fails with "identity provider discovery
+  failed". Setup therefore writes the same marked line into that template,
+  last, because the proxy keeps a name's last entry. A site address move
+  replaces it and `apt purge` removes it. Where cloud-init is absent or
+  leaves `/etc/hosts` alone, the template is not touched.
 - **Adding a host.** List it with its port if that is not 443, separated
   by commas, and run the play again:
   `make configure-vm PORTIKUS_EGRESS_EXTRA_HOSTS=keys.example.edu,192.0.2.10:8443`.

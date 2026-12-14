@@ -48,6 +48,9 @@
     group: root
     mode: "0644"
 
+- name: Keep the pin through a reboot when cloud-init manages /etc/hosts
+  ansible.builtin.include_tasks: hosts-template.yml
+
 # Earlier setups wrote the line with no marker.  The site view the last run
 # wrote names the host it pinned, so only lines Portikus wrote are removed.
 - name: Read the site address the last setup pinned

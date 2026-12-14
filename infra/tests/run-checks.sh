@@ -77,6 +77,7 @@ run_group() {
       check ansible-playbook infra/tests/certificate-seed-test.yml
       check ansible-playbook infra/tests/alerts-render-test.yml
       check ansible-playbook infra/tests/site-view-render-test.yml
+      check ansible-playbook infra/tests/hosts-template-test.yml
       check ansible-playbook infra/tests/firewall-render-test.yml
       check ansible-playbook infra/tests/apt-failures-test.yml
       check ansible-playbook infra/tests/workspace-image-test.yml

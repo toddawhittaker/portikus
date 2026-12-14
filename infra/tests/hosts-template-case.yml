@@ -1,0 +1,112 @@
+---
+# One case of hosts-template-test.yml.
+- name: Reset the scratch cloud-init
+  ansible.builtin.file:
+    path: "{{ root.path }}"
+    state: "{{ item }}"
+  loop: [absent, directory]
+
+- name: Lay out cloud-init
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+  loop:
+    - "{{ caddy_cloud_init_dir }}/templates"
+    - "{{ caddy_cloud_init_dir }}/cloud.cfg.d"
+    - "{{ caddy_cloud_init_instance_config | dirname }}"
+
+- name: Write the template
+  ansible.builtin.copy:
+    dest: "{{ caddy_hosts_template }}"
+    content: "{{ base_template }}"
+    mode: "0644"
+  when: not (case_no_template | default(false))
+
+- name: Write cloud-init's setting
+  ansible.builtin.copy:
+    dest: "{{ caddy_cloud_init_dir }}/cloud.cfg.d/90-test.cfg"
+    content: "{{ case_cfg }}\n"
+    mode: "0644"
+  when: case_cfg is not none
+
+- name: Write the instance's setting
+  ansible.builtin.copy:
+    dest: "{{ caddy_cloud_init_instance_config }}"
+    content: "#cloud-config\n{{ case_late_cfg }}\n"
+    mode: "0644"
+  when: case_late_cfg is defined
+
+- name: Pin the site name
+  ansible.builtin.include_tasks: ../ansible/roles/caddy/tasks/hosts-template.yml
+
+- name: Read the template
+  ansible.builtin.slurp:
+    src: "{{ caddy_hosts_template }}"
+  register: case_template
+  when: not (case_no_template | default(false))
+
+- name: Check an untouched template
+  ansible.builtin.assert:
+    that: (case_template.content | b64decode) == base_template
+  when: case_expect == 'untouched'
+
+- name: Check a missing template stayed missing
+  ansible.builtin.stat:
+    path: "{{ caddy_hosts_template }}"
+  register: case_missing
+  when: case_expect == 'missing'
+
+- name: Require it
+  ansible.builtin.assert:
+    that: not case_missing.stat.exists
+  when: case_expect == 'missing'
+
+- name: Check the pinned template
+  vars:
+    case_lines: "{{ (case_template.content | b64decode).splitlines() }}"
+  ansible.builtin.assert:
+    that:
+      - case_lines[:2] == base_template.splitlines()
+      - case_lines | length == 4
+      - case_lines[2] is match('^[{]# Portikus pins its site to loopback .* last entry[.] -#[}]$')
+      - case_lines[3] == '127.0.0.1 portikus.example.edu ' + marker
+  when: case_expect in ['pinned', 'replaced']
+
+- name: Run again with another site address
+  when: case_expect == 'replaced'
+  block:
+    - name: Run the same address
+      ansible.builtin.include_tasks: ../ansible/roles/caddy/tasks/hosts-template.yml
+
+    - name: Read the template after the second run
+      ansible.builtin.slurp:
+        src: "{{ caddy_hosts_template }}"
+      register: case_again
+
+    - name: Require no change
+      ansible.builtin.assert:
+        that: case_again.content == case_template.content
+
+    - name: Add a stale line from a name before that
+      ansible.builtin.lineinfile:
+        path: "{{ caddy_hosts_template }}"
+        line: "127.0.0.1 old.example.edu {{ marker }}"
+
+    - name: Move the site
+      vars:
+        portikus_public_host: new.example.edu
+      ansible.builtin.include_tasks: ../ansible/roles/caddy/tasks/hosts-template.yml
+
+    - name: Read the moved template
+      ansible.builtin.slurp:
+        src: "{{ caddy_hosts_template }}"
+      register: case_moved
+
+    - name: Require one line, for the new name, last
+      vars:
+        case_lines: "{{ (case_moved.content | b64decode).splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - case_lines | select('search', marker) | list == ['127.0.0.1 new.example.edu ' + marker]
+          - case_lines[-1] == '127.0.0.1 new.example.edu ' + marker
+          - case_lines | select('search', 'Portikus pins') | list | length == 1
