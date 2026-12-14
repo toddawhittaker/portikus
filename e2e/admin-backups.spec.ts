@@ -1,4 +1,4 @@
-import { expect, type Page, type Request, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import {
 	BACKUP_CHANNEL_LOCK,
 	backupSet,
@@ -11,11 +11,12 @@ import {
 import {
 	createStudent,
 	finishOperation,
-	lockSharedState,
+	holdSharedState,
 	loginAs,
 	openAdmin,
 	query,
 	recordToasts,
+	runPastOperationPoll,
 	settledAxe,
 	studentIn,
 	toast,
@@ -69,13 +70,6 @@ async function expectSetDeleting(page: Page, stamp: string) {
 	await closeSetMenu(page);
 }
 
-/** Lets the page render what its last answer changed. */
-async function settled(page: Page) {
-	await page.evaluate(
-		() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))),
-	);
-}
-
 async function openTab(page: Page) {
 	await loginAs(page, "carol");
 	await page.goto("/admin/backups");
@@ -84,11 +78,8 @@ async function openTab(page: Page) {
 
 let release: (() => Promise<void>) | undefined;
 
-// Other specs hold the backup channel for a whole file, so it is waited for
-// here with a budget of its own, as those specs wait for it.
 test.beforeAll(async () => {
-	test.setTimeout(600_000);
-	release = await lockSharedState(BACKUP_CHANNEL_LOCK);
+	release = await holdSharedState(BACKUP_CHANNEL_LOCK);
 });
 
 test.afterAll(async () => {
@@ -594,27 +585,8 @@ test("restore into a side copy, then replace home with a typed confirmation", as
 	const title = `Home folder replace for ${name} finished`;
 	await expect(toast(page, title)).toBeVisible(SOON);
 	await expect(page.getByRole("heading", { name: "Backups", level: 2 })).toBeVisible();
-	// A later poll or outcome retry brings no second toast. The page's clock
-	// moves past both, and the tab is shown again, so the pending list is read
-	// once more even when nothing is pending and its poll has stopped. Each
-	// audit read they start is waited for, as an end is announced only after one.
-	const auditReads = new Set<Request>();
-	const started = (req: Request) => {
-		if (req.url().includes("/admin/audit")) auditReads.add(req);
-	};
-	const ended = (req: Request) => auditReads.delete(req);
-	page.on("request", started);
-	page.on("requestfinished", ended);
-	page.on("requestfailed", ended);
-	const polled = page.waitForResponse((res) =>
-		res.url().includes("/admin/users?pending=1"),
-	);
-	await page.clock.fastForward(6000);
-	await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-	await polled;
-	await settled(page);
-	await expect.poll(() => auditReads.size).toBe(0);
-	await settled(page);
+	// A later poll or outcome retry brings no second toast.
+	await runPastOperationPoll(page);
 	expect((await shownToasts()).filter((text) => text.includes(title))).toHaveLength(1);
 });
 

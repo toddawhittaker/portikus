@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import { AI_NOTICE_VERSION } from "../packages/contracts/dist/ai.js";
+import { AI_SETTINGS_LOCK } from "./assistant-helpers";
 import {
 	createSignedInUser,
 	expectNoViolations,
-	lockSharedState,
+	holdSharedState,
 	openAdmin,
 	query,
 	WEB_ORIGIN,
@@ -19,8 +20,6 @@ import {
  * the notifications list.
  */
 
-/** Held alone: these tests change the site's one AI settings row. */
-const AI_SETTINGS_LOCK = "e2e-ai-settings";
 const COLUMNS =
 	"enabled, provider_kind, base_url, model, key_sealed, key_hint, monthly_token_cap, conversation_token_budget, notice_version, notice_accepted_by, notice_accepted_at, triage_enabled, triage_daily_limit, triage_forward";
 
@@ -30,9 +29,7 @@ const seeded: string[] = [];
 
 test.describe.configure({ mode: "serial" });
 test.beforeAll(async () => {
-	// Other specs hold the lock for minutes; waiting for it is not a failure.
-	test.setTimeout(600_000);
-	release = await lockSharedState(AI_SETTINGS_LOCK);
+	release = await holdSharedState(AI_SETTINGS_LOCK);
 	[saved] = await query(`select ${COLUMNS} from ai_settings where id = 1`);
 });
 test.afterAll(async () => {

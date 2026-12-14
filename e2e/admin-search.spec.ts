@@ -11,7 +11,7 @@ import {
 import {
 	expectNoViolations,
 	expectReflowAt320,
-	lockSharedState,
+	holdSharedState,
 	loginAs,
 } from "./helpers";
 
@@ -570,7 +570,7 @@ test.describe("with a backup host reporting", () => {
 	test.describe.configure({ mode: "serial" });
 	let release: (() => Promise<void>) | undefined;
 	test.beforeAll(async () => {
-		release = await lockSharedState(BACKUP_CHANNEL_LOCK);
+		release = await holdSharedState(BACKUP_CHANNEL_LOCK);
 	});
 	test.afterAll(async () => {
 		await release?.();

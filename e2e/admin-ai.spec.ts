@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import { AI_NOTICE_VERSION } from "../packages/contracts/dist/ai.js";
+import { AI_SETTINGS_LOCK } from "./assistant-helpers";
 import {
 	expectNoViolations,
+	holdSharedState,
 	instructorPage,
-	lockSharedState,
 	openAdmin,
 	query,
 	toast,
@@ -24,9 +25,6 @@ const MODEL = `http://127.0.0.1:${FAKE_MODEL_PORT}`;
 // The API's test prompt, "Run the portikus_ping check now.", picks this script.
 const TEST_MATCH = "portikus_ping";
 
-/** Held alone: these tests change the site's one AI settings row, as the assistant panel's do. */
-const AI_SETTINGS_LOCK = "e2e-ai-settings";
-
 async function script(steps: unknown[]): Promise<void> {
 	const response = await fetch(`${MODEL}/__script`, {
 		method: "POST",
@@ -44,9 +42,7 @@ let release: (() => Promise<void>) | undefined;
 
 test.describe.configure({ mode: "serial" });
 test.beforeAll(async () => {
-	// Other specs hold the lock for minutes; waiting for it is not a failure.
-	test.setTimeout(600_000);
-	release = await lockSharedState(AI_SETTINGS_LOCK);
+	release = await holdSharedState(AI_SETTINGS_LOCK);
 	[saved] = await query(`select ${ROW_COLUMNS} from ai_settings where id = 1`);
 });
 test.afterAll(async () => {

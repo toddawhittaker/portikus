@@ -12,6 +12,7 @@ import {
 	query,
 	recordToasts,
 	routeApi,
+	runPastOperationPoll,
 	toast,
 } from "./helpers";
 
@@ -590,6 +591,8 @@ for (const { how, endAction, ok, message } of [
 		page,
 		browser,
 	}) => {
+		// The page's clock runs on its own until the end, where it moves one poll ahead.
+		await page.clock.install();
 		const tag = crypto.randomUUID().slice(0, 8);
 		const student = await namedStudent(browser, `Ends ${tag}`);
 		const other = await namedStudent(browser, `Ends ${tag}`);
@@ -624,9 +627,8 @@ for (const { how, endAction, ok, message } of [
 		await expect(end).toBeVisible({ timeout: 15_000 });
 		await expect(end.getByRole(ok ? "status" : "alert")).toHaveCount(1);
 		await expect(badge).toHaveCount(0, { timeout: 15_000 });
-		// A later poll brings no second toast. Real time on purpose: the page's poll
-		// is what is under test, and nothing marks a poll that does nothing.
-		await page.waitForTimeout(6000);
+		// A later poll or outcome retry brings no second toast.
+		await runPastOperationPoll(page);
 		expect((await shownToasts()).filter((text) => text.includes(title))).toHaveLength(
 			1,
 		);
