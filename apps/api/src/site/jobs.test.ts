@@ -178,9 +178,9 @@ test("readSiteView tolerates a missing or malformed file", async () => {
 	expect(await readSiteView(path)).toBeNull();
 });
 
-const world = useApiWorld({ mock: false, server: false });
-
 dbDescribe("with the database", () => {
+	const world = useApiWorld({ mock: false, server: false });
+
 	test("site.job_finished is written once per ended job, even for concurrent callers", async () => {
 		const ended = job({ kind: "address", state: "reverted", code: "trial_expired" });
 		const open = job({

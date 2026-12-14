@@ -55,6 +55,8 @@ dbDescribe("a reset: false world", () => {
 
 	test("a test adds a row of its own", async () => {
 		await insertTestUser(world.db);
+		const rows = await world.db.selectFrom("users").select("id").execute();
+		expect(rows).toHaveLength(2);
 	});
 
 	test("the next test still has the seeded row and the one before it, and no server", async () => {

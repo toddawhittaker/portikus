@@ -1,9 +1,7 @@
 import { revokeAdministrator } from "@portikus/auth";
-import type { Database } from "@portikus/db";
 import { dbDescribe } from "@portikus/db/testing";
 import type { FastifyReply } from "fastify";
-import type { Kysely } from "kysely";
-import { beforeAll, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { inLockOrder } from "../testing/lock-order.js";
 import { useApiWorld } from "../testing/test-support.js";
 import { disableUser, sendDisableRefusal } from "./users.js";
@@ -20,11 +18,6 @@ const C = "00000000-0000-4000-8000-00000000000c";
 
 dbDescribe("locking the account and every enabled administrator", () => {
 	const world = useApiWorld({ mock: false, server: false });
-	let db: Kysely<Database>;
-
-	beforeAll(async () => {
-		db = world.db;
-	});
 
 	/** Rows are inserted out of id order, so a scan that ignores the sort would lock C first. */
 	async function admins(
@@ -32,7 +25,7 @@ dbDescribe("locking the account and every enabled administrator", () => {
 		disabledAt: string | null = null,
 	): Promise<void> {
 		for (const id of [C, A, B]) {
-			await db
+			await world.db
 				.insertInto("users")
 				.values({
 					id,
@@ -49,8 +42,8 @@ dbDescribe("locking the account and every enabled administrator", () => {
 
 	test("a demotion locks the administrators in id order", async () => {
 		await admins(C);
-		const result = await inLockOrder(db, [A, B, C], () =>
-			db
+		const result = await inLockOrder(world.db, [A, B, C], () =>
+			world.db
 				.transaction()
 				.execute((trx) => revokeAdministrator(trx, { actorId: A, targetId: C })),
 		);
@@ -59,12 +52,12 @@ dbDescribe("locking the account and every enabled administrator", () => {
 
 	test("a demotion refuses to remove the last enabled administrator", async () => {
 		await admins(C);
-		await db
+		await world.db
 			.updateTable("users")
 			.set({ disabled_at: new Date().toISOString() })
 			.where("id", "in", [A, B])
 			.execute();
-		const result = await db
+		const result = await world.db
 			.transaction()
 			.execute((trx) => revokeAdministrator(trx, { actorId: A, targetId: C }));
 		expect(result).toEqual({ ok: false, reason: "last_administrator" });
@@ -72,26 +65,26 @@ dbDescribe("locking the account and every enabled administrator", () => {
 
 	test("disabling an account locks the administrators in id order", async () => {
 		await admins(null);
-		const result = await inLockOrder(db, [A, B, C], () =>
-			disableUser(db, { actorId: A, targetId: C, metadata: {} }),
+		const result = await inLockOrder(world.db, [A, B, C], () =>
+			disableUser(world.db, { actorId: A, targetId: C, metadata: {} }),
 		);
 		expect(result).toEqual({ ok: true });
 	});
 
 	test("disabling refuses to remove the last enabled administrator", async () => {
 		await admins(null);
-		await db
+		await world.db
 			.updateTable("users")
 			.set({ disabled_at: new Date().toISOString() })
 			.where("id", "in", [A, B])
 			.execute();
-		const result = await disableUser(db, {
+		const result = await disableUser(world.db, {
 			actorId: A,
 			targetId: C,
 			metadata: {},
 		});
 		expect(result).toEqual({ ok: false, reason: "last_administrator" });
-		const row = await db
+		const row = await world.db
 			.selectFrom("users")
 			.select("disabled_at")
 			.where("id", "=", C)
