@@ -101,7 +101,9 @@ test("a folder past the walk limit is reported as incomplete", async () => {
 	const [folder] = await listRecoveryAsides(homeDir);
 	expect(folder?.complete).toBe(false);
 	expect(folder?.fileCount).toBeLessThanOrEqual(ASIDE_WALK_LIMIT);
-});
+	// Writing ten thousand files takes about 2 s on an idle machine, so the
+	// default 5 s is too tight when the whole suite runs on a busy one.
+}, 30_000);
 
 test("delete removes the folder and nothing else", async () => {
 	const id = randomUUID();

@@ -1,25 +1,14 @@
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { dbTest } from "@portikus/db/testing";
+import { expect } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import { eventSeries } from "./events.js";
 import { seriesWindow } from "./range.js";
 
 const NOW = new Date("2026-09-26T14:07:30.000Z");
-let testDb: TestDb;
-
-beforeAll(async () => {
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	await testDb.close();
-});
-
-beforeEach(async () => {
-	await testDb.truncate();
-});
+const world = useApiWorld({ mock: false, server: false });
 
 async function audit(action: string, at: string, result = "ok"): Promise<void> {
-	await testDb.db
+	await world.db
 		.insertInto("audit_events")
 		.values({
 			actor: "worker",
@@ -50,7 +39,7 @@ dbTest("counts each action per bucket as the charts name them", async () => {
 	// The next five-minute bucket.
 	await audit("workspace.start_requested", "2026-09-26T14:05:00Z");
 
-	const points = await eventSeries(testDb.db, seriesWindow("6h", NOW));
+	const points = await eventSeries(world.db, seriesWindow("6h", NOW));
 
 	expect(points).toEqual([
 		{
@@ -80,5 +69,5 @@ dbTest("counts each action per bucket as the charts name them", async () => {
 dbTest("a bucket with only failed sign-ins is left out", async () => {
 	await audit("auth.login", "2026-09-26T14:01:00Z", "failed");
 
-	expect(await eventSeries(testDb.db, seriesWindow("1h", NOW))).toEqual([]);
+	expect(await eventSeries(world.db, seriesWindow("1h", NOW))).toEqual([]);
 });

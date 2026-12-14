@@ -1,27 +1,13 @@
 import type { WebSocket } from "@fastify/websocket";
-import {
-	createTestDb,
-	dbDescribe,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { dbDescribe, insertTestUser } from "@portikus/db/testing";
+import { expect, test, vi } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import { createAssistantHub } from "./hub.js";
 import { createConversation, loadEvents } from "./store.js";
 
 /** Every open socket of a conversation gets each event (SPEC.md section 20.4). */
 
-let t: TestDb;
-
-beforeAll(async () => {
-	t = await createTestDb();
-});
-afterAll(async () => {
-	await t?.close();
-});
-beforeEach(async () => {
-	await t.truncate();
-});
+const world = useApiWorld({ mock: false, server: false });
 
 function fakeSocket(): { socket: WebSocket; sent: unknown[] } {
 	const sent: unknown[] = [];
@@ -35,14 +21,14 @@ function fakeSocket(): { socket: WebSocket; sent: unknown[] } {
 
 dbDescribe("assistant hub", () => {
 	test("a socket that closes while another is attaching does not cut the other off", async () => {
-		const user = await insertTestUser(t.db);
-		const { id } = await createConversation(t.db, {
+		const user = await insertTestUser(world.db);
+		const { id } = await createConversation(world.db, {
 			userId: user,
 			courseId: null,
 			context: null,
 			readOnly: false,
 		});
-		const hub = createAssistantHub(t.db);
+		const hub = createAssistantHub(world.db);
 		// A browser opens a socket, drops it before it is set up, and opens another.
 		const first = fakeSocket();
 		const second = fakeSocket();
@@ -61,14 +47,14 @@ dbDescribe("assistant hub", () => {
 	});
 
 	test("a card carries the server's clock as each frame is sent, never in the stored event (SPEC.md section 20.5, Cards)", async () => {
-		const user = await insertTestUser(t.db);
-		const { id } = await createConversation(t.db, {
+		const user = await insertTestUser(world.db);
+		const { id } = await createConversation(world.db, {
 			userId: user,
 			courseId: null,
 			context: null,
 			readOnly: false,
 		});
-		const hub = createAssistantHub(t.db);
+		const hub = createAssistantHub(world.db);
 		const live = fakeSocket();
 		await hub.attach(id, live.socket);
 		const card = {
@@ -85,7 +71,7 @@ dbDescribe("assistant hub", () => {
 		const sent = live.sent.at(-1) as { now?: number };
 		expect(sent.now).toBeGreaterThanOrEqual(before);
 		expect(sent.now).toBeLessThanOrEqual(Date.now());
-		const [stored] = await loadEvents(t.db, id);
+		const [stored] = await loadEvents(world.db, id);
 		expect(stored?.event).not.toHaveProperty("now");
 
 		vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 20 * 60_000 });

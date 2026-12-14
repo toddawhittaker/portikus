@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentCodingAgentsChanged, AgentLimitsReport } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { AgentLimitsStore } from "./agent-limits-route.js";
 import { CodingAgentBoard } from "./coding-agent-status.js";
 import { buildServer } from "./server.js";
@@ -21,8 +21,8 @@ const HEADER =
 	"  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode";
 
 let app: FastifyInstance;
-const board = new CodingAgentBoard();
-const limits = new AgentLimitsStore();
+let board: CodingAgentBoard;
+let limits: AgentLimitsStore;
 const AGENT_TERMINAL = "4f7d2a8e-3b1c-4d5e-9f60-718293a4b5c6";
 let procRoot: string;
 let port: number;
@@ -42,24 +42,33 @@ async function writeProcNet(tcp: string): Promise<void> {
 }
 
 beforeAll(async () => {
-	const dir = await mkdtemp(join(tmpdir(), "portikus-listen-route-"));
-	procRoot = dir;
+	procRoot = await mkdtemp(join(tmpdir(), "portikus-listen-route-"));
 	await mkdir(join(procRoot, "net"), { recursive: true });
 	await writeFile(join(procRoot, "net", "tcp6"), HEADER);
+	await writeFile(join(procRoot, "agent.token"), TOKEN);
 
 	echo = createServer((socket) => {
 		socket.on("data", (chunk) => socket.write(chunk));
 	});
 	await new Promise<void>((resolve) => echo.listen(0, "127.0.0.1", resolve));
 	echoPort = (echo.address() as AddressInfo).port;
-	await writeProcNet([HEADER, row(hexLoopback(echoPort))].join("\n"));
+});
 
-	const tokenPath = join(dir, "agent.token");
-	await writeFile(tokenPath, TOKEN);
+afterAll(async () => {
+	echo.close();
+	await rm(procRoot, { recursive: true, force: true });
+});
+
+// Each test gets its own server, scanner and boards, so a port another test
+// added, or the list its scanner last saw, never reaches this one.
+beforeEach(async () => {
+	await writeProcNet([HEADER, row(hexLoopback(echoPort))].join("\n"));
+	board = new CodingAgentBoard();
+	limits = new AgentLimitsStore();
 	app = buildServer({
 		tmuxSocketName: "portikus-test",
-		tokenPath,
-		homeDir: dir,
+		tokenPath: join(procRoot, "agent.token"),
+		homeDir: procRoot,
 		listening: {
 			procRoot,
 			interfaceAddress: FORWARD_ADDRESS,
@@ -73,10 +82,8 @@ beforeAll(async () => {
 	port = (app.server.address() as AddressInfo).port;
 });
 
-afterAll(async () => {
+afterEach(async () => {
 	await app.close();
-	echo.close();
-	await rm(procRoot, { recursive: true, force: true });
 });
 
 function auth() {
@@ -100,6 +107,8 @@ test("GET /listening needs the token", async () => {
 });
 
 test("the events socket sends the whole list on connect", async () => {
+	// One scan first, so the list the socket sends on connect is not empty.
+	await app.inject({ method: "GET", url: "/listening", headers: auth() });
 	const ws = new WebSocket(`ws://127.0.0.1:${port}/listening/events`, {
 		headers: auth(),
 	} as unknown as string[]);

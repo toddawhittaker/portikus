@@ -2,27 +2,20 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApiKey } from "@portikus/auth";
-import {
-	CookieJar,
-	loginAs,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import { CookieJar, loginAs } from "@portikus/auth/testing";
 import type { ApiKeyScope } from "@portikus/contracts";
 import { recordNotification } from "@portikus/db";
 import {
-	createTestDb,
 	dbDescribe,
 	dbTest,
 	hasTestDb,
 	insertTestLtiMembership,
-	type TestDb,
 } from "@portikus/db/testing";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { operationByKey, type Risk } from "../catalog/index.js";
 import { type AccessClass, ROUTE_POLICY, splitKey } from "../route-policy.js";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
+import type { FakeAgent } from "../testing/fake-agent/index.js";
 import {
 	type FakeBackupKey,
 	fakeKey,
@@ -36,6 +29,7 @@ import {
 	MATRIX_MOCK_USERS,
 	type MatrixWorld,
 	PUBLIC_URL,
+	useApiWorld,
 } from "../testing/test-support.js";
 
 /**
@@ -215,9 +209,7 @@ const PIXEL_PNG = Buffer.from(
 );
 
 let runSeeded: WithWorld<World>;
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
+const api = useApiWorld({ users: MATRIX_MOCK_USERS, agent: AGENT_TOKEN, reset: false });
 let activeAgent: FakeAgent;
 /** The root backup key helper of an apt-installed server (ADR 0044). */
 let keyHelper: FakeBackupKey;
@@ -243,20 +235,15 @@ let rows: OwnedRows;
 
 beforeAll(async () => {
 	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({
-		users: MATRIX_MOCK_USERS,
-	});
-	agent = await startFakeAgent(AGENT_TOKEN);
 	keyDir = mkdtempSync(join(tmpdir(), "authz-matrix-key-"));
 	keyHelper = await startFakeBackupKey(join(keyDir, "helper.sock"), {
 		identity: MATRIX_KEY.identity,
 		handedOut: null,
 	});
 	runSeeded = await prepareMatrix(
-		testDb,
-		mock.issuer,
-		agent,
+		api.testDb,
+		api.mock.issuer,
+		api.agent,
 		seedWorld,
 		keyHelper.socketPath,
 	);
@@ -264,9 +251,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
 	if (skip) return;
-	await testDb.close();
-	await mock.close();
-	await agent.close();
 	await keyHelper.close();
 	rmSync(keyDir, { recursive: true, force: true });
 });
@@ -324,7 +308,7 @@ function passesCourseGate(key: string): boolean {
 
 async function userIdOf(subject: string): Promise<string> {
 	return (
-		await testDb.db
+		await api.db
 			.selectFrom("users")
 			.select("id")
 			.where("oidc_subject", "=", subject)
@@ -346,7 +330,7 @@ async function seedOwnedRows(world: MatrixWorld): Promise<OwnedRows> {
 	};
 	const notification = {} as Record<Person, string>;
 	for (const person of Object.keys(owners) as Person[]) {
-		const made = await recordNotification(testDb.db, owners[person], {
+		const made = await recordNotification(api.db, owners[person], {
 			tone: "neutral",
 			title: `Matrix notice of ${person}`,
 			body: "Seeded for the ownership checks.",
@@ -357,13 +341,13 @@ async function seedOwnedRows(world: MatrixWorld): Promise<OwnedRows> {
 	const apiKey = {} as Record<Staff, string>;
 	for (const person of ["admin", "instructor"] as const) {
 		conversation[person] = (
-			await testDb.db
+			await api.db
 				.insertInto("assistant_conversations")
 				.values({ user_id: owners[person] })
 				.returning("id")
 				.executeTakeFirstOrThrow()
 		).id;
-		const made = await createApiKey(testDb.db, owners[person], {
+		const made = await createApiKey(api.db, owners[person], {
 			name: `Owned key of ${person}`,
 			scope: "read",
 			periodDays: 30,
@@ -385,10 +369,10 @@ async function withWorld(
 }
 
 async function seedWorld(app: FastifyInstance): Promise<World> {
-	const matrix = await buildMatrixWorld(app, testDb.db, AGENT_TOKEN);
+	const matrix = await buildMatrixWorld(app, api.db, AGENT_TOKEN);
 	const flagged = new CookieJar();
 	await loginAs(app, FLAGGED_MOCK_USER, flagged);
-	await testDb.db
+	await api.db
 		.updateTable("users")
 		.set({
 			must_change_password: true,
@@ -399,7 +383,7 @@ async function seedWorld(app: FastifyInstance): Promise<World> {
 		.execute();
 	const unaccepted = new CookieJar();
 	await loginAs(app, UNACCEPTED_MOCK_USER, unaccepted);
-	await testDb.db
+	await api.db
 		.updateTable("users")
 		.set({
 			acceptable_use_version: null,
@@ -409,25 +393,25 @@ async function seedWorld(app: FastifyInstance): Promise<World> {
 		.where("oidc_subject", "=", UNACCEPTED_MOCK_USER)
 		.execute();
 	// Only an invitation admits a first sign-in (SPEC.md section 24.13).
-	await testDb.db
+	await api.db
 		.insertInto("account_invitations")
 		.values({ email: "rita@example.edu", display_name: "rita", role: "student" })
 		.execute();
 	const postCourse = new CookieJar();
 	await loginAs(app, POST_COURSE_MOCK_USER, postCourse);
 	const closedCourse = await insertTestLtiMembership(
-		testDb.db,
+		api.db,
 		await userIdOf(POST_COURSE_MOCK_USER),
 		{ contextId: "closed-course" },
 	);
-	await testDb.db
+	await api.db
 		.updateTable("lti_contexts")
 		.set({ closed_at: new Date().toISOString() })
 		.where("id", "=", closedCourse)
 		.execute();
 	const world: World = { ...matrix, flagged, unaccepted, postCourse };
 	pointId = crypto.randomUUID();
-	await testDb.db
+	await api.db
 		.insertInto("recovery_points")
 		.values({
 			id: pointId,
@@ -444,7 +428,7 @@ async function seedWorld(app: FastifyInstance): Promise<World> {
 		})
 		.execute();
 	checkRunId = crypto.randomUUID();
-	await testDb.db
+	await api.db
 		.insertInto("check_runs")
 		.values({
 			id: checkRunId,
@@ -459,7 +443,7 @@ async function seedWorld(app: FastifyInstance): Promise<World> {
 		.execute();
 	// A has shared the project, so every owner route below is shown to
 	// refuse the instructor even while a share is open (ADR 0057).
-	await testDb.db
+	await api.db
 		.insertInto("project_shares")
 		.values({
 			project_id: world.a.projectId,
@@ -469,13 +453,13 @@ async function seedWorld(app: FastifyInstance): Promise<World> {
 		.execute();
 	// A has live help open with the instructor too, so the owner routes
 	// still refuse that instructor (ADR 0063).
-	const helper = await testDb.db
+	const helper = await api.db
 		.selectFrom("users")
 		.select("id")
 		.where("oidc_subject", "=", "ivy")
 		.executeTakeFirstOrThrow();
 	liveHelpId = (
-		await testDb.db
+		await api.db
 			.insertInto("live_help_sessions")
 			.values({
 				workspace_id: world.a.workspaceId,
@@ -650,12 +634,12 @@ function actorsOf(world: World) {
 
 /** A fresh API key for a matrix staff member, by sign-in subject. */
 async function keyOf(subject: string, scope: ApiKeyScope): Promise<string> {
-	const owner = await testDb.db
+	const owner = await api.db
 		.selectFrom("users")
 		.select("id")
 		.where("oidc_subject", "=", subject)
 		.executeTakeFirstOrThrow();
-	const made = await createApiKey(testDb.db, owner.id, {
+	const made = await createApiKey(api.db, owner.id, {
 		name: "Matrix key",
 		scope,
 		periodDays: 30,
@@ -721,7 +705,7 @@ const ADMIN_STOP_KEY = "POST /admin/workspaces/:id/processes/:pid/stop";
  */
 function standInStopWorker(): () => void {
 	const timer = setInterval(() => {
-		void testDb.db
+		void api.db
 			.updateTable("workspace_process_stops")
 			.set({ outcome: "exited", done_at: new Date() })
 			.where("done_at", "is", null)
@@ -844,8 +828,8 @@ function printedRoutes(app: FastifyInstance): string[] {
 // --- Every route is classified, every class names a route ----
 
 dbTest("every registered route has an access class, and back", async () => {
-	const app = buildTestServer(testDb.db, mock.issuer, {
-		AGENT_PORT: agent.port,
+	const app = buildTestServer(api.db, api.mock.issuer, {
+		AGENT_PORT: api.agent.port,
 		BACKUP_KEY_SOCKET: keyHelper.socketPath,
 	});
 	const seen = new Map<string, boolean>();
@@ -1303,7 +1287,7 @@ dbTest("a student session gets 403 on every /me/api-keys route", () =>
 			const { res } = await send(app, key, own, withOrigin(key, a).headers);
 			expect(res.statusCode, key).toBe(403);
 		}
-		const keys = await testDb.db
+		const keys = await api.db
 			.selectFrom("api_keys")
 			.select("id")
 			.where("user_id", "in", [world.a.userId, world.b.userId])
@@ -1316,11 +1300,7 @@ dbTest("a student session gets 403 on every /me/api-keys route", () =>
 
 /** The whole row as the database holds it, or undefined when it is gone. */
 async function snapshot(table: OwnedRoute["table"], id: string): Promise<unknown> {
-	return testDb.db
-		.selectFrom(table)
-		.selectAll()
-		.where("id", "=", id)
-		.executeTakeFirst();
+	return api.db.selectFrom(table).selectAll().where("id", "=", id).executeTakeFirst();
 }
 
 test("every route whose :id names a person's own row is in the table below", () => {
@@ -1425,7 +1405,7 @@ dbTest(
 					"a refused key deleted the holder's conversation",
 				).toBeDefined();
 			}
-			const all = await testDb.db
+			const all = await api.db
 				.selectFrom("assistant_conversations")
 				.select("id")
 				.execute();
@@ -1440,7 +1420,7 @@ dbTest("a key that is no good is never rescued by a valid cookie", () =>
 		const [good] = await staffKeys();
 		if (!good) throw new Error("no key");
 		// The administrator's keys are all revoked, the owned one included.
-		await testDb.db
+		await api.db
 			.updateTable("api_keys")
 			.set({ revoked_at: new Date().toISOString() })
 			.where("user_id", "=", await userIdOf(STAFF_SUBJECT.admin))
@@ -1490,7 +1470,7 @@ dbTest(
 	"a post-course owner still reaches the workspace, its start, the project list and the download, and nothing else (SPEC.md section 5.2)",
 	() =>
 		withWorld(async (app, world) => {
-			await testDb.db
+			await api.db
 				.updateTable("lti_contexts")
 				.set({ closed_at: new Date().toISOString() })
 				.where("id", "=", world.courseId)
@@ -1534,7 +1514,7 @@ dbTest(
 			expect(me.json().postCourse).toBe(true);
 
 			// Reopening restores everything on the next request.
-			await testDb.db
+			await api.db
 				.updateTable("lti_contexts")
 				.set({ closed_at: null })
 				.where("id", "=", world.courseId)

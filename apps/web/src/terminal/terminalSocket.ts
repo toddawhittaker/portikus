@@ -178,8 +178,9 @@ export function openTerminalSocket(
 		};
 
 		next.onclose = (event: CloseEvent) => {
-			events.onClose();
+			// A stopped socket's close comes late, after any socket that replaced it opened.
 			if (stopped) return;
+			events.onClose();
 			if (event.code === CloseCode.SESSION_ENDED) {
 				halt();
 				sessionEnded();

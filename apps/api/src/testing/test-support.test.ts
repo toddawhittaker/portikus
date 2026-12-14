@@ -1,9 +1,12 @@
-import { dbDescribe } from "@portikus/db/testing";
+import { dbDescribe, insertTestUser } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { expect, test } from "vitest";
+import { beforeAll, expect, test } from "vitest";
 import { useApiWorld } from "./test-support.js";
 
-/** `useApiWorld` hands each test a world as new, and closes what a test swapped in (STACK.md section 13). */
+/**
+ * `useApiWorld` hands each test a world as new, and closes what a test swapped
+ * in, unless the file opts out of the reset (STACK.md section 13).
+ */
 
 let swappedClosed = 0;
 const swapped = {
@@ -39,5 +42,27 @@ dbDescribe("a world with a server of its own", () => {
 		await expect(
 			world.app.inject({ method: "GET", url: "/healthz" }),
 		).resolves.toBeDefined();
+	});
+});
+
+dbDescribe("a reset: false world", () => {
+	const world = useApiWorld({ mock: false, reset: false });
+	let seeded = "";
+
+	beforeAll(async () => {
+		seeded = await insertTestUser(world.db);
+	});
+
+	test("a test adds a row of its own", async () => {
+		await insertTestUser(world.db);
+		const rows = await world.db.selectFrom("users").select("id").execute();
+		expect(rows).toHaveLength(2);
+	});
+
+	test("the next test still has the seeded row and the one before it, and no server", async () => {
+		const rows = await world.db.selectFrom("users").select("id").execute();
+		expect(rows.map((row) => row.id)).toContain(seeded);
+		expect(rows).toHaveLength(2);
+		expect(() => world.app).toThrow("the API world has no server");
 	});
 });

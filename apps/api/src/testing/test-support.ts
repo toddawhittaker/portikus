@@ -118,6 +118,12 @@ export interface ApiWorldOptions {
 	mock?: false;
 	/** `false` when each test builds its own server, because it needs settings or timing the shared one cannot give. */
 	server?: false;
+	/**
+	 * `false` when the file seeds once in a `beforeAll` of its own and its tests
+	 * share those rows: nothing runs before each test, so no truncate, no fake
+	 * agent reset and no server.
+	 */
+	reset?: false;
 }
 
 /** What `useApiWorld` hands a test file. Reads fail loudly when the part was not asked for. */
@@ -139,7 +145,8 @@ export interface ApiWorld {
  * provider, optionally a fake agent, and before each test a truncated
  * database, a fake agent reset to new and a new server. Call it once at the
  * top of the file or group; a hook of the file's own registered after it runs
- * after the server is built, so seed the fake agent there, not in a `beforeAll`.
+ * after the server is built, so seed the fake agent there, not in a `beforeAll`,
+ * unless `reset: false` keeps one seeding for the whole file.
  */
 export function useApiWorld(options: ApiWorldOptions = {}): ApiWorld {
 	let testDb: TestDb | undefined;
@@ -164,7 +171,10 @@ export function useApiWorld(options: ApiWorldOptions = {}): ApiWorld {
 			return part(agent, "fake agent (pass agent: token)");
 		},
 		get app() {
-			return part(app, "server (server: false, or the database is skipped)");
+			return part(
+				app,
+				"server (server: false, reset: false, or the database is skipped)",
+			);
 		},
 		set app(value: FastifyInstance) {
 			app = value;
@@ -191,6 +201,8 @@ export function useApiWorld(options: ApiWorldOptions = {}): ApiWorld {
 		await mock?.close();
 		await agent?.close();
 	});
+
+	if (options.reset === false) return world;
 
 	beforeEach(async () => {
 		if (!testDb) return;

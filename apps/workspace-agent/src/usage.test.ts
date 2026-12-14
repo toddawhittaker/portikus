@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { WorkspaceUsage } from "@portikus/contracts";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { parseStatLine } from "./processes.js";
 import { buildServer } from "./server.js";
 import {
@@ -222,106 +222,118 @@ test("cgroup memory wins over meminfo when the container has a limit", async () 
 const TOKEN = "e".repeat(64);
 let app: FastifyInstance;
 let procRoot: string;
-let now = 1_700_000_000_000;
-const logs = collectingLogger("debug");
+let now: number;
+let logs: ReturnType<typeof collectingLogger>;
 
-test("GET /usage reports the second sample and does not log the command", async () => {
-	procRoot = await mkdtemp(join(tmpdir(), "portikus-usage-route-"));
-	const tokenPath = join(procRoot, "agent.token");
-	await writeFile(tokenPath, TOKEN);
-	await writeSample(procRoot, {
-		total: 1000,
-		rx: 0,
-		tx: 0,
-		loRx: 0,
-		processes: [
-			{
-				pid: 7,
-				utime: 1,
-				stime: 0,
-				uid: STUDENT,
-				rssKb: 1,
-				command: "zzsecret",
-				cmdline: "run\0--password=zzline\0",
+describe("the usage routes", () => {
+	// Each route test gets its own fake /proc, logger and server, so neither
+	// depends on the other having run first.
+	beforeEach(async () => {
+		now = 1_700_000_000_000;
+		logs = collectingLogger("debug");
+		procRoot = await mkdtemp(join(tmpdir(), "portikus-usage-route-"));
+		const tokenPath = join(procRoot, "agent.token");
+		await writeFile(tokenPath, TOKEN);
+		await writeSample(procRoot, {
+			total: 1000,
+			rx: 0,
+			tx: 0,
+			loRx: 0,
+			processes: [
+				{
+					pid: 7,
+					utime: 1,
+					stime: 0,
+					uid: STUDENT,
+					rssKb: 1,
+					command: "zzsecret",
+					cmdline: "run\0--password=zzline\0",
+				},
+			],
+		});
+		app = buildServer({
+			tmuxSocketName: "portikus-test",
+			tokenPath,
+			homeDir: procRoot,
+			logger: logs.logger,
+			listening: { procRoot, interfaceAddress: null, docker: null, intervalMs: 60_000 },
+			usage: {
+				procRoot,
+				now: () => now,
+				statfs: async () => ({ blocks: 2, bfree: 1, bsize: 512 }),
+				studentUid: STUDENT,
 			},
-		],
-	});
-	app = buildServer({
-		tmuxSocketName: "portikus-test",
-		tokenPath,
-		homeDir: procRoot,
-		logger: logs.logger,
-		listening: { procRoot, interfaceAddress: null, docker: null, intervalMs: 60_000 },
-		usage: {
-			procRoot,
-			now: () => now,
-			statfs: async () => ({ blocks: 2, bfree: 1, bsize: 512 }),
-			studentUid: STUDENT,
-		},
+		});
 	});
 
-	const denied = await app.inject({ method: "GET", url: "/usage" });
-	expect(denied.statusCode).toBe(401);
-
-	const first = await app.inject({
-		method: "GET",
-		url: "/usage",
-		headers: { authorization: `Bearer ${TOKEN}` },
+	afterEach(async () => {
+		await app.close();
+		await rm(procRoot, { recursive: true, force: true });
 	});
-	expect(first.statusCode).toBe(200);
-	expect(WorkspaceUsage.parse(first.json()).cpuPercent).toBeNull();
 
-	now += 1000;
-	await writeSample(procRoot, {
-		total: 1100,
-		rx: 1000,
-		tx: 0,
-		loRx: 0,
-		processes: [
-			{
-				pid: 7,
-				utime: 11,
-				stime: 0,
-				uid: STUDENT,
-				rssKb: 1,
-				command: "zzsecret",
-				cmdline: "run\0--password=zzline\0",
-			},
-		],
-	});
-	const second = await app.inject({
-		method: "GET",
-		url: "/usage",
-		headers: { authorization: `Bearer ${TOKEN}` },
-	});
-	const body = WorkspaceUsage.parse(second.json());
-	expect(body.cpuPercent).toBe(10);
-	expect(body.processes[0]?.command).toBe("zzsecret");
-	expect(JSON.stringify(logs.lines)).not.toContain("zzsecret");
-	// The student sees their own command line; no log line carries it.
-	expect(body.processes[0]?.commandLine).toBe("run --password=zzline");
-	expect(JSON.stringify(logs.lines)).not.toContain("zzline");
-});
+	test("GET /usage reports the second sample and does not log the command", async () => {
+		const denied = await app.inject({ method: "GET", url: "/usage" });
+		expect(denied.statusCode).toBe(401);
 
-test("the stop route is registered behind the agent token", async () => {
-	const url = "/processes/7/stop";
-	const denied = await app.inject({ method: "POST", url, payload: { startTicks: 70 } });
-	expect(denied.statusCode).toBe(401);
-	// The fake /proc's pid 7 started at 70 ticks; 71 is someone else.
-	const changed = await app.inject({
-		method: "POST",
-		url,
-		headers: { authorization: `Bearer ${TOKEN}` },
-		payload: { startTicks: 71 },
-	});
-	expect(changed.statusCode).toBe(409);
-	expect(changed.json().error.code).toBe("PROCESS_CHANGED");
-	expect(JSON.stringify(logs.lines)).not.toContain("zzline");
-});
+		const first = await app.inject({
+			method: "GET",
+			url: "/usage",
+			headers: { authorization: `Bearer ${TOKEN}` },
+		});
+		expect(first.statusCode).toBe(200);
+		expect(WorkspaceUsage.parse(first.json()).cpuPercent).toBeNull();
 
-afterAll(async () => {
-	await app?.close();
-	if (procRoot) await rm(procRoot, { recursive: true, force: true });
+		now += 1000;
+		await writeSample(procRoot, {
+			total: 1100,
+			rx: 1000,
+			tx: 0,
+			loRx: 0,
+			processes: [
+				{
+					pid: 7,
+					utime: 11,
+					stime: 0,
+					uid: STUDENT,
+					rssKb: 1,
+					command: "zzsecret",
+					cmdline: "run\0--password=zzline\0",
+				},
+			],
+		});
+		const second = await app.inject({
+			method: "GET",
+			url: "/usage",
+			headers: { authorization: `Bearer ${TOKEN}` },
+		});
+		const body = WorkspaceUsage.parse(second.json());
+		expect(body.cpuPercent).toBe(10);
+		expect(body.processes[0]?.command).toBe("zzsecret");
+		expect(JSON.stringify(logs.lines)).not.toContain("zzsecret");
+		// The student sees their own command line; no log line carries it.
+		expect(body.processes[0]?.commandLine).toBe("run --password=zzline");
+		expect(JSON.stringify(logs.lines)).not.toContain("zzline");
+	});
+
+	test("the stop route is registered behind the agent token", async () => {
+		const url = "/processes/7/stop";
+		const denied = await app.inject({
+			method: "POST",
+			url,
+			payload: { startTicks: 70 },
+		});
+		expect(denied.statusCode).toBe(401);
+		// The fake /proc's pid 7 started at 70 ticks; 71 is someone else.
+		const changed = await app.inject({
+			method: "POST",
+			url,
+			headers: { authorization: `Bearer ${TOKEN}` },
+			payload: { startTicks: 71 },
+		});
+		expect(changed.statusCode).toBe(409);
+		expect(changed.json().error.code).toBe("PROCESS_CHANGED");
+		expect(JSON.stringify(logs.lines)).not.toContain("zzline");
+	});
 });
 
 test("mount points come from field five of mountinfo, octal escapes decoded", () => {

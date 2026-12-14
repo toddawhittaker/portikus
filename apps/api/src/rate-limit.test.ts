@@ -1,16 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { type AuthOptions, createSession } from "@portikus/auth";
 import type { Database } from "@portikus/db";
-import {
-	createTestDb,
-	dbDescribe,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbDescribe, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import type { Kysely } from "kysely";
-import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
 	ANONYMOUS_ROUTES,
 	API_KEY_REQUESTS_PER_MINUTE,
@@ -27,7 +22,12 @@ import {
 } from "./rate-limit.js";
 import { rotateSession } from "./sessions/rotate.js";
 import { registerSigninThrottle } from "./signin-throttle.js";
-import { buildTestServer, PUBLIC_URL, testConfig } from "./testing/test-support.js";
+import {
+	buildTestServer,
+	PUBLIC_URL,
+	testConfig,
+	useApiWorld,
+} from "./testing/test-support.js";
 
 describe("the fixed-window counter (ADR 0034 ruling 15)", () => {
 	function fixture(limit = 3, windowMs = 60_000) {
@@ -251,18 +251,10 @@ describe("recent made-up cookies per address (SPEC.md section 24.13)", () => {
 });
 
 dbDescribe("made-up session cookies (SPEC.md section 24.13)", () => {
-	let testDb: TestDb;
-
-	beforeAll(async () => {
-		testDb = await createTestDb();
-	});
-
-	afterAll(async () => {
-		await testDb.close();
-	});
+	const world = useApiWorld({ mock: false, server: false });
 
 	test("count against the address's anonymous limit; a real session there is unaffected", async () => {
-		const app = buildTestServer(testDb.db, "http://issuer.invalid", {
+		const app = buildTestServer(world.db, "http://issuer.invalid", {
 			ANONYMOUS_REQUEST_LIMIT_PER_MINUTE: 3,
 		});
 		await app.ready();
@@ -280,8 +272,8 @@ dbDescribe("made-up session cookies (SPEC.md section 24.13)", () => {
 			expect(refused.statusCode).toBe(429);
 			expect(refused.json()).toMatchObject({ code: "RATE_LIMITED" });
 
-			const userId = await insertTestUser(testDb.db);
-			const session = await createSession(testDb.db, userId, 3600, {
+			const userId = await insertTestUser(world.db);
+			const session = await createSession(world.db, userId, 3600, {
 				method: "oidc",
 				courseUserId: null,
 			});
@@ -296,20 +288,20 @@ dbDescribe("made-up session cookies (SPEC.md section 24.13)", () => {
 		}
 	});
 	test("a cookie replaced moments ago by a new session ID is not counted and not deleted", async () => {
-		const app = buildTestServer(testDb.db, "http://issuer.invalid", {
+		const app = buildTestServer(world.db, "http://issuer.invalid", {
 			ANONYMOUS_REQUEST_LIMIT_PER_MINUTE: 3,
 		});
 		await app.ready();
 		try {
-			const userId = await insertTestUser(testDb.db);
-			const { token: old } = await createSession(testDb.db, userId, 3600, {
+			const userId = await insertTestUser(world.db);
+			const { token: old } = await createSession(world.db, userId, 3600, {
 				method: "oidc",
 				courseUserId: null,
 			});
 			const reply = { setCookie: () => reply } as unknown as FastifyReply;
 			const auth = { publicUrl: PUBLIC_URL, sessionTtlSeconds: 3600 } as AuthOptions;
 			const request = { sessionToken: old } as FastifyRequest;
-			expect(await rotateSession(testDb.db, auth, request, reply)).toBe(true);
+			expect(await rotateSession(world.db, auth, request, reply)).toBe(true);
 
 			// Requests the browser sent before the new cookie arrived.
 			for (let i = 0; i < 5; i += 1) {
@@ -334,18 +326,10 @@ dbDescribe("made-up session cookies (SPEC.md section 24.13)", () => {
 });
 
 dbDescribe("a repeated made-up cookie past the limit (SPEC.md section 24.13)", () => {
-	let testDb: TestDb;
-
-	beforeAll(async () => {
-		testDb = await createTestDb();
-	});
-
-	afterAll(async () => {
-		await testDb.close();
-	});
+	const world = useApiWorld({ mock: false, server: false });
 
 	function sessionQueries() {
-		const spy = vi.spyOn(testDb.db, "selectFrom");
+		const spy = vi.spyOn(world.db, "selectFrom");
 		return {
 			count: () => spy.mock.calls.filter(([table]) => table === "sessions").length,
 			restore: () => spy.mockRestore(),
@@ -355,7 +339,7 @@ dbDescribe("a repeated made-up cookie past the limit (SPEC.md section 24.13)", (
 	test("is refused before any query once the address is over the limit", async () => {
 		const { logger, lines } = collectingLogger("debug");
 		const app = buildTestServer(
-			testDb.db,
+			world.db,
 			"http://issuer.invalid",
 			{ ANONYMOUS_REQUEST_LIMIT_PER_MINUTE: 3 },
 			logger,
@@ -389,13 +373,13 @@ dbDescribe("a repeated made-up cookie past the limit (SPEC.md section 24.13)", (
 	});
 
 	test("never refuses a real session on an address over the limit", async () => {
-		const app = buildTestServer(testDb.db, "http://issuer.invalid", {
+		const app = buildTestServer(world.db, "http://issuer.invalid", {
 			ANONYMOUS_REQUEST_LIMIT_PER_MINUTE: 2,
 		});
 		await app.ready();
 		try {
-			const userId = await insertTestUser(testDb.db);
-			const session = await createSession(testDb.db, userId, 3600, {
+			const userId = await insertTestUser(world.db);
+			const session = await createSession(world.db, userId, 3600, {
 				method: "oidc",
 				courseUserId: null,
 			});
