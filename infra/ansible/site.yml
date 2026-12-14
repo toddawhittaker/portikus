@@ -52,13 +52,21 @@
     # systemd units fix it too.
     portikus_registry_jobs_dir: /var/lib/portikus/registry-jobs
     workspace_root_disk_quota: 10GB
+    # The workspace sizing below (CPU, memory, processes, upload and
+    # download) is a starting value only: a new instance has it until the
+    # worker's limits sync applies the Settings tab's values to every running
+    # workspace (SPEC.md sections 19.4 and 20.1).  Change those, not these.
     # Lower than SPEC 19.1's suggested 4 vCPU and 6 GiB so that several
     # workspaces fit on a small VM; the development VM has 8 GiB in all.
+    # Memory is in GiB to match the setting's default of 4096 MiB, since
+    # Incus reads "4GB" as 4,000,000,000 bytes.
     workspace_cpu_limit: "2"
-    workspace_memory_limit: "4GB"
+    workspace_memory_limit: "4GiB"
     workspace_process_limit: "2000"
-    # Each workspace's bandwidth, in and out, so none fills the VM's uplink.
-    workspace_network_limit: 200Mbit
+    # Each workspace's upload (the NIC's egress) and download (its ingress)
+    # cap, so none fills the VM's uplink.
+    workspace_network_upload_limit: 10Mbit
+    workspace_network_download_limit: 200Mbit
     # Each workspace volume's disk read and write limit, so none takes the
     # shared disk's throughput from the others (docs/CAPACITY.md). Units:
     # kB, MB, GB, KiB, MiB, GiB (bytes per second) or iops.
@@ -159,8 +167,6 @@
     portikus_incus_image_alias: portikus
     # The TCP port the workspace agent listens on inside each container.
     portikus_agent_port: 7400
-    portikus_workspace_home_size_gib: 25
-    portikus_workspace_docker_size_gib: 20
     # Each workspace's recovery-point volume (SPEC 19.1, ADR 0020).
     portikus_workspace_recovery_size_gib: 3
 
@@ -343,6 +349,12 @@
     # connector's request without exactly one valid CF-Connecting-IP
     # (SPEC.md section 24.10).
     portikus_tunnel: "{{ lookup('env', 'PORTIKUS_TUNNEL') | default(false, true) | bool }}"
+    # Traffic shaping on the uplink (SPEC.md section 23.6), in whole Mbit/s
+    # from 1 to 10000; blank, the default, is off.  The budget all workspace
+    # uploads share, Squid's fetches for them included, and the rate kept for
+    # the tunnel hop, used only when tunnel is true.
+    portikus_shaping_workspace_upload_mbit: ""
+    portikus_shaping_tunnel_mbit: ""
     # The ports a preview may reach inside a workspace.  These match the
     # defaults in packages/config, which is what decides per request whether
     # a port may be previewed; the network ACL only has to be no narrower.

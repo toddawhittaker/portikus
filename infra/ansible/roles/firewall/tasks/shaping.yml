@@ -1,0 +1,128 @@
+---
+# Traffic shaping on the uplink (SPEC.md section 23.6): a oneshot unit builds
+# the qdisc at boot and when a value changes, and a timer reports its state
+# for the Health tab.  Both values off, the default, leaves the uplink as it is.
+
+- name: Install the shaping tools
+  ansible.builtin.apt:
+    name:
+      - iproute2
+      - jq
+    state: present
+
+- name: Create the portikus configuration directory
+  ansible.builtin.file:
+    path: /etc/portikus
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the shaping settings
+  ansible.builtin.template:
+    src: shaping.env.j2
+    dest: /etc/portikus/shaping.env
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Apply traffic shaping
+    - Refresh the shaping status
+
+- name: Install the traffic shaping script
+  ansible.builtin.copy:
+    src: portikus-traffic-shaping
+    dest: /usr/local/sbin/portikus-traffic-shaping
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Apply traffic shaping
+
+- name: Install the shaping status script
+  ansible.builtin.copy:
+    src: portikus-shaping-status
+    dest: /usr/local/sbin/portikus-shaping-status
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Refresh the shaping status
+
+- name: Install the traffic shaping service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/portikus-traffic-shaping.service
+    content: |
+      # Managed by Ansible (firewall role).
+      [Unit]
+      Description=Portikus traffic shaping on the uplink
+      Wants=network-online.target
+      After=network-online.target nftables.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      EnvironmentFile=/etc/portikus/shaping.env
+      ExecStart=/usr/local/sbin/portikus-traffic-shaping
+      ExecStop=-/usr/sbin/tc qdisc del dev ${UPLINK} root
+
+      [Install]
+      WantedBy=multi-user.target
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd for traffic shaping
+    - Apply traffic shaping
+
+- name: Install the shaping status service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/portikus-shaping-status.service
+    content: |
+      # Managed by Ansible (firewall role).
+      [Unit]
+      Description=Write the Portikus uplink shaping's rates and counts
+      After=portikus-traffic-shaping.service
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/portikus-shaping-status
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd for traffic shaping
+    - Refresh the shaping status
+
+- name: Install the shaping status timer
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/portikus-shaping-status.timer
+    content: |
+      # Managed by Ansible (firewall role).
+      [Unit]
+      Description=Write the Portikus uplink shaping's state every minute
+
+      [Timer]
+      OnBootSec=30s
+      OnUnitActiveSec=60s
+      AccuracySec=5s
+
+      [Install]
+      WantedBy=timers.target
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for traffic shaping
+
+- name: Reload systemd before starting the shaping units
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start traffic shaping
+  ansible.builtin.systemd_service:
+    name: portikus-traffic-shaping.service
+    enabled: true
+    state: started
+
+- name: Enable and start the shaping status timer
+  ansible.builtin.systemd_service:
+    name: portikus-shaping-status.timer
+    enabled: true
+    state: started

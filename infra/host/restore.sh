@@ -453,6 +453,22 @@ else
 fi
 
 # ── 5. Volumes ────────────────────────────────────────────────────
+# Incus stages each import in its backups volume, which setup made at a
+# starting size; it grows to the largest tarball in the set plus 2 GiB for
+# tar, as the export grows it (ADR 0024).
+largest=$(awk '$1 == "volume" && $3 > n { n = $3 } END { print n + 0 }' "$manifest")
+vm_in "sudo bash -s -- ${POOL} $(( (largest + 1073741823) / 1073741824 + 2 ))" <<'EOF'
+set -euo pipefail
+pool=$1 want=$2
+staging=$(incus config get storage.backups_volume)
+# Unset means Incus stages on the OS disk, which this cannot grow.
+[[ "$staging" == "${pool}/"* ]] || exit 0
+have=$(incus --project default storage volume get "$pool" "${staging#*/}" size)
+# An unset or unreadable size is left alone rather than risk shrinking it.
+have=$(numfmt --from=auto "${have%B}" 2>/dev/null) || exit 0
+[ "$((want * 1073741824))" -gt "$have" ] || exit 0
+incus --project default storage volume set "$pool" "${staging#*/}" size="${want}GiB" >/dev/null
+EOF
 for vol in "${volumes[@]}"; do
   decrypt "$vol" | vm_in "incus storage volume import ${POOL} /dev/stdin ${vol} --project ${PROJECT} -q"
   used "$vol"
@@ -473,11 +489,28 @@ vm_in "sudo bash -s -- '${INSTANCE_PATTERN}'" <<'EOF'
 set -euo pipefail
 instance_pattern=$1
 token=$(cat /etc/portikus/controller.token)
-. <(grep -E '^WORKSPACE_(HOME|DOCKER|RECOVERY)_SIZE_GIB=[0-9]+$' /etc/portikus/worker.env)
+. <(grep -E '^WORKSPACE_RECOVERY_SIZE_GIB=[0-9]+$' /etc/portikus/worker.env)
+# A row without sizes (one made before sizes were recorded) keeps its home
+# volume's own size, which the import carried over from the set.  Docker is
+# never backed up, so a missing Docker size takes the site's setting as the
+# restored database holds it; a set from before that was a setting has no
+# such column until the API migrates it, so the migration's default stands
+# in (SPEC.md section 19.1).
+docker_default=$(runuser -u postgres -- psql -X -q -t -A -d portikus \
+  -c "SELECT workspace_docker_gib FROM settings WHERE id = 1" 2>/dev/null || true)
+docker_default=${docker_default:-20}
+# own_gib VOLUME -- a volume's size in whole GiB, rounded up, or nothing.
+own_gib() {
+  local size
+  size=$(incus storage volume get workspace-data "$1" size --project portikus </dev/null 2>/dev/null) || return 0
+  size=$(numfmt --from=auto "${size%B}" 2>/dev/null) || return 0
+  echo $(((size + 1073741823) / 1073741824))
+}
 runuser -u postgres -- psql -X -q -t -A -F ' ' -d portikus -c \
   "SELECT incus_instance_name, COALESCE(quota_config->>'homeGiB', ''), COALESCE(quota_config->>'dockerGiB', ''), COALESCE(quota_config->>'recoveryGiB', '') FROM workspaces WHERE incus_instance_name IS NOT NULL ORDER BY 1" \
 | while read -r name home docker recovery; do
-  home=${home:-$WORKSPACE_HOME_SIZE_GIB} docker=${docker:-$WORKSPACE_DOCKER_SIZE_GIB} recovery=${recovery:-$WORKSPACE_RECOVERY_SIZE_GIB}
+  [ -n "$home" ] || home=$(own_gib "${name}-home")
+  docker=${docker:-$docker_default} recovery=${recovery:-$WORKSPACE_RECOVERY_SIZE_GIB}
   if ! [[ "$name" =~ $instance_pattern && "$home$docker$recovery" =~ ^[0-9]+$ ]]; then
     echo "skipped a row that is not in the expected form: ${name}" >&2
     continue

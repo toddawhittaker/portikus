@@ -41,8 +41,8 @@ devices:
     security.mac_filtering: "true"
     security.ipv4_filtering: "true"
     security.ipv6_filtering: "true"
-    limits.ingress: "{{ workspace_network_limit }}"
-    limits.egress: "{{ workspace_network_limit }}"
+    limits.ingress: "{{ workspace_network_download_limit }}"
+    limits.egress: "{{ workspace_network_upload_limit }}"
   root:
     type: "disk"
     pool: "{{ incus_storage_pool_name }}"

@@ -13,3 +13,21 @@
       a Cloudflare Tunnel the firewall accepts HTTPS only from the connector,
       so give its addresses in trusted_proxies, such as 10.20.20.10/32, or
       set tunnel to false.  Nothing was changed.
+
+# A typo must not shape the uplink to nothing or to a figure the status file
+# cannot report, so each value is a whole Mbit/s from 1 to 10000, or blank
+# for off (SPEC.md section 23.6).
+- name: Require whole Mbit/s from 1 to 10000, or blank, for traffic shaping
+  ansible.builtin.assert:
+    that:
+      - >-
+        item.value is none or (item.value | string | trim) == ''
+        or ((item.value | string | trim) is match('^[1-9][0-9]{0,4}$') and (item.value | int) <= 10000)
+    fail_msg: >-
+      {{ item.key }} is {{ item.value }}, but it must be a whole number of
+      Mbit/s from 1 to 10000, or blank to turn it off.  Nothing was changed.
+    quiet: true
+  loop: "{{ {'portikus_shaping_workspace_upload_mbit': portikus_shaping_workspace_upload_mbit | default(''),
+             'portikus_shaping_tunnel_mbit': portikus_shaping_tunnel_mbit | default('')} | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"

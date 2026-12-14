@@ -46,13 +46,15 @@ class WriteSettings(unittest.TestCase):
 
     def write(self, answers, *flags):
         """postinst's call: every answer in the environment, as debconf gave it."""
+        return self.run_writer(answers, *flags).stdout
+
+    def run_writer(self, answers, *flags):
         env = {"PATH": os.environ["PATH"], "PK_OWNED": "\n".join(keys("setting")),
                "PK_SECRET_KEYS": "\n".join(keys("secret"))}
         for question in questions():
             env["PK_" + question] = answers.get(question, "")
-        done = subprocess.run([sys.executable, str(WRITER), "--etc", self.etc, *flags], env=env,
+        return subprocess.run([sys.executable, str(WRITER), "--etc", self.etc, *flags], env=env,
                               capture_output=True, text=True, check=True)
-        return done.stdout
 
     def read(self):
         done = subprocess.run([sys.executable, str(WRITER), "--etc", self.etc, "--keys", str(KEYS), "read"],
@@ -133,6 +135,38 @@ class WriteSettings(unittest.TestCase):
         self.assertEqual(self.read()["answers"]["trusted_proxies"], "10.20.20.10/32 2001:db8::/64")
         self.write({**self.BASE, "trusted_proxies": ""})
         self.assertNotIn("trusted_proxies", self.config())
+
+    def test_shaping_rates_are_whole_mbit_and_blank_is_off(self):
+        tunnel = {**self.BASE, "trusted_proxies": "10.20.20.10/32", "tunnel": "true"}
+        done = self.run_writer({**tunnel, "workspace_upload_budget": "40", "tunnel_upload_rate": "10000"})
+        self.assertEqual(done.stdout, "")
+        self.assertEqual(done.stderr, "")
+        self.assertIn("portikus_shaping_workspace_upload_mbit: 40\n", self.config())
+        self.assertIn("portikus_shaping_tunnel_mbit: 10000\n", self.config())
+        self.assertEqual(self.read()["answers"]["workspace_upload_budget"], "40")
+        self.assertEqual(self.read()["answers"]["tunnel_upload_rate"], "10000")
+        self.write(tunnel)
+        self.assertNotIn("shaping", self.config())
+
+    def test_a_shaping_rate_out_of_range_is_off_and_said(self):
+        for bad in ("0", "10001", "50.5", "fifty", "-5", "050", "100000"):
+            with self.subTest(value=bad):
+                done = self.run_writer({**self.BASE, "workspace_upload_budget": bad})
+                self.assertNotIn("shaping", self.config())
+                self.assertIn("workspace_upload_budget is not a whole number", done.stderr)
+
+    def test_a_shaping_rate_below_five_is_kept_with_a_warning(self):
+        done = self.run_writer({**self.BASE, "workspace_upload_budget": "4"})
+        self.assertIn("portikus_shaping_workspace_upload_mbit: 4\n", self.config())
+        self.assertIn("Warning: workspace_upload_budget is 4 Mbit/s", done.stderr)
+        done = self.run_writer({**self.BASE, "workspace_upload_budget": "5"})
+        self.assertEqual(done.stderr, "")
+
+    def test_the_tunnel_rate_is_written_only_behind_a_tunnel(self):
+        self.write({**self.BASE, "tunnel_upload_rate": "20"})
+        self.assertNotIn("shaping", self.config())
+        self.write({**self.BASE, "trusted_proxies": "10.20.20.10/32", "tunnel": "true", "tunnel_upload_rate": "20"})
+        self.assertIn("portikus_shaping_tunnel_mbit: 20\n", self.config())
 
     def test_the_preview_token_is_optional_and_kept_like_the_first(self):
         answers = {**self.BASE, "tls": "letsencrypt", "acme_email": "admin@example.edu",

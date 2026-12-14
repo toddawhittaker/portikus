@@ -1,6 +1,7 @@
 ---
 # One case of firewall-render-test.yml: the firewall role's settings.yml
-# with the case's tunnel answer and connector list, accepted or refused.
+# with the case's tunnel answer, connector list and shaping rates, accepted
+# or refused.
 - name: Try {{ firewall_settings_case.name }}
   block:
     - name: Run the firewall settings checks for {{ firewall_settings_case.name }}
@@ -8,6 +9,8 @@
       vars:
         portikus_tunnel: "{{ firewall_settings_case.tunnel }}"
         portikus_trusted_proxies: "{{ firewall_settings_case.proxies }}"
+        portikus_shaping_workspace_upload_mbit: "{{ firewall_settings_case.budget | default('') }}"
+        portikus_shaping_tunnel_mbit: "{{ firewall_settings_case.rate | default('') }}"
 
     - name: Note that it was accepted, for {{ firewall_settings_case.name }}
       ansible.builtin.set_fact:

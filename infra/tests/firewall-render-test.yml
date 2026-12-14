@@ -3,8 +3,10 @@
 # Cloudflare Tunnel, with no VM, and checks the web and SSH rules of each
 # (SPEC.md sections 24.1 and 24.10): behind a tunnel HTTPS is accepted from
 # the connector addresses alone and port 80 stays closed, a direct install
-# is unchanged, and SSH is the same in every case.  It then runs setup's
-# check that refuses the tunnel layout without connector addresses.
+# is unchanged, and SSH is the same in every case.  The traffic shaping marks
+# sit in chains of their own, the tunnel mark only behind a tunnel (SPEC.md
+# section 23.6).  It then runs setup's checks that refuse the tunnel layout
+# without connector addresses and a shaping rate that is not whole Mbit/s.
 # `make infra-check` runs it; the rehearsal VM loads the rules into nft.
 - name: Render and check the host firewall
   hosts: localhost
@@ -14,6 +16,9 @@
 
   vars:
     site_vars: "{{ (lookup('ansible.builtin.file', '../ansible/site.yml') | from_yaml)[0].vars }}"
+    firewall_defaults: "{{ lookup('ansible.builtin.file', '../ansible/roles/firewall/defaults/main.yml') | from_yaml }}"
+    firewall_shaping_workspace_mark: "{{ firewall_defaults.firewall_shaping_workspace_mark }}"
+    firewall_shaping_tunnel_mark: "{{ firewall_defaults.firewall_shaping_tunnel_mark }}"
     workspace_egress_http_port: "{{ site_vars.workspace_egress_http_port }}"
     workspace_egress_https_port: "{{ site_vars.workspace_egress_https_port }}"
     workspace_egress_dns_port: "{{ site_vars.workspace_egress_dns_port }}"
@@ -50,27 +55,36 @@
       - name: a direct install
         vars: {portikus_trusted_proxies: []}
         web: "{{ firewall_capped }}"
+        tunnel_marks: []
       - name: a direct install that says no tunnel
         vars: {portikus_trusted_proxies: [], portikus_tunnel: false}
         web: "{{ firewall_capped }}"
+        tunnel_marks: []
       - name: a direct install behind a trusted proxy
         vars: {portikus_trusted_proxies: "{{ firewall_connectors }}", portikus_tunnel: false}
         web: >-
           {{ ['tcp dport { 80, 8443 } ip saddr { 192.0.2.0/24, 10.20.20.10/32 } accept',
               'tcp dport { 80, 8443 } ip6 saddr { 2001:db8::/32 } accept'] + firewall_capped }}
+        tunnel_marks: []
       - name: the tunnel layout
         vars: {portikus_trusted_proxies: "{{ firewall_connectors }}", portikus_tunnel: true}
         web:
           - tcp dport 8443 ip saddr { 192.0.2.0/24, 10.20.20.10/32 } accept
           - tcp dport 8443 ip6 saddr { 2001:db8::/32 } accept
+        tunnel_marks:
+          - oifname "enp1s0" ip daddr { 192.0.2.0/24, 10.20.20.10/32 } meta mark set meta mark or 0x00020000
+          - oifname "enp1s0" ip6 daddr { 2001:db8::/32 } meta mark set meta mark or 0x00020000
       - name: the tunnel layout with one IPv4 connector
         vars: {portikus_trusted_proxies: ["10.20.20.10/32"], portikus_tunnel: true}
         web:
           - tcp dport 8443 ip saddr { 10.20.20.10/32 } accept
+        tunnel_marks:
+          - oifname "enp1s0" ip daddr { 10.20.20.10/32 } meta mark set meta mark or 0x00020000
       # Setup refuses this; the template still opens nothing.
       - name: the tunnel layout with no connector
         vars: {portikus_trusted_proxies: [], portikus_tunnel: true}
         web: []
+        tunnel_marks: []
 
   tasks:
     - name: Render each case
@@ -105,6 +119,16 @@
         - {name: a tunnel answered as text, accept: true, tunnel: "true", proxies: ["2001:db8::1/128"]}
         - {name: a tunnel with no connector, accept: false, tunnel: true, proxies: []}
         - {name: a tunnel answered as text with no connector, accept: false, tunnel: "true", proxies: []}
+        - {name: shaping off, accept: true, tunnel: false, proxies: [], budget: "", rate: ""}
+        - {name: shaping off as null, accept: true, tunnel: false, proxies: [], budget: null, rate: null}
+        - {name: the lowest and highest rates, accept: true, tunnel: false, proxies: [], budget: 1, rate: 10000}
+        - {name: rates given as text, accept: true, tunnel: false, proxies: [], budget: "40", rate: "90"}
+        - {name: a budget of zero, accept: false, tunnel: false, proxies: [], budget: 0, rate: ""}
+        - {name: a budget over 10000, accept: false, tunnel: false, proxies: [], budget: 10001, rate: ""}
+        - {name: a fractional rate, accept: false, tunnel: false, proxies: [], budget: "", rate: "2.5"}
+        - {name: a rate with a unit, accept: false, tunnel: false, proxies: [], budget: "", rate: "50Mbit"}
+        - {name: a negative budget, accept: false, tunnel: false, proxies: [], budget: -5, rate: ""}
+        - {name: a budget answered as a boolean, accept: false, tunnel: false, proxies: [], budget: true, rate: ""}
       loop_control:
         loop_var: firewall_settings_case
         label: "{{ firewall_settings_case.name }}"

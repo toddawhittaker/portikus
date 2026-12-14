@@ -156,6 +156,13 @@ ui_done() {
 }
 
 # Welcome, then the web address and the suggested administrator email.
+# At medium priority the upload budget follows the Docker cache; the tunnel
+# rate only behind a tunnel, which no screen run here answers Yes.
+ui_shaping_screens() {
+	[ "$UI_PRIORITY" = medium ] || return 0
+	wait_for "Upload budget all workspaces share"
+	keys Enter
+}
 ui_first_screens() {
 	wait_for "Welcome to Portikus"
 	keys Enter
@@ -217,6 +224,9 @@ EOF
 	expect "$CONFIG" portikus_storage_size 1
 	expect "$CONFIG" portikus_storage_confirm null
 	expect "$CONFIG" portikus_registry_cache_gib 20
+	# Traffic shaping is off unless asked for.
+	expect "$CONFIG" portikus_shaping_workspace_upload_mbit null
+	expect "$CONFIG" portikus_shaping_tunnel_mbit null
 	expect "$CONFIG" portikus_dex_upstream_client_id null
 	[ "$(python3 -c 'import yaml; print(yaml.safe_load(open("/etc/portikus/secrets.yaml")))')" = "{}" ] ||
 		fail "secrets.yaml is not empty for a local-accounts site"
@@ -681,6 +691,7 @@ EOF
 	keys Enter
 	wait_for "Size of the Docker image cache"
 	keys Enter
+	ui_shaping_screens
 	wait_for "Save these answers and start setup?"
 	screen | grep -qF "Certificate: as set on the Certificate admin page" ||
 		fail "the summary does not say the admin page owns the certificate"
@@ -718,6 +729,7 @@ ui-storage-default)
 	keys Enter
 	wait_for "Size of the Docker image cache"
 	keys Enter
+	ui_shaping_screens
 	wait_for "Save these answers and start setup?"
 	screen | grep -qF "NOT confirmed" || fail "the erase question did not default to No"
 	screen | grep -qF "Certificate: Portikus's own authority" || fail "the summary does not show the own authority"
@@ -756,6 +768,7 @@ STUB
 	clear_field
 	typed 1
 	keys Enter
+	ui_shaping_screens
 	wait_for "Save these answers and start setup?"
 	keys Enter
 	ui_done
@@ -791,6 +804,7 @@ STUB
 	clear_field
 	typed 2
 	keys Enter
+	ui_shaping_screens
 	wait_for "Save these answers and start setup?"
 	keys Enter
 	ui_done
@@ -828,6 +842,7 @@ STUB
 	keys Enter
 	wait_for "Size of the Docker image cache"
 	keys Enter
+	ui_shaping_screens
 	wait_for "Save these answers and start setup?"
 	keys Enter
 	ui_done
@@ -914,6 +929,7 @@ ui-email)
 	keys Enter
 	wait_for "Size of the Docker image cache"
 	keys Enter
+	ui_shaping_screens
 	wait_for "Save these answers and start setup?"
 	keys Enter
 	ui_done
@@ -951,6 +967,7 @@ ui-summary-no)
 	keys Enter
 	wait_for "Size of the Docker image cache"
 	keys Enter
+	ui_shaping_screens
 	wait_for "Save these answers and start setup?"
 	keys Tab Enter
 	wait_for "Web address of this server"
@@ -983,6 +1000,7 @@ ui-summary-no)
 	keys Enter
 	wait_for "Size of the Docker image cache"
 	keys Enter
+	ui_shaping_screens
 	wait_for "Save these answers and start setup?"
 	screen | grep -qF "https://lab.example.edu" || fail "the summary does not show the new web address"
 	keys Enter
@@ -1013,11 +1031,15 @@ portikus portikus/cloudflare_preview_api_token password CF-TOKEN-preview-0123456
 portikus portikus/provider select dex
 portikus portikus/storage select file
 portikus portikus/storage_size string 1
+portikus portikus/workspace_upload_budget string 40
+portikus portikus/tunnel_upload_rate string 90
 EOF
 	check_modes
 	expect "$CONFIG" portikus_preview_suffix '"kitestringlabs.dev"'
 	expect "$CONFIG" portikus_trusted_proxies '["10.20.20.10/32"]'
 	expect "$CONFIG" portikus_tunnel true
+	expect "$CONFIG" portikus_shaping_workspace_upload_mbit 40
+	expect "$CONFIG" portikus_shaping_tunnel_mbit 90
 	expect "$SECRETS" portikus_cloudflare_api_token '"CF-TOKEN-site-0123456789abcdef"'
 	expect "$SECRETS" portikus_cloudflare_preview_api_token '"CF-TOKEN-preview-0123456789abcdef"'
 	check_no_leak CF-TOKEN-site-0123456789abcdef CF-TOKEN-preview-0123456789abcdef
@@ -1027,15 +1049,20 @@ EOF
 	expect "$CONFIG" portikus_preview_suffix '"kitestringlabs.dev"'
 	expect "$CONFIG" portikus_trusted_proxies '["10.20.20.10/32"]'
 	expect "$CONFIG" portikus_tunnel true
+	expect "$CONFIG" portikus_shaping_workspace_upload_mbit 40
+	expect "$CONFIG" portikus_shaping_tunnel_mbit 90
 	expect "$SECRETS" portikus_cloudflare_preview_api_token '"CF-TOKEN-preview-0123456789abcdef"'
-	# Deleted from portikus.yaml by hand, the tunnel stays off: a direct
-	# install writes no key.
+	# Deleted from portikus.yaml by hand, the tunnel and the budget stay off:
+	# a direct install writes neither key, and the tunnel rate goes with it.
 	python3 -c 'import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
 del d["portikus_tunnel"]
+del d["portikus_shaping_workspace_upload_mbit"]
 yaml.safe_dump(d, open(sys.argv[1], "w"))' "$CONFIG"
 	DEBIAN_FRONTEND=noninteractive dpkg-reconfigure portikus >/tmp/install.log 2>&1 || fail "dpkg-reconfigure failed"
 	expect "$CONFIG" portikus_tunnel null
+	expect "$CONFIG" portikus_shaping_workspace_upload_mbit null
+	expect "$CONFIG" portikus_shaping_tunnel_mbit null
 	expect "$CONFIG" portikus_trusted_proxies '["10.20.20.10/32"]'
 	;;
 upgrade-preseed)
@@ -1140,6 +1167,7 @@ EOF
 	keys Enter
 	wait_for "Size of the Docker image cache"
 	keys Enter
+	ui_shaping_screens
 	wait_for "Save these answers and start setup?"
 	keys Enter
 	ui_done
@@ -1194,6 +1222,7 @@ ui-preview)
 	keys Enter
 	wait_for "Size of the Docker image cache"
 	keys Enter
+	ui_shaping_screens
 	wait_for "Save these answers and start setup?"
 	screen | grep -qF "Student previews: under kitestringlabs.dev" || fail "the summary does not show the preview domain"
 	screen | grep -qF "Cloudflare Tunnel: HTTPS from the trusted addresses only" || fail "the summary does not show the tunnel"
@@ -1245,6 +1274,7 @@ ui-cert)
 	keys Enter
 	wait_for "Size of the Docker image cache"
 	keys Enter
+	ui_shaping_screens
 	wait_for "Save these answers and start setup?"
 	keys Enter
 	ui_done
@@ -1297,6 +1327,7 @@ capture)
 	keys Enter
 	wait_for "Size of the Docker image cache"
 	keys Enter
+	ui_shaping_screens
 	wait_for "Save these answers and start setup?"
 	shot 09-summary
 	keys Enter

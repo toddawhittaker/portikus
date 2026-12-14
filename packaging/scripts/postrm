@@ -17,6 +17,9 @@ portikus-workspace-proxy.service
 portikus-egress-dns.service
 portikus-thinpool-status.timer
 portikus-thinpool-status.service
+portikus-shaping-status.timer
+portikus-shaping-status.service
+portikus-traffic-shaping.service
 var-lib-portikus\x2dregistry.mount'
 # What Incus needs before it starts at boot: the storage it uses, and the
 # workspace limits, so they never lapse (SPEC.md 24.2).  Remove keeps data and
@@ -38,6 +41,8 @@ system.slice.d/10-portikus-priority.conf'
 # Setup rebuilds Dex when its binary is missing.
 SETUP_HELPERS='/usr/local/sbin/portikus-storage-attach
 /usr/local/sbin/portikus-thinpool-status
+/usr/local/sbin/portikus-traffic-shaping
+/usr/local/sbin/portikus-shaping-status
 /usr/local/bin/dex'
 # Not listed, on purpose: setup's mask on Debian's docker-registry.service
 # stays even on purge, because without it that registry listens on every
