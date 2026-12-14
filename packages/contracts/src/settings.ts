@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { AdminAccountMarkers, AdminWorkspaceSummary } from "./admin.js";
+import {
+	AdminAccountMarkers,
+	AdminWorkspaceSummary,
+	LimitCpu,
+	LimitMemoryMiB,
+	LimitProcesses,
+} from "./admin.js";
 import { Role } from "./auth.js";
 import { CourseProfile } from "./courses.js";
 import { CodeHelpLanguage } from "./language-servers.js";
@@ -12,6 +18,7 @@ import {
 	GuardWindowMinutes,
 	IdleStopMinutes,
 	KeepRunningMaxHours,
+	LimitNetworkMbit,
 	ThrottleSharePercent,
 } from "./workspace.js";
 
@@ -33,6 +40,15 @@ export type LogLevel = z.infer<typeof LogLevel>;
  */
 export const StudentRetentionMonths = z.number().int().min(1).max(120);
 
+/** The network guard's window in minutes (ADR 0089); the database allows the same range. */
+export const NetworkGuardWindowMinutes = z.number().int().min(5).max(60);
+
+/** Quiet minutes before the network guard lifts a throttle (ADR 0089). */
+export const NetworkGuardLiftMinutes = z.number().int().min(5).max(120);
+
+/** A new workspace's home or Docker volume size in GiB (SPEC.md section 19.4). */
+export const WorkspaceVolumeGiB = z.number().int().min(1).max(1024);
+
 /**
  * Platform-wide settings an administrator can change while the system runs
  * (SPEC.md §6.4). A grace period of 0 means a disconnected workspace keeps
@@ -51,6 +67,23 @@ export const PlatformSettings = z.object({
 	cpuIdleLiftPercent: CpuIdleLiftPercent,
 	cpuThrottleHoldAfter: CpuThrottleHoldAfter,
 	cpuThrottleHoldHours: CpuThrottleHoldHours,
+	// Network guard (ADR 0089). Each throttle rate is below its threshold.
+	networkGuardEnabled: z.boolean(),
+	networkGuardWindowMinutes: NetworkGuardWindowMinutes,
+	networkGuardUpThresholdMbit: LimitNetworkMbit,
+	networkGuardDownThresholdMbit: LimitNetworkMbit,
+	networkThrottleUpMbit: LimitNetworkMbit,
+	networkThrottleDownMbit: LimitNetworkMbit,
+	networkGuardLiftMinutes: NetworkGuardLiftMinutes,
+	// The site's workspace limits; a workspace's own override wins (SPEC.md section 19.4).
+	workspaceCpu: LimitCpu,
+	workspaceMemoryMiB: LimitMemoryMiB,
+	workspaceProcesses: LimitProcesses,
+	workspaceNetworkUpMbit: LimitNetworkMbit,
+	workspaceNetworkDownMbit: LimitNetworkMbit,
+	/** Read when a workspace is created; existing volumes keep their size. */
+	workspaceHomeGiB: WorkspaceVolumeGiB,
+	workspaceDockerGiB: WorkspaceVolumeGiB,
 	idleStopMinutes: IdleStopMinutes,
 	/** How far ahead a student may hold a workspace up; 0 turns holds off. */
 	keepRunningMaxHours: KeepRunningMaxHours,
@@ -111,6 +144,20 @@ export const UpdatePlatformSettingsRequest = z
 		cpuIdleLiftPercent: CpuIdleLiftPercent.optional(),
 		cpuThrottleHoldAfter: CpuThrottleHoldAfter.optional(),
 		cpuThrottleHoldHours: CpuThrottleHoldHours.optional(),
+		networkGuardEnabled: z.boolean().optional(),
+		networkGuardWindowMinutes: NetworkGuardWindowMinutes.optional(),
+		networkGuardUpThresholdMbit: LimitNetworkMbit.optional(),
+		networkGuardDownThresholdMbit: LimitNetworkMbit.optional(),
+		networkThrottleUpMbit: LimitNetworkMbit.optional(),
+		networkThrottleDownMbit: LimitNetworkMbit.optional(),
+		networkGuardLiftMinutes: NetworkGuardLiftMinutes.optional(),
+		workspaceCpu: LimitCpu.optional(),
+		workspaceMemoryMiB: LimitMemoryMiB.optional(),
+		workspaceProcesses: LimitProcesses.optional(),
+		workspaceNetworkUpMbit: LimitNetworkMbit.optional(),
+		workspaceNetworkDownMbit: LimitNetworkMbit.optional(),
+		workspaceHomeGiB: WorkspaceVolumeGiB.optional(),
+		workspaceDockerGiB: WorkspaceVolumeGiB.optional(),
 		idleStopMinutes: IdleStopMinutes.optional(),
 		keepRunningMaxHours: KeepRunningMaxHours.optional(),
 		voiceInputEnabled: z.boolean().optional(),

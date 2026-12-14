@@ -52,7 +52,66 @@ const GUARD_SETTINGS = {
 	acceptableUseVersion: 1,
 	studentRetentionMonths: 24,
 	retentionUnwarnedCount: 0,
+	networkGuardEnabled: true,
+	networkGuardWindowMinutes: 15,
+	networkGuardUpThresholdMbit: 5,
+	networkGuardDownThresholdMbit: 100,
+	networkThrottleUpMbit: 2,
+	networkThrottleDownMbit: 10,
+	networkGuardLiftMinutes: 15,
+	workspaceCpu: 2,
+	workspaceMemoryMiB: 4096,
+	workspaceProcesses: 2000,
+	workspaceNetworkUpMbit: 10,
+	workspaceNetworkDownMbit: 200,
+	workspaceHomeGiB: 25,
+	workspaceDockerGiB: 20,
 };
+
+// The same bounds as migration 0094's checks (ADR 0089, SPEC.md section 19.4).
+test("the network guard and site limits take whole numbers within the database's bounds", () => {
+	const inRange: Record<string, [number, number]> = {
+		networkGuardWindowMinutes: [5, 60],
+		networkGuardLiftMinutes: [5, 120],
+		networkGuardUpThresholdMbit: [1, 10000],
+		networkGuardDownThresholdMbit: [1, 10000],
+		networkThrottleUpMbit: [1, 10000],
+		networkThrottleDownMbit: [1, 10000],
+		workspaceCpu: [1, 64],
+		workspaceMemoryMiB: [512, 262144],
+		workspaceProcesses: [500, 32768],
+		workspaceNetworkUpMbit: [1, 10000],
+		workspaceNetworkDownMbit: [1, 10000],
+		workspaceHomeGiB: [1, 1024],
+		workspaceDockerGiB: [1, 1024],
+	};
+	for (const [field, [min, max]] of Object.entries(inRange)) {
+		for (const ok of [min, max]) {
+			expect(
+				UpdatePlatformSettingsRequest.safeParse({ [field]: ok }).success,
+				field,
+			).toBe(true);
+		}
+		for (const bad of [min - 1, max + 1, min + 0.5, String(min)]) {
+			expect(
+				UpdatePlatformSettingsRequest.safeParse({ [field]: bad }).success,
+				`${field} ${bad}`,
+			).toBe(false);
+		}
+	}
+	expect(
+		UpdatePlatformSettingsRequest.safeParse({ networkGuardEnabled: false }).success,
+	).toBe(true);
+	const { workspaceHomeGiB: _dropped, ...missing } = GUARD_SETTINGS;
+	expect(
+		PlatformSettings.safeParse({
+			shutdownGraceSeconds: 600,
+			logLevel: null,
+			updatedAt: null,
+			...missing,
+		}).success,
+	).toBe(false);
+});
 
 test("PlatformSettings accepts the guard defaults and a custom statement", () => {
 	const base = { shutdownGraceSeconds: 600, logLevel: null, updatedAt: null };

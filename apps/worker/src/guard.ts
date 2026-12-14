@@ -12,7 +12,6 @@ import {
 	THROTTLE_LIFTED_TITLE,
 	type ThrottleHoldPlatform,
 	throttleHold,
-	type UsageSample,
 } from "@portikus/contracts";
 import {
 	type Database,
@@ -24,6 +23,7 @@ import { errorMessage, type Logger } from "@portikus/observability";
 import { type Kysely, sql } from "kysely";
 import { type ControllerClient, controllerErrorCode } from "./controller-client.js";
 import { startLoop } from "./loop.js";
+import { judgeNetwork, NETWORK_GUARD_COLUMNS, usageSampleOf } from "./network-guard.js";
 import { createRetryGate } from "./retry-gate.js";
 
 /** How long one usage listing may take before the tick gives up. */
@@ -42,25 +42,6 @@ interface RunSample {
 	observed_at: Date;
 	cpu_usage_ns: string;
 	boot_marker: string | null;
-}
-
-/** A stored usage sample as the shared usage maths reads it (ADR 0089). */
-function usageSampleOf(row: {
-	observed_at: Date;
-	cpu_usage_ns: string;
-	boot_marker: string | null;
-	cpu_limit: number;
-	rx_bytes: string | null;
-	tx_bytes: string | null;
-}): UsageSample {
-	return {
-		observedAt: row.observed_at,
-		bootMarker: row.boot_marker,
-		cpuUsageNs: BigInt(row.cpu_usage_ns),
-		cpuLimit: row.cpu_limit,
-		rxBytes: row.rx_bytes === null ? null : BigInt(row.rx_bytes),
-		txBytes: row.tx_bytes === null ? null : BigInt(row.tx_bytes),
-	};
 }
 
 /** The shared restart test over the stored row shape. */
@@ -90,7 +71,7 @@ function round1(value: number): number {
  * instance's CPU time and memory from the controller, stores one sample per
  * running workspace, throttles a workspace whose CPU average over the window
  * is above its threshold, lifts a throttle once the workspace has been
- * quiet, flags one whose memory average is, and makes each
+ * quiet, flags one whose memory average is, runs the network guard, and makes each
  * instance's CPU allowance match the database. A failed allowance write is
  * audited once and retried on the next tick.
  */
@@ -152,6 +133,7 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 				"cpu_idle_lift_percent",
 				"cpu_throttle_hold_after",
 				"cpu_throttle_hold_hours",
+				...NETWORK_GUARD_COLUMNS,
 			])
 			.where("id", "=", 1)
 			.executeTakeFirst();
@@ -166,6 +148,7 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 				"guard_config",
 				"cpu_throttle",
 				"memory_flag",
+				"network_throttle",
 			])
 			.where("state", "=", "running")
 			.where("incus_instance_name", "is not", null)
@@ -189,6 +172,7 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 			else if (!throttle)
 				throttle = await judgeCpu(row.id, inst, effective, settings, at);
 			if (!row.memory_flag) await judgeMemory(row.id, effective, at);
+			await judgeNetwork(db, logger, row, settings, at);
 		}
 		await syncAllowance(row.id, inst, throttle?.allowance ?? null);
 	}

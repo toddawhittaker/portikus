@@ -230,6 +230,29 @@ dbTest(
 	},
 );
 
+// SPEC.md section 19.4: a workspace with no stored sizes shows the site's settings.
+dbTest(
+	"a workspace with no stored sizes shows the site's home and Docker sizes",
+	async () => {
+		const row = await workspaceRow({ quota_config: null });
+		await tdb.db
+			.updateTable("settings")
+			.set({ workspace_home_gib: 40, workspace_docker_gib: 30 })
+			.execute();
+		expect((await workspaceView(tdb.db, config, row)).quotaConfig).toEqual({
+			homeGiB: 40,
+			dockerGiB: 30,
+			recoveryGiB: 10,
+		});
+		// Before the settings row exists, the environment's sizes.
+		expect(toWorkspace(row, 0, config, undefined).quotaConfig).toEqual({
+			homeGiB: 25,
+			dockerGiB: 20,
+			recoveryGiB: 10,
+		});
+	},
+);
+
 async function connectionSeen(workspaceId: string, secondsAgo: number) {
 	await tdb.db
 		.insertInto("workspace_connections")
