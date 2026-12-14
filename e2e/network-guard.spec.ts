@@ -134,7 +134,7 @@ for (const scheme of SCHEMES) {
 		);
 		await expect(guard.getByTestId("detail-guard-network")).toContainText(
 			new RegExp(
-				`Upload ${SINCE} averaged 7.4 Mbit/s over 15 minutes, above 5, and is held to 2 Mbit/s\\.`,
+				`Upload ${SINCE} averaged 7.4 Mbit/s over 15 minutes, above 5 Mbit/s, and is held to 2 Mbit/s\\.`,
 			),
 		);
 		await expect(guard.getByTestId("detail-guard-cpu")).toHaveText("Normal");
@@ -150,7 +150,12 @@ for (const scheme of SCHEMES) {
 		await guard
 			.getByRole("button", { name: `Lift throttle on ${student.name}'s workspace` })
 			.click();
-		await expect(toast(page, "Throttle lifted")).toBeVisible();
+		await expect(toast(page, "Network throttle lifted")).toBeVisible();
+		// The button went with the throttle, so focus lands on the heading and shows a ring.
+		const heading = guard.getByRole("heading", { name: "Resource guard" });
+		await expect(heading).toBeFocused();
+		await expect(heading).not.toHaveCSS("outline-style", "none");
+		await page.screenshot({ path: `screenshots/network-lifted-focus-${scheme}.png` });
 		await expect(guard.getByTestId("detail-guard-network")).toHaveText("Normal");
 		await expect(
 			page
@@ -248,8 +253,12 @@ test("each direction quotes its own window: the notice, Monitor and the administ
 	await openAdmin(adminPage);
 	const panel = await openDetail(adminPage, name, { readyRegion: "Resource guard" });
 	const line = panel.getByTestId("detail-guard-network");
-	await expect(line).toContainText("averaged 7.4 Mbit/s over 15 minutes, above 5");
-	await expect(line).toContainText("averaged 140 Mbit/s over 5 minutes, above 100");
+	await expect(line).toContainText(
+		"averaged 7.4 Mbit/s over 15 minutes, above 5 Mbit/s",
+	);
+	await expect(line).toContainText(
+		"averaged 140 Mbit/s over 5 minutes, above 100 Mbit/s",
+	);
 	await adminPage.screenshot({ path: "screenshots/network-windows-panel-dark.png" });
 	await expectNoViolations(adminPage);
 	await admin.close();
@@ -320,6 +329,9 @@ test("a network slowdown is on the Health tab's Needs attention list, with the o
 	).toBeVisible();
 	await page.screenshot({ path: "screenshots/network-health-dark.png" });
 	await expectNoViolations(page);
+	await page.emulateMedia({ colorScheme: "light" });
+	await expectNoViolations(page);
+	await page.emulateMedia({ colorScheme: "dark" });
 	// Lifted, the row goes.
 	await throttle(student.workspaceId, null);
 	await page.reload();
@@ -352,7 +364,7 @@ test("an override the throttle holds lower is not shown as waiting, until the li
 	await panel
 		.getByRole("button", { name: `Lift throttle on ${student.name}'s workspace` })
 		.click();
-	await expect(toast(page, "Throttle lifted")).toBeVisible();
+	await expect(toast(page, "Network throttle lifted")).toBeVisible();
 	await expect(panel.getByTestId("detail-limits-pending")).toBeVisible();
 });
 

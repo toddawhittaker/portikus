@@ -97,7 +97,7 @@ test("a throttle shows the student notice and the admin tag; Lift throttle clear
 	await panel
 		.getByRole("button", { name: `Lift throttle on ${name}'s workspace` })
 		.click();
-	await expect(toast(page, "Throttle lifted")).toBeVisible();
+	await expect(toast(page, "CPU throttle lifted")).toBeVisible();
 	await expect(row.getByText("Throttled", { exact: true })).toHaveCount(0);
 	await expect(panel.getByTestId("detail-guard-cpu")).toHaveText("Normal");
 	await expect(notice).toHaveCount(0, { timeout: 15_000 });

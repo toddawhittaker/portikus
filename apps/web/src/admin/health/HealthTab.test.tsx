@@ -213,7 +213,7 @@ test("shaping shows use against each class's rate, off, or a dash, and nothing w
 		/>,
 	);
 	expect(screen.getByTestId("health-shaping-workspaces").textContent).toBe(
-		"— of 100 Mbit/s",
+		"not measured, rate 100 Mbit/s",
 	);
 	expect(screen.getByTestId("health-shaping-tunnel").textContent).toBe(
 		"0.5 of 20 Mbit/s",

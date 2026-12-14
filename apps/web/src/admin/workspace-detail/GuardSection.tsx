@@ -19,6 +19,13 @@ import { GuardDialog } from "../GuardDialog.js";
 import { useGuardClear, usePlatformSettings, useUpdateGuard } from "../queries.js";
 import { PANEL_HELP, SECTION_HEADING, TipTerm } from "./shared.js";
 
+/** What the toast says once an action has worked, naming which throttle went. */
+const LIFTED_TITLE = {
+	"lift-throttle": "CPU throttle lifted",
+	"lift-network-throttle": "Network throttle lifted",
+	"clear-memory-flag": "Memory flag cleared",
+} as const;
+
 /** "Throttled since Sep 25, 14:02: …", or "Normal" (ADR 0032). */
 export function throttleText(throttle: CpuThrottle | null): string {
 	if (!throttle) return "Normal";
@@ -33,7 +40,7 @@ function directionText(
 	throttle: NetworkThrottle,
 	direction: NonNullable<NetworkThrottle["up"]>,
 ): string {
-	return `${name} since ${shortTime(directionAt(throttle, direction))} averaged ${Math.round(direction.averageMbit * 10) / 10} Mbit/s over ${directionWindow(throttle, direction)} minutes, above ${direction.thresholdMbit}, and is held to ${direction.rateMbit} Mbit/s.`;
+	return `${name} since ${shortTime(directionAt(throttle, direction))} averaged ${Math.round(direction.averageMbit * 10) / 10} Mbit/s over ${directionWindow(throttle, direction)} minutes, above ${direction.thresholdMbit} Mbit/s, and is held to ${direction.rateMbit} Mbit/s.`;
 }
 
 /** "Throttled (network) since Sep 25, 14:02. Upload averaged …", or "Normal" (ADR 0089). */
@@ -116,10 +123,7 @@ export function GuardSection({
 				onSuccess: () => {
 					toast.show({
 						tone: "success",
-						title:
-							action === "clear-memory-flag"
-								? "Memory flag cleared"
-								: "Throttle lifted",
+						title: LIFTED_TITLE[action],
 					});
 					// The button goes with the state, so focus moves to the heading.
 					headingRef.current?.focus();
@@ -143,7 +147,7 @@ export function GuardSection({
 				id="detail-guard"
 				ref={headingRef}
 				tabIndex={-1}
-				className={`${SECTION_HEADING} outline-none`}
+				className={`${SECTION_HEADING} pk-focus-ring`}
 			>
 				Resource guard
 			</h4>

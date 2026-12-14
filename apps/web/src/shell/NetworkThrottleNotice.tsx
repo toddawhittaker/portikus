@@ -1,6 +1,6 @@
 import type { NetworkThrottle } from "@portikus/contracts";
 import { Button, Icon, IconButton } from "@portikus/ui";
-import { type RefObject, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { directionAt, networkThrottleSummary } from "../monitor/networkThrottle.js";
 import { useFocusFallback } from "./useFocusFallback.js";
 
@@ -77,6 +77,29 @@ function NetworkThrottleNotice({
 }
 
 /**
+ * The words for the status region. They are set when a direction appears that
+ * was not announced before, and stay as they were while directions lift, so
+ * the shrinking sentence is not read out again. They clear when the notice goes.
+ */
+function useAnnouncement(throttle: NetworkThrottle | null, shown: boolean): string {
+	const announcedKeys = useRef<string[]>([]);
+	const [text, setText] = useState("");
+	useEffect(() => {
+		if (throttle === null || !shown) {
+			setText("");
+			return;
+		}
+		const fresh = directionKeys(throttle).filter(
+			(key) => !announcedKeys.current.includes(key),
+		);
+		if (fresh.length === 0) return;
+		announcedKeys.current = [...announcedKeys.current, ...fresh];
+		setText(networkThrottleAnnouncement(throttle));
+	}, [throttle, shown]);
+	return text;
+}
+
+/**
  * The status region, always mounted so a new slowdown is announced (SPEC.md
  * section 25.8), and the notice while one is on. A new slowdown shows again
  * after the last one was dismissed, and so does one more direction slowed
@@ -95,6 +118,7 @@ export function NetworkThrottleSlot({
 	const shown =
 		throttle !== null &&
 		directionKeys(throttle).some((key) => !dismissed.includes(key));
+	const announcement = useAnnouncement(throttle, shown);
 	return (
 		<>
 			<span
@@ -103,7 +127,7 @@ export function NetworkThrottleSlot({
 				className="sr-only"
 				data-testid="network-throttle-announce"
 			>
-				{shown ? networkThrottleAnnouncement(throttle) : ""}
+				{announcement}
 			</span>
 			{shown && (
 				<NetworkThrottleNotice

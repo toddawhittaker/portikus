@@ -36,15 +36,12 @@ export function sampleAge(sampledAt: string, now: number): string {
 	return `${hours} hour${hours === 1 ? "" : "s"} ago`;
 }
 
-/** "12 of 100 Mbit/s", the use as a dash when two samples cannot be compared, or "off" for a class that is off. */
+/** "12 of 100 Mbit/s", "not measured, rate 100 Mbit/s" when two samples cannot be compared, or "off" for a class that is off. */
 function shapingText(cls: HealthShapingClass | null): string {
 	if (cls === null) return "off";
+	if (cls.usedMbit === null) return `not measured, rate ${cls.rateMbit} Mbit/s`;
 	const used =
-		cls.usedMbit === null
-			? "—"
-			: cls.usedMbit < 10
-				? cls.usedMbit.toFixed(1)
-				: String(Math.round(cls.usedMbit));
+		cls.usedMbit < 10 ? cls.usedMbit.toFixed(1) : String(Math.round(cls.usedMbit));
 	return `${used} of ${cls.rateMbit} Mbit/s`;
 }
 
@@ -366,7 +363,7 @@ export function HealthView({
 										<dt>
 											<Term
 												label="Tunnel"
-												help="What the server sent through the tunnel in the last minute, against its rate. A dash means the last two samples could not be compared."
+												help="What the server sent through the tunnel in the last minute, against its rate. Not measured means the last two samples could not be compared."
 											/>
 										</dt>
 										<dd className="pk-num-inline" data-testid="health-shaping-tunnel">

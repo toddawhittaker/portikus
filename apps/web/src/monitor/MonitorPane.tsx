@@ -48,15 +48,18 @@ import {
 import { descendantsOf } from "./tree.js";
 import { cpuLoad, type LoadLevel, loadLevel, useWorkspaceUsage } from "./usage.js";
 
-/** A workspace's upload and download caps in Mbit/s (SPEC.md section 19.4). */
+/**
+ * A workspace's upload and download caps in Mbit/s, null where unknown, and
+ * the network guard's throttle (SPEC.md section 19.4).
+ */
 export interface NetworkCaps {
-	upMbit: number;
-	downMbit: number;
+	upMbit: number | null;
+	downMbit: number | null;
 	/** Set while the network guard has slowed the workspace (ADR 0089). */
 	throttle?: NetworkThrottle | null;
 }
 
-/** The caps from a Workspace view, or null when either is unknown. */
+/** The caps and throttle from a Workspace view; each cap is null when unknown. */
 export function networkCapsOf(
 	workspace:
 		| {
@@ -66,13 +69,7 @@ export function networkCapsOf(
 		  }
 		| undefined,
 ): NetworkCaps | null {
-	if (
-		!workspace ||
-		workspace.networkUpMbit === null ||
-		workspace.networkDownMbit === null
-	) {
-		return null;
-	}
+	if (!workspace) return null;
 	return {
 		upMbit: workspace.networkUpMbit,
 		downMbit: workspace.networkDownMbit,
@@ -341,26 +338,23 @@ function Figures({
 					<span>{formatBytes(usage.disk.usedBytes)}</span> /{" "}
 					<span>{formatBytes(usage.disk.totalBytes)}</span>
 				</dd>
-				{networkCaps === null ? null : (
+				{networkCaps?.upMbit == null || networkCaps.downMbit === null ? null : (
 					<>
 						<dt>Network</dt>
 						<dd data-testid="monitor-network-limit">
 							up to <span>{networkCaps.upMbit.toLocaleString("en-US")} Mbit/s</span> up,{" "}
 							<span>{networkCaps.downMbit.toLocaleString("en-US")} Mbit/s</span> down
 						</dd>
-						{networkCaps.throttle ? (
-							<>
-								<dt>Guard</dt>
-								<dd
-									className="pk-monitor-slowed"
-									data-testid="monitor-network-throttle"
-								>
-									{networkThrottleSummary(networkCaps.throttle)}
-								</dd>
-							</>
-						) : null}
 					</>
 				)}
+				{networkCaps?.throttle ? (
+					<>
+						<dt>Guard</dt>
+						<dd className="pk-monitor-slowed" data-testid="monitor-network-throttle">
+							{networkThrottleSummary(networkCaps.throttle)}
+						</dd>
+					</>
+				) : null}
 				<dt>Receive</dt>
 				<dd data-testid="monitor-receive">
 					{formatRate(usage.network.receiveBytesPerSecond)}

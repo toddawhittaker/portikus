@@ -1710,7 +1710,7 @@ test("Lift throttle and Clear memory flag call their routes and move focus to th
 			body: null,
 		}),
 	);
-	expect(await screen.findByText("Throttle lifted")).toBeDefined();
+	expect(await screen.findByText("CPU throttle lifted")).toBeDefined();
 	expect(document.activeElement?.id).toBe("detail-guard");
 
 	fireEvent.click(
@@ -1738,7 +1738,7 @@ test("the network guard texts name each direction that was slowed", () => {
 	const text = networkThrottleText(NETWORK_THROTTLE);
 	expect(text).toContain("Throttled (network) since");
 	expect(text).toContain(
-		`Upload since ${shortTime(NETWORK_THROTTLE.at)} averaged 7.5 Mbit/s over 15 minutes, above 5, and is held to 2 Mbit/s.`,
+		`Upload since ${shortTime(NETWORK_THROTTLE.at)} averaged 7.5 Mbit/s over 15 minutes, above 5 Mbit/s, and is held to 2 Mbit/s.`,
 	);
 	expect(text).not.toContain("Download");
 	expect(
@@ -1747,7 +1747,7 @@ test("the network guard texts name each direction that was slowed", () => {
 			down: { averageMbit: 140, thresholdMbit: 100, rateMbit: 10 },
 		}),
 	).toContain(
-		`Download since ${shortTime(NETWORK_THROTTLE.at)} averaged 140 Mbit/s over 15 minutes, above 100, and is held to 10 Mbit/s.`,
+		`Download since ${shortTime(NETWORK_THROTTLE.at)} averaged 140 Mbit/s over 15 minutes, above 100 Mbit/s, and is held to 10 Mbit/s.`,
 	);
 });
 
@@ -1757,8 +1757,8 @@ test("each direction quotes its own window, falling back to the throttle's", () 
 		up: { ...NETWORK_THROTTLE.up, windowMinutes: 5 },
 		down: { averageMbit: 140, thresholdMbit: 100, rateMbit: 10 },
 	});
-	expect(text).toContain("averaged 7.5 Mbit/s over 5 minutes, above 5");
-	expect(text).toContain("averaged 140 Mbit/s over 15 minutes, above 100");
+	expect(text).toContain("averaged 7.5 Mbit/s over 5 minutes, above 5 Mbit/s");
+	expect(text).toContain("averaged 140 Mbit/s over 15 minutes, above 100 Mbit/s");
 	// The header no longer names one window for both.
 	expect(text).not.toMatch(/Throttled \(network\) since [^.]*, over/);
 });
@@ -1805,7 +1805,7 @@ test("a network throttle shows its reason and Lift throttle calls its own route"
 			body: null,
 		}),
 	);
-	expect(await screen.findByText("Throttle lifted")).toBeDefined();
+	expect(await screen.findByText("Network throttle lifted")).toBeDefined();
 });
 
 test("with a CPU and a network throttle, each lift button says which", async () => {

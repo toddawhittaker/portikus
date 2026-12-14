@@ -18,7 +18,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { RightPaneContext } from "../shell/rightPane.js";
 import { json, openToggletip } from "../test-utils.js";
 import { shortTime } from "../text.js";
-import { MonitorPane, type NetworkCaps } from "./MonitorPane.js";
+import { MonitorPane, type NetworkCaps, networkCapsOf } from "./MonitorPane.js";
 
 const WORKSPACE = "22222222-2222-4222-8222-222222222222";
 
@@ -187,6 +187,35 @@ test("with no known cap the Monitor has no network limit line", async () => {
 	renderPane();
 	await screen.findByTestId("monitor-cpu");
 	expect(screen.queryByTestId("monitor-network-limit")).toBeNull();
+});
+
+test("a throttled workspace shows its Guard row even when a cap is unknown", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () => json(200, USAGE)),
+	);
+	renderPane({
+		upMbit: null,
+		downMbit: 200,
+		throttle: {
+			at: "2026-09-26T12:00:00.000Z",
+			windowMinutes: 15,
+			up: { averageMbit: 7, thresholdMbit: 5, rateMbit: 2 },
+			down: null,
+		},
+	});
+	const slowed = await screen.findByTestId("monitor-network-throttle");
+	expect(slowed.textContent).toContain("Slowed to 2 Mbit/s up");
+	expect(slowed.previousElementSibling?.textContent).toBe("Guard");
+	// The caps line needs both caps, so it stays out.
+	expect(screen.queryByTestId("monitor-network-limit")).toBeNull();
+});
+
+test("networkCapsOf keeps the throttle when a cap is unknown, and is null with no workspace", () => {
+	expect(networkCapsOf(undefined)).toBeNull();
+	expect(
+		networkCapsOf({ networkUpMbit: null, networkDownMbit: 5, networkThrottle: null }),
+	).toEqual({ upMbit: null, downMbit: 5, throttle: null });
 });
 
 test("clicking a column sorts it, and clicking again reverses it", async () => {
