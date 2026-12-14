@@ -1,6 +1,7 @@
 import type { AdminUser, AdminWorkspaceSummary } from "@portikus/contracts";
 import { screen } from "@testing-library/react";
 import { json, renderApp, stubFetch } from "../../test-utils.js";
+import { LIMIT_SETTINGS } from "../test-limit-settings.js";
 
 /** Shared rows and stubs for the Users tab's tests. */
 
@@ -218,6 +219,7 @@ export function settingsBody(accountEmailEnabled = false) {
 		acceptableUseVersion: 1,
 		studentRetentionMonths: 24,
 		retentionUnwarnedCount: 0,
+		...LIMIT_SETTINGS,
 		updatedAt: null,
 	});
 }

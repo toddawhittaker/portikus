@@ -9,6 +9,7 @@ import {
 	USER,
 	WORKSPACE,
 } from "../test-utils.js";
+import { LIMIT_SETTINGS } from "./test-limit-settings.js";
 import { isUsersList, usersBody } from "./users/test-rows.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -41,6 +42,7 @@ const GUARD_SETTINGS = {
 	acceptableUseVersion: 1,
 	studentRetentionMonths: 24,
 	retentionUnwarnedCount: 0,
+	...LIMIT_SETTINGS,
 };
 
 const STUDENT_ROW = {

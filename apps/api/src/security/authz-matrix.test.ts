@@ -101,6 +101,7 @@ const REFUSED_BY_STATE: Record<string, number> = {
 	"POST /admin/invitations/:id/send": 404,
 	// The matrix workspace is neither throttled nor flagged.
 	"POST /admin/workspaces/:id/lift-throttle": 409,
+	"POST /admin/workspaces/:id/lift-network-throttle": 409,
 	"POST /admin/workspaces/:id/clear-memory-flag": 409,
 	// The matrix workspace is not in error.
 	"POST /admin/workspaces/:id/reprovision": 409,

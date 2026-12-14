@@ -411,6 +411,7 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
 	"PUT /admin/workspaces/:id/quota": { access: "admin" },
 	"PUT /admin/workspaces/:id/guard": { access: "admin" },
 	"POST /admin/workspaces/:id/lift-throttle": { access: "admin" },
+	"POST /admin/workspaces/:id/lift-network-throttle": { access: "admin" },
 	"POST /admin/workspaces/:id/clear-memory-flag": { access: "admin" },
 	"POST /admin/workspaces/:id/rebuild": { access: "admin" },
 	// Per-workspace limits and re-provision (SPEC.md section 20.1).

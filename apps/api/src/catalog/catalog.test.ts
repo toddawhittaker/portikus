@@ -125,6 +125,7 @@ const LOOSENS_OR_REMOVES_ACCESS = [
 	"courses.remove_member",
 	"workspaces.archive",
 	"workspaces.lift_throttle",
+	"workspaces.lift_network_throttle",
 	"workspaces.set_guard",
 	"workspaces.set_limits",
 	"workspaces.set_quota",
