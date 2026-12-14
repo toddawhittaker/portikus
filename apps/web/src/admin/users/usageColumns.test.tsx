@@ -1,5 +1,5 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
 import { json, stubFetch } from "../../test-utils.js";
 import {
 	ADMIN_ME,
@@ -122,41 +122,147 @@ test("the window switch asks the server for that window and shows its figures", 
 	await waitFor(() => expect(text(`account-cpu-${uuid(1)}`)).toBe("30%"));
 });
 
-test("hovering or focusing a figure shows all three windows and the caps", async () => {
+/** The pointer over a figure; its detail is decorative, so it is found by class, not by role. */
+async function hoverFigure(cell: HTMLElement): Promise<HTMLElement> {
+	const figure = cell.firstElementChild as HTMLElement;
+	fireEvent.pointerMove(figure, { pointerType: "mouse" });
+	return waitFor(
+		() => {
+			const tip = document.querySelector<HTMLElement>(".pk-tooltip");
+			if (!tip) throw new Error("no tooltip yet");
+			return tip;
+		},
+		{ timeout: 2000 },
+	);
+}
+
+const items = (tip: HTMLElement) =>
+	[...tip.querySelectorAll("li")].map((li) => li.textContent);
+
+test("a figure is plain text with no tab stop, and its detail is for the pointer only", async () => {
 	stubUsage();
 	await openTable();
-	const cpu = within(screen.getByTestId(`account-cpu-${uuid(1)}`)).getByRole("button");
-	fireEvent.focus(cpu);
-	const tip = await screen.findByRole("tooltip");
-	expect(tip.textContent).toContain("1 minute: 80%");
-	expect(tip.textContent).toContain("5 minutes: 60%");
-	expect(tip.textContent).toContain("15 minutes: 30%");
+	for (const column of ["cpu", "network", "storage"]) {
+		const cell = screen.getByTestId(`account-${column}-${uuid(1)}`);
+		expect(within(cell).queryByRole("button")).toBeNull();
+		expect(cell.querySelector("[tabindex]")).toBeNull();
+	}
+	const tip = await hoverFigure(screen.getByTestId(`account-cpu-${uuid(1)}`));
+	// Decorative, so a screen reader does not read it a second time.
+	expect(tip.getAttribute("aria-hidden")).toBe("true");
+	expect(screen.queryByRole("tooltip")).toBeNull();
 });
 
-test("the Network hover has the caps in force, and Storage hover the split by volume", async () => {
+test("hovering a CPU figure lists all three windows, one per item", async () => {
 	stubUsage();
 	await openTable();
-	const network = within(screen.getByTestId(`account-network-${uuid(1)}`)).getByRole(
-		"button",
-	);
-	fireEvent.focus(network);
-	expect((await screen.findByRole("tooltip")).textContent).toContain(
+	const tip = await hoverFigure(screen.getByTestId(`account-cpu-${uuid(1)}`));
+	expect(items(tip)).toEqual(["1 minute: 80%", "5 minutes: 60%", "15 minutes: 30%"]);
+});
+
+test("the Network hover lists the windows and the caps in force", async () => {
+	stubUsage();
+	await openTable();
+	const network = await hoverFigure(screen.getByTestId(`account-network-${uuid(1)}`));
+	expect(items(network)).toEqual([
+		"1 minute: 12.4 down, 0.8 up",
+		"5 minutes: 12.4 down, 0.8 up",
+		"15 minutes: 12.4 down, 0.8 up",
 		"Caps in force: 200 down, 10 up",
-	);
-	fireEvent.blur(network);
-	await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
-	const storage = within(screen.getByTestId(`account-storage-${uuid(1)}`)).getByRole(
-		"button",
-	);
-	fireEvent.focus(storage);
-	const tip = (await screen.findByRole("tooltip")).textContent ?? "";
-	for (const part of [
+	]);
+});
+
+test("the Storage hover lists the split by volume", async () => {
+	stubUsage();
+	await openTable();
+	const storage = await hoverFigure(screen.getByTestId(`account-storage-${uuid(1)}`));
+	expect(items(storage)).toEqual([
 		"Root: 0.5 GiB",
 		"Home: 0.4 GiB",
 		"Docker: 3.1 GiB",
 		"Recovery: 0.2 GiB",
-	]) {
-		expect(tip).toContain(part);
+	]);
+});
+
+test("the CPU and Network headers say which window they show", async () => {
+	stubUsage();
+	await openTable();
+	expect(screen.getByTestId("sort-cpu").textContent).toBe("CPU, 5 min");
+	expect(screen.getByTestId("sort-network").textContent).toBe("Network, 5 min");
+	expect(screen.getByTestId("sort-storage").textContent).toBe("Storage");
+	fireEvent.change(screen.getByLabelText("Usage window"), { target: { value: "15" } });
+	await waitFor(() =>
+		expect(screen.getByTestId("sort-cpu").textContent).toBe("CPU, 15 min"),
+	);
+	expect(screen.getByTestId("sort-network").textContent).toBe("Network, 15 min");
+});
+
+test("changing the window is announced, and says so when the sort changes with it", async () => {
+	stubUsage();
+	await openTable();
+	const announce = () => screen.getByTestId("admin-window-announce").textContent;
+	expect(announce()).toBe("");
+	fireEvent.change(screen.getByLabelText("Usage window"), { target: { value: "15" } });
+	await waitFor(() =>
+		expect(announce()).toBe("Usage averaged over the last 15 minutes"),
+	);
+	fireEvent.click(screen.getByTestId("sort-cpu"));
+	fireEvent.change(screen.getByLabelText("Usage window"), { target: { value: "1" } });
+	await waitFor(() =>
+		expect(announce()).toBe("Usage averaged over the last 1 minute, re-sorted"),
+	);
+	// Storage does not depend on the window, so its sort is not re-sorted by it.
+	fireEvent.click(screen.getByTestId("sort-storage"));
+	fireEvent.change(screen.getByLabelText("Usage window"), { target: { value: "5" } });
+	await waitFor(() =>
+		expect(announce()).toBe("Usage averaged over the last 5 minutes"),
+	);
+});
+
+test("a table too narrow for the usage columns drops a usage sort back to Account", async () => {
+	const urls = stubUsage();
+	// Only the Users table's box is watched here; every other observer keeps the no-op from the setup.
+	const watchers: ResizeObserverCallback[] = [];
+	const Original = globalThis.ResizeObserver;
+	vi.stubGlobal(
+		"ResizeObserver",
+		class extends Original {
+			callback: ResizeObserverCallback;
+			constructor(callback: ResizeObserverCallback) {
+				super(callback);
+				this.callback = callback;
+			}
+			override observe(target: Element) {
+				if (target.classList.contains("pk-users-wrap")) {
+					watchers.push(this.callback);
+					this.callback(
+						[{ contentRect: { width: 1200 } } as ResizeObserverEntry],
+						this,
+					);
+				}
+			}
+		},
+	);
+	try {
+		await openTable();
+		fireEvent.click(screen.getByTestId("sort-cpu"));
+		await waitFor(() => expect(urls.at(-1)).toContain("sort=cpu"));
+		// The box narrows below 56rem.
+		act(() => {
+			for (const callback of watchers) {
+				callback([{ contentRect: { width: 700 } } as ResizeObserverEntry], {} as never);
+			}
+		});
+		await waitFor(() =>
+			expect(screen.getByTestId("admin-sort-announce").textContent).toBe(
+				"Sorted by Account, ascending",
+			),
+		);
+		expect(
+			screen.getByTestId("sort-account").closest("th")?.getAttribute("aria-sort"),
+		).toBe("ascending");
+	} finally {
+		vi.unstubAllGlobals();
 	}
 });
 

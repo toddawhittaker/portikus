@@ -334,13 +334,14 @@ for (const scheme of SCHEMES) {
 			table
 				.getByRole("columnheader")
 				.filter({ hasText: /^(Workspace|CPU|Network|Storage|Activity)/ }),
-		).toHaveText(["Workspace", "CPU", "Network", "Storage", "Activity"]);
-		const tip = page.getByRole("tooltip");
+		).toHaveText(["Workspace", "CPU, 5 min", "Network, 5 min", "Storage", "Activity"]);
+		const tip = page.locator(".pk-tooltip");
 		const figure = (userId: string) =>
-			page.getByTestId(`account-network-${userId}`).getByRole("button");
-		await figure(rows.overridden.userId).focus();
+			page.getByTestId(`account-network-${userId}`).locator(":scope > span").first();
+		await figure(rows.overridden.userId).hover();
 		await expect(tip).toContainText("Caps in force: 20 down, 10 up");
-		await figure(rows.onSite.userId).focus();
+		await page.mouse.move(700, 20, { steps: 8 });
+		await figure(rows.onSite.userId).hover();
 		await expect(tip).toContainText("Caps in force: 200 down, 10 up");
 		await page.keyboard.press("Escape");
 		await expect(

@@ -1,4 +1,8 @@
-import type { AdminWorkspaceSummary, UsageWindowMinutes } from "@portikus/contracts";
+import {
+	type AdminWorkspaceSummary,
+	USAGE_WINDOW_MINUTES,
+	type UsageWindowMinutes,
+} from "@portikus/contracts";
 import { Tooltip } from "@portikus/ui";
 import type { ReactNode } from "react";
 import { networkCapsOf } from "../../monitor/MonitorPane.js";
@@ -7,7 +11,6 @@ import {
 	dashMeaning,
 	networkText,
 	storageText,
-	USAGE_WINDOW_MINUTES,
 	volumeParts,
 	windowLabel,
 	windowOf,
@@ -25,9 +28,10 @@ export function Dash({ meaning }: { meaning: string }) {
 const SHORTER = "Shorter window";
 
 /**
- * A figure that opens its detail on hover and on keyboard focus (SPEC.md
- * section 25.8), so a screen reader hears the same words. The primary line is
- * the figure; the secondary line is the unit or the shorter-window marker.
+ * A figure with detail for the pointer. The detail is decorative: the cell
+ * stays plain text with no tab stop, so a screen reader reads each figure once
+ * and the table is not a column of buttons (SPEC.md section 25.8). The primary
+ * line is the figure; the secondary line is the unit or the shorter-window marker.
  */
 function Figure({
 	primary,
@@ -39,34 +43,39 @@ function Figure({
 	detail: ReactNode;
 }) {
 	return (
-		<Tooltip
-			content={<span className="flex flex-col gap-0.5 text-left">{detail}</span>}
-		>
-			<button
-				type="button"
-				className="pk-cell-stack pk-focus-ring cursor-default rounded-sm bg-transparent p-0 text-left text-ink"
-			>
-				<span className="pk-cell-primary">{primary}</span>
+		<Tooltip decorative content={detail}>
+			<span className="pk-cell-stack cursor-default">
+				<span className="pk-cell-primary text-ink">{primary}</span>
 				{secondary ? <span className="pk-cell-secondary">{secondary}</span> : null}
-			</button>
+			</span>
 		</Tooltip>
 	);
 }
 
-/** All three windows, one per line, the cut-short ones marked. */
-function windowLines(
+/** A tooltip body: a heading, then one item per line so no two figures run together. */
+function Detail({ heading, items }: { heading: string; items: string[] }) {
+	return (
+		<span className="flex flex-col gap-0.5 text-left">
+			<span className="font-semibold">{heading}</span>
+			<ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+				{items.map((item) => (
+					<li key={item}>{item}</li>
+				))}
+			</ul>
+		</span>
+	);
+}
+
+/** All three windows, the cut-short ones marked. */
+function windowItems(
 	workspace: AdminWorkspaceSummary,
 	text: (minutes: UsageWindowMinutes) => string | null,
-): ReactNode {
+): string[] {
 	return USAGE_WINDOW_MINUTES.map((minutes) => {
 		const window = windowOf(workspace, minutes);
 		const figure = window ? text(minutes) : null;
-		return (
-			<span key={minutes}>
-				{windowLabel(minutes)}: {figure ?? "not measured"}
-				{window?.short ? ` (${SHORTER.toLowerCase()})` : ""}
-			</span>
-		);
+		const marker = window?.short ? ` (${SHORTER.toLowerCase()})` : "";
+		return `${windowLabel(minutes)}: ${figure ?? "not measured"}${marker}`;
 	});
 }
 
@@ -85,13 +94,13 @@ export function CpuCell({
 			primary={cpuText(window)}
 			secondary={window.short ? SHORTER : undefined}
 			detail={
-				<>
-					<span className="font-semibold">Percent of the CPU limit</span>
-					{windowLines(workspace, (m) => {
+				<Detail
+					heading="Percent of the CPU limit"
+					items={windowItems(workspace, (m) => {
 						const w = windowOf(workspace, m);
 						return w ? cpuText(w) : null;
 					})}
-				</>
+				/>
 			}
 		/>
 	);
@@ -116,18 +125,18 @@ export function NetworkCell({
 			primary={primary}
 			secondary={window.short ? `Mbit/s, ${SHORTER.toLowerCase()}` : "Mbit/s"}
 			detail={
-				<>
-					<span className="font-semibold">Mbit/s, down and up</span>
-					{windowLines(workspace, (m) => {
-						const w = windowOf(workspace, m);
-						return w ? networkText(w) : null;
-					})}
-					<span>
-						{caps
+				<Detail
+					heading="Mbit/s, down and up"
+					items={[
+						...windowItems(workspace, (m) => {
+							const w = windowOf(workspace, m);
+							return w ? networkText(w) : null;
+						}),
+						caps
 							? `Caps in force: ${caps.downMbit.toLocaleString("en-US")} down, ${caps.upMbit.toLocaleString("en-US")} up`
-							: "Caps in force: not known"}
-					</span>
-				</>
+							: "Caps in force: not known",
+					]}
+				/>
 			}
 		/>
 	);
@@ -147,14 +156,10 @@ export function StorageCell({
 		<Figure
 			primary={storageText(storage)}
 			detail={
-				<>
-					<span className="font-semibold">Disk pool use by volume</span>
-					{volumeParts(storage).map((part) => (
-						<span key={part.label}>
-							{part.label}: {part.text}
-						</span>
-					))}
-				</>
+				<Detail
+					heading="Disk pool use by volume"
+					items={volumeParts(storage).map((part) => `${part.label}: ${part.text}`)}
+				/>
 			}
 		/>
 	);
