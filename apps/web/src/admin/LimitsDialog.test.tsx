@@ -436,3 +436,61 @@ test("typed caps are sent, and a blanked one is sent as null", () => {
 	]);
 	expect(screen.getByRole("alert").textContent).toBe(RANGE);
 });
+
+test("the same refusal shows again at its box after the box is edited, saved and refused again", () => {
+	const msg = "This host has only 8192 MiB of memory.";
+	let saves = 0;
+	const dialog = (serverError: string | null, pending = false) => (
+		<LimitsDialog
+			open
+			onOpenChange={() => undefined}
+			current={{ cpu: 2, memoryMiB: 99999 }}
+			ownerName="Alice Example"
+			site={null}
+			pending={pending}
+			serverError={serverError}
+			onSave={() => {
+				saves += 1;
+			}}
+		/>
+	);
+	const view = render(dialog(msg));
+	const memory = screen.getByLabelText("Memory");
+	expect(memory.getAttribute("aria-invalid")).toBe("true");
+	// Edit the refused box: the refusal is answered and goes away.
+	fireEvent.change(memory, { target: { value: "9000" } });
+	expect(memory.getAttribute("aria-invalid")).not.toBe("true");
+	// Save: the request is pending with no error, then the server refuses with the same message.
+	fireEvent.click(screen.getByTestId("limits-save"));
+	expect(saves).toBe(1);
+	view.rerender(dialog(null, true));
+	view.rerender(dialog(msg));
+	expect(screen.getByLabelText("Memory").getAttribute("aria-invalid")).toBe("true");
+	expect(document.getElementById("limits-memoryMiB-err")?.textContent).toContain(msg);
+	expect(screen.getAllByRole("alert")).toHaveLength(1);
+});
+
+test("a new refusal with the same message shows at its box even when the box was edited after the last one", () => {
+	const msg = "This host has only 8192 MiB of memory.";
+	const dialog = (serverError: string | null) => (
+		<LimitsDialog
+			open
+			onOpenChange={() => undefined}
+			current={{ cpu: 2, memoryMiB: 99999 }}
+			ownerName="Alice Example"
+			site={null}
+			pending={false}
+			serverError={serverError}
+			onSave={() => undefined}
+		/>
+	);
+	const view = render(dialog(msg));
+	fireEvent.change(screen.getByLabelText("Memory"), { target: { value: "9000" } });
+	expect(screen.getByLabelText("Memory").getAttribute("aria-invalid")).not.toBe("true");
+	// The error clears and then arrives again, without this dialog's Save in between.
+	view.rerender(dialog(null));
+	view.rerender(dialog(msg));
+	expect(screen.getByLabelText("Memory").getAttribute("aria-invalid")).toBe("true");
+	expect(document.getElementById("limits-memoryMiB-err")?.textContent).toContain(msg);
+	expect(screen.getAllByRole("alert")).toHaveLength(1);
+});

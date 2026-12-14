@@ -463,6 +463,9 @@ print(sent, int(time.monotonic() - start))
   else
     bad "a UDP flood from a does not leave the VM faster than the per-workspace packet limit (${net_flood_note})"
   fi
+  # This log check is what proves the flood reached the meter: the meter's own
+  # count is no longer asserted (Incus' upload cap may drop packets first), so
+  # without this line a flood that never got that far would still pass. Keep it.
   check "the packet limit logs the workspace's address" test "$(net_logged portikus-ws-packet-limit)" -ge 1
 
   # New connections: 600 at once to distinct ports, three times the burst.

@@ -1168,7 +1168,7 @@ echo "--- restore.sh recreates instances row by row ---"
 r6="${work}/step6"
 mkdir -p "${r6}/bin"
 # shellcheck disable=SC2016  # the line is matched as written, unexpanded
-awk -v start='vm_in "sudo bash -s -- '\''${INSTANCE_PATTERN}'\''" <<'\''EOF'\''' \
+awk -v start='vm_in "sudo bash -s -- '\''${INSTANCE_PATTERN}'\''" <<'\''EOF'\'' | tee step6.out' \
   '$0 == start { on = 1; next } on && /^EOF$/ { exit } on' "${repo}/infra/host/restore.sh" >"${r6}/script"
 expect "the instance step is found in restore.sh" "grep -q 'recreated' '${r6}/script'"
 cat >"${r6}/bin/runuser" <<'EOF'
@@ -1254,6 +1254,20 @@ expect "the refused row is skipped with a line naming its workspace id" \
 expect "the rows after it are still recreated" \
   "grep -qF '$(w 4)' '${r6}/created' && grep -qF '$(w 5)' '${r6}/created'"
 expect "and the count includes the refused row" "grep -qx 'recreated 3 instances, skipped 2' '${r6}/refused-out'"
+
+# When every row is skipped the step fails, naming the count; a restore with no
+# workspaces must not look fine (SPEC.md section 19.1).
+rm -f "${r6}/created"
+printf '%s\n' "$(id 3)|$(w 3)|||" "$(id 6)|bad-name||5|" >"${r6}/rows"
+: >"${r6}/sizes"
+FAKE_DIR="$r6" PATH="${r6}/bin:${PATH}" bash "${r6}/script" "$INSTANCE_PATTERN_TEST" >"${r6}/all-skipped-out" 2>&1
+all_skipped_status=$?
+expect "a step that skipped every row fails" "[ $all_skipped_status != 0 ]"
+expect "and says how many rows were skipped" "grep -qx 'FAIL: all 2 workspace rows were skipped and none were recreated' '${r6}/all-skipped-out'"
+expect "and recreated nothing" "[ ! -e '${r6}/created' ]"
+# restore.sh itself reports a partial skip loudly, in the step and in the end.
+expect "restore.sh warns of skipped rows after the step and again at the end" \
+  "[ \$(grep -c 'WARNING: .*workspace rows were skipped' '${repo}/infra/host/restore.sh') = 2 ]"
 
 echo ""
 echo "--- backup scope: ${pass} passed, ${fail} failed ---"
