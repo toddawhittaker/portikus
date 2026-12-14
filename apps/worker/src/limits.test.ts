@@ -555,3 +555,71 @@ dbTest(
 		]);
 	},
 );
+
+/** The profile caps the worker last saw, as stored in `settings`. */
+async function storedCaps() {
+	const row = await tdb.db
+		.selectFrom("settings")
+		.select("profile_network_caps")
+		.where("id", "=", 1)
+		.executeTakeFirstOrThrow();
+	return row.profile_network_caps;
+}
+
+async function storeCaps(caps: { up: string | null; down: string | null }) {
+	await tdb.db
+		.updateTable("settings")
+		.set({ profile_network_caps: JSON.stringify(caps) })
+		.where("id", "=", 1)
+		.execute();
+}
+
+// SPEC.md 23.6, 24.4: a restart is not a profile change, or a drifted eth0 would be rewritten.
+dbTest("a worker restart with the profile unchanged sends no limits", async () => {
+	await profileAt(10, 200);
+	await storeCaps({ up: "10Mbit", down: "200Mbit" });
+	await insertWorkspace({ config: null, applied: site() });
+	const { tick, sets } = build();
+	await tick();
+	expect(sets()).toEqual([]);
+	expect(await storedCaps()).toEqual({ up: "10Mbit", down: "200Mbit" });
+});
+
+dbTest(
+	"with no caps stored yet, the first tick sends once and stores them, and a restart then sends nothing",
+	async () => {
+		await profileAt(10, 200);
+		expect(await storedCaps()).toBeNull();
+		const ws = await insertWorkspace({ config: null, applied: site() });
+		const first = build();
+		await first.tick();
+		expect(first.sets().map((c) => c.args)).toEqual([[ws.instance, site()]]);
+		expect(await storedCaps()).toEqual({ up: "10Mbit", down: "200Mbit" });
+		await first.tick();
+		expect(first.sets()).toHaveLength(1);
+
+		const restarted = build();
+		await restarted.tick();
+		expect(restarted.sets()).toEqual([]);
+	},
+);
+
+dbTest("caps that differ from the stored ones are sent and stored", async () => {
+	await storeCaps({ up: "200Mbit", down: "200Mbit" });
+	await profileAt(10, 200);
+	const ws = await insertWorkspace({ config: null, applied: site() });
+	const { tick, sets } = build();
+	await tick();
+	expect(sets().map((c) => c.args)).toEqual([[ws.instance, site()]]);
+	expect(await storedCaps()).toEqual({ up: "10Mbit", down: "200Mbit" });
+	await tick();
+	expect(sets()).toHaveLength(1);
+});
+
+dbTest("with no health sample, nothing is sent or stored", async () => {
+	await insertWorkspace({ config: null, applied: site() });
+	const { tick, sets } = build();
+	await tick();
+	expect(sets()).toEqual([]);
+	expect(await storedCaps()).toBeNull();
+});

@@ -36,6 +36,12 @@ import type {
 	LtiStarterLaunchesTable,
 } from "./schema-lti.js";
 
+/** The profile eth0's upload and download caps, as Incus spells them (`10Mbit`). */
+interface ProfileNetworkCaps {
+	up: string | null;
+	down: string | null;
+}
+
 /**
  * Kysely Database interface for the Portikus control plane. The tables are
  * the sum of the migrations listed in migrations/index.ts, in order
@@ -376,6 +382,12 @@ interface SettingsTable {
 	network_throttle_up_mbit: Generated<number>;
 	network_throttle_down_mbit: Generated<number>;
 	network_guard_lift_minutes: Generated<number>;
+	/** The profile eth0 caps the worker last saw, as Incus spells them; null before the first tick. */
+	profile_network_caps: ColumnType<
+		ProfileNetworkCaps | null,
+		string | null | undefined,
+		string | null
+	>;
 	/** The site's workspace limits; a workspace's own override wins (SPEC.md section 19.4). */
 	workspace_cpu: Generated<number>;
 	workspace_memory_mib: Generated<number>;

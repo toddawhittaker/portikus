@@ -274,6 +274,18 @@ describe("worker-grants.sql", () => {
 			expect(updatable?.has(flag), flag).toBe(true);
 	});
 
+	test("lets the worker update the profile caps it last saw, and no other site limit (SPEC.md sections 23.6, 24.9)", () => {
+		const updatable = grantedColumns().get("settings")?.get("UPDATE");
+		expect(updatable?.has("profile_network_caps")).toBe(true);
+		for (const column of [
+			"workspace_cpu",
+			"workspace_network_up_mbit",
+			"network_guard_enabled",
+		])
+			expect(updatable?.has(column), column).toBe(false);
+		expect(writtenColumns()).toContain("UPDATE settings.profile_network_caps");
+	});
+
 	test("lets the worker mark a kept alert as forwarded, and nothing else of a notification (SPEC.md section 20.3)", () => {
 		const updatable = grantedColumns().get("notifications")?.get("UPDATE");
 		expect(updatable ? [...updatable] : updatable).toEqual([
@@ -620,6 +632,29 @@ describe.skipIf(skip)("the worker's role", () => {
 			worker.updateTable("settings").set({ egress_mode: "open" }).execute(),
 		).rejects.toThrow(denied);
 		await expect(worker.deleteFrom("audit_events").execute()).rejects.toThrow(denied);
+	});
+
+	test("updates the profile caps it last saw as the restricted role, but no other site limit", async () => {
+		await seedSettings(worker, 600);
+		await worker
+			.updateTable("settings")
+			.set({ profile_network_caps: JSON.stringify({ up: "10Mbit", down: "200Mbit" }) })
+			.where("id", "=", 1)
+			.execute();
+		const row = await tdb.db
+			.selectFrom("settings")
+			.select("profile_network_caps")
+			.where("id", "=", 1)
+			.executeTakeFirstOrThrow();
+		expect(row.profile_network_caps).toEqual({ up: "10Mbit", down: "200Mbit" });
+		for (const set of [
+			{ workspace_cpu: 8 },
+			{ workspace_network_up_mbit: 50 },
+			{ network_guard_enabled: false },
+		])
+			await expect(worker.updateTable("settings").set(set).execute()).rejects.toThrow(
+				/permission denied/,
+			);
 	});
 
 	describe("the network guard", () => {

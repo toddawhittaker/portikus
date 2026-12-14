@@ -20,6 +20,15 @@ const LIMITS_SYNC_SECONDS = 10;
 /** How long a failed limits write rests before the worker tries it again. */
 export const LIMITS_RETRY_SECONDS = 300;
 
+interface ProfileCaps {
+	up: string | null;
+	down: string | null;
+}
+
+function sameCaps(a: ProfileCaps, b: ProfileCaps | null): boolean {
+	return b !== null && a.up === b.up && a.down === b.down;
+}
+
 export interface LimitsSyncOptions {
 	db: Kysely<Database>;
 	controller: ControllerClient;
@@ -40,9 +49,13 @@ export interface LimitsSyncOptions {
  * ends there, and only this write can fix it (SPEC.md 24.4). If its instance
  * is gone, the write fails and is audited and rested like any other failure.
  *
- * When the profile eth0's caps change (an upgrade moves them), every
- * instance's limits are sent once more, unaudited, so an eth0 copy that now
- * equals the profile's is dropped rather than pinned at the old value.
+ * When the profile eth0's caps differ from the ones stored in `settings` (an
+ * upgrade moves them, and the first tick after the upgrade has none stored),
+ * every instance's limits are sent once more, unaudited, so an eth0 copy that
+ * now equals the profile's is dropped rather than pinned at the old value. The
+ * caps are stored, not kept in memory: a restart is not a change, and sending
+ * again then would rewrite an eth0 that drifted by hand into the platform's
+ * form just before the start's isolation check (SPEC.md section 24.4).
  *
  * A failure is audited once for each wanted set and retried after
  * LIMITS_RETRY_SECONDS, so a broken controller is not hammered.
@@ -52,15 +65,14 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 	const now = options.now ?? (() => new Date());
 	const gate = createRetryGate<string>({ now, restSeconds: LIMITS_RETRY_SECONDS });
 	const readThrottle = createThrottleReader(logger);
-	// The profile eth0's caps last seen, and the workspaces to send again since they changed.
-	let seenProfile: string | null = null;
+	// The workspaces to send again since the profile's caps changed.
 	const refresh = new Set<string>();
 
 	return async function tick(): Promise<void> {
 		try {
 			const site = await db
 				.selectFrom("settings")
-				.select(SITE_LIMIT_COLUMNS)
+				.select([...SITE_LIMIT_COLUMNS, "profile_network_caps"])
 				.where("id", "=", 1)
 				.executeTakeFirst();
 			// The worker seeds the settings row before its loop; until then nothing is known.
@@ -80,9 +92,13 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 				.execute();
 			// A workspace whose cap equals the profile's has an eth0 of its own until
 			// the controller is asked again, so a profile change is a difference.
-			if (profile !== null && profile !== seenProfile) {
+			if (profile !== null && !sameCaps(profile, site.profile_network_caps)) {
 				for (const row of rows) refresh.add(row.id);
-				seenProfile = profile;
+				await db
+					.updateTable("settings")
+					.set({ profile_network_caps: JSON.stringify(profile) })
+					.where("id", "=", 1)
+					.execute();
 			}
 
 			for (const row of rows) {
@@ -104,7 +120,7 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 	};
 
 	/** The profile eth0's upload and download caps from the newest health sample, or null. */
-	async function loadProfileCaps(): Promise<string | null> {
+	async function loadProfileCaps(): Promise<ProfileCaps | null> {
 		const row = await db
 			.selectFrom("health_samples")
 			.select("sample")
@@ -117,7 +133,7 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 		if (!limits) return null;
 		const up = limits.networkUp ?? limits.network ?? null;
 		const down = limits.networkDown ?? limits.network ?? null;
-		return JSON.stringify([up, down]);
+		return { up, down };
 	}
 
 	/**

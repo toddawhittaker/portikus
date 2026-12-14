@@ -671,6 +671,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 					"0093_workspace_errored_at",
 					"0094_network_usage",
 					"0095_last_network_lift_at",
+					"0096_profile_network_caps",
 				]);
 				throw rollback;
 			}),
@@ -2114,10 +2115,12 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0093_workspace_errored_at",
 						"0094_network_usage",
 						"0095_last_network_lift_at",
+						"0096_profile_network_caps",
 					]);
 					// It takes 0019 when it arrives.
 					expect(await migrateToLatest(trx, migrations)).toEqual(["0019_local_admin"]);
-					// Undo 0019, 0095 down to 0020, and 0018 (applied 0018, 0020 to 0095, 0019).
+					// Undo 0019, 0096 down to 0020, and 0018 (applied 0018, 0020 to 0096, 0019).
+					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
@@ -2270,6 +2273,7 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0093_workspace_errored_at",
 						"0094_network_usage",
 						"0095_last_network_lift_at",
+						"0096_profile_network_caps",
 					]);
 					throw rollback;
 				}),
