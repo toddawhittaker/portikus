@@ -20,12 +20,8 @@ import {
 import { type Database, recordAudit, recordNotification } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { type Kysely, sql } from "kysely";
-import {
-	iso,
-	loadHostCpuCount,
-	loadImageFacts,
-	toImageVersion,
-} from "../admin/workspace-summary.js";
+import { capacityRefusal, loadHostCapacity } from "../admin/host-capacity.js";
+import { iso, loadImageFacts, toImageVersion } from "../admin/workspace-summary.js";
 import {
 	AgentCallError,
 	type AgentClient,
@@ -540,15 +536,9 @@ export function registerAdminWorkspaceRoutes(
 		const body = parseOr400(UpdateLimitsRequest, request.body ?? {}, reply);
 		if (!body) return reply;
 		const id = params.id;
-		const hostCpus = await loadHostCpuCount(db);
-		if (body.cpu !== null && hostCpus !== null && body.cpu > hostCpus) {
-			return sendError(
-				reply,
-				400,
-				"VALIDATION_FAILED",
-				`This host has only ${hostCpus} CPUs.`,
-			);
-		}
+		const capacity = capacityRefusal(body, await loadHostCapacity(db), false);
+		if (capacity)
+			return sendError(reply, capacity.status, capacity.code, capacity.message);
 		const site = await db
 			.selectFrom("settings")
 			.select("workspace_cpu")

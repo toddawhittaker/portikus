@@ -21,6 +21,7 @@ import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyInstance } from "fastify";
 import type { Kysely } from "kysely";
 import { revokeAccountEmailTokens } from "../account-email/tokens.js";
+import { capacityRefusal, loadHostCapacity } from "../admin/host-capacity.js";
 import { refuseInstallAdminChange } from "../admin/install-admin.js";
 import {
 	applySettingsRequest,
@@ -28,7 +29,7 @@ import {
 	SETTINGS_COLUMNS,
 	type SettingsAudit,
 	type SettingsUpdate,
-	settingsRefusal,
+	throttleRefusal,
 	toPlatformSettings,
 } from "../admin/platform-settings.js";
 import {
@@ -39,7 +40,6 @@ import {
 	USER_COLUMNS,
 } from "../admin/users.js";
 import { queryAdminUsers } from "../admin/users-query.js";
-import { loadHostCpuCount } from "../admin/workspace-summary.js";
 import { revokeKeys } from "../api-keys/actions.js";
 import { accountLabel, alertKeyStaffChange } from "../api-keys/staff-changes.js";
 import type { ServerDeps } from "../deps.js";
@@ -100,8 +100,21 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 		if (!before) {
 			return sendError(reply, 404, "NOT_FOUND", "Platform settings are not set yet");
 		}
-		const refusal = settingsRefusal(before, body, await loadHostCpuCount(db));
-		if (refusal) return sendError(reply, 400, "VALIDATION_FAILED", refusal);
+		// Only a value that changes is checked, so a save of the whole section
+		// works while the host has not reported yet.
+		const capacity = capacityRefusal(
+			{
+				cpu: body.workspaceCpu !== before.workspace_cpu ? body.workspaceCpu : undefined,
+				memoryMiB:
+					body.workspaceMemoryMiB !== before.workspace_memory_mib
+						? body.workspaceMemoryMiB
+						: undefined,
+			},
+			await loadHostCapacity(db),
+			true,
+		);
+		if (capacity)
+			return sendError(reply, capacity.status, capacity.code, capacity.message);
 		// Account email carries sign-in links, so switching it is a listed
 		// sign-in change (SPEC.md section 5.3), and the retention period
 		// decides when student data is deleted for good (section 25.10); the
@@ -120,7 +133,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 		}
 
 		// The change and its audit rows commit together (SPEC.md §24.11).
-		const updated = await db.transaction().execute(async (trx) => {
+		const saved = await db.transaction().execute(async (trx) => {
 			// Read again under the row lock, so a save made meanwhile is the
 			// base this one builds on: two new statements are two versions.
 			const current = await trx
@@ -135,6 +148,8 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 				updated_by: user.id,
 			};
 			const audits: SettingsAudit[] = [];
+			const refusal = throttleRefusal(current, body);
+			if (refusal) return { refusal, row: null };
 			applySettingsRequest(changes, audits, current, body);
 
 			const row = await trx
@@ -156,8 +171,12 @@ export function registerAdminRoutes(app: FastifyInstance, deps: ServerDeps): voi
 					},
 				});
 			}
-			return row;
+			return { refusal: null, row };
 		});
+		if (saved.row === null) {
+			return sendError(reply, 400, "VALIDATION_FAILED", saved.refusal);
+		}
+		const updated = saved.row;
 
 		// After the commit, so a socket never closes for a change that did not stick.
 		closeLanguageServerSockets(

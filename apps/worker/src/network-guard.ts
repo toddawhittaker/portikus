@@ -1,10 +1,9 @@
 import {
 	GUARD_SAMPLE_SECONDS,
-	type NetworkThrottle,
+	NetworkThrottle,
 	type NetworkThrottleDirection,
 	THROTTLE_LIFTED_TITLE,
 	type UsageSample,
-	usageOverWindow,
 } from "@portikus/contracts";
 import {
 	type Database,
@@ -14,6 +13,7 @@ import {
 } from "@portikus/db";
 import type { Logger } from "@portikus/observability";
 import { type Kysely, type Selectable, sql } from "kysely";
+import { networkOverWindow, usageSampleOf } from "./usage-sum.js";
 
 /** The `settings` columns the network guard reads (SPEC.md section 19.4). */
 export const NETWORK_GUARD_COLUMNS = [
@@ -31,49 +31,60 @@ export type NetworkGuardSettings = Pick<
 	(typeof NETWORK_GUARD_COLUMNS)[number]
 >;
 
-/** A stored usage sample as the shared usage maths reads it (ADR 0089). */
-export function usageSampleOf(row: {
-	observed_at: Date;
-	cpu_usage_ns: string;
-	boot_marker: string | null;
-	cpu_limit: number;
-	rx_bytes: string | null;
-	tx_bytes: string | null;
-}): UsageSample {
-	return {
-		observedAt: row.observed_at,
-		bootMarker: row.boot_marker,
-		cpuUsageNs: BigInt(row.cpu_usage_ns),
-		cpuLimit: row.cpu_limit,
-		rxBytes: row.rx_bytes === null ? null : BigInt(row.rx_bytes),
-		txBytes: row.tx_bytes === null ? null : BigInt(row.tx_bytes),
-	};
-}
-
 /** Round to one decimal place for the stored average. */
 function round1(value: number): number {
 	return Math.round(value * 10) / 10;
 }
 
 const THROTTLED_TITLE = "Your workspace's network was slowed";
+const PART_LIFTED_TITLE = "Part of your workspace's network is back to full speed";
 
-/**
- * The guard's one-line description of a throttle for notices: which
- * directions, and the rate each is held to.
- */
-function slowedTo(throttle: NetworkThrottle): string {
+type Direction = "up" | "down";
+const DIRECTIONS: readonly Direction[] = ["up", "down"];
+
+/** Which directions are slowed, and the rate each is held to, for notices. */
+function slowedTo(slowed: Pick<NetworkThrottle, Direction>): string {
 	const parts: string[] = [];
-	if (throttle.up) parts.push(`${throttle.up.rateMbit} Mbit/s up`);
-	if (throttle.down) parts.push(`${throttle.down.rateMbit} Mbit/s down`);
+	if (slowed.up) parts.push(`${slowed.up.rateMbit} Mbit/s up`);
+	if (slowed.down) parts.push(`${slowed.down.rateMbit} Mbit/s down`);
 	return parts.join(" and ");
 }
 
 /**
+ * A reader for `workspaces.network_throttle` that treats an unreadable value
+ * as no throttle, so it never stops the rest of a tick, and logs it once per
+ * workspace for the life of the process rather than on every tick.
+ */
+export function createThrottleReader(
+	logger: Logger,
+): (workspaceId: string, raw: unknown) => NetworkThrottle | null {
+	const logged = new Set<string>();
+	return (workspaceId, raw) => {
+		const parsed = NetworkThrottle.nullable().safeParse(raw);
+		if (parsed.success) return parsed.data;
+		if (!logged.has(workspaceId)) {
+			logged.add(workspaceId);
+			logger.error(
+				{ workspaceId, errorCode: "NETWORK_THROTTLE_INVALID" },
+				"network throttle unreadable, treated as none",
+			);
+		}
+		return null;
+	};
+}
+
+/** When a slowed direction tripped: its own time, or the throttle's in older rows. */
+function trippedAt(throttle: NetworkThrottle, direction: Direction): string {
+	return throttle[direction]?.at ?? throttle.at;
+}
+
+/**
  * Judge one running workspace's network use after its sample is written
- * (SPEC.md section 19.4, ADR 0089): lift a throttle once each slowed
- * direction has been quiet, or throttle the direction whose average over the
- * guard window is above its threshold. Never deletes samples: the CPU guard
- * reads the same table.
+ * (SPEC.md section 19.4, ADR 0089). Each direction is judged on its own: a
+ * slowed one lifts once it has been quiet, and one not slowed is throttled
+ * when its average over the guard window is above its threshold, even while
+ * the other is slowed. Never deletes samples: the CPU guard reads the same
+ * table.
  */
 export async function judgeNetwork(
 	db: Kysely<Database>,
@@ -82,17 +93,13 @@ export async function judgeNetwork(
 	settings: NetworkGuardSettings,
 	at: Date,
 ): Promise<void> {
-	if (workspace.network_throttle) {
-		await judgeNetworkLift(
-			db,
-			logger,
-			workspace.id,
-			workspace.network_throttle,
-			settings,
-			at,
-		);
-	} else if (settings.network_guard_enabled) {
-		await judgeNetworkTrip(db, logger, workspace.id, settings, at);
+	const throttle = workspace.network_throttle;
+	if (throttle)
+		await judgeNetworkLift(db, logger, workspace.id, throttle, settings, at);
+	if (settings.network_guard_enabled) {
+		const free = DIRECTIONS.filter((d) => !throttle?.[d]);
+		if (free.length > 0)
+			await judgeNetworkTrip(db, logger, workspace.id, free, settings, at);
 	}
 }
 
@@ -128,123 +135,147 @@ async function loadSamples(
 	return rows.map(usageSampleOf);
 }
 
-function tripped(
-	averageMbit: number | null,
-	thresholdMbit: number,
-	rateMbit: number,
-): NetworkThrottleDirection | null {
-	if (averageMbit === null || !(averageMbit > thresholdMbit)) return null;
-	return { averageMbit: round1(averageMbit), thresholdMbit, rateMbit };
-}
-
-/** The directions above their thresholds over the window, or null when none is. */
-function overThresholds(
-	samples: UsageSample[],
-	settings: NetworkGuardSettings,
-	at: Date,
-): Pick<NetworkThrottle, "up" | "down"> | null {
-	const window = usageOverWindow(samples, at, settings.network_guard_window_minutes);
-	if (!window || window.short) return null;
-	const up = tripped(
-		window.upMbit,
-		settings.network_guard_up_threshold_mbit,
-		settings.network_throttle_up_mbit,
-	);
-	const down = tripped(
-		window.downMbit,
-		settings.network_guard_down_threshold_mbit,
-		settings.network_throttle_down_mbit,
-	);
-	return up || down ? { up, down } : null;
-}
-
-/** When the workspace's latest network throttle was lifted, if ever. */
-async function lastLiftAt(db: Kysely<Database>, id: string): Promise<Date | null> {
+/**
+ * When the direction was last lifted, if ever: a lift that names directions
+ * lifted only those; one that names none (an administrator's, a stop) lifted both.
+ */
+async function lastLiftAt(
+	db: Kysely<Database>,
+	id: string,
+	direction: Direction,
+): Promise<Date | null> {
 	const row = await db
 		.selectFrom("audit_events")
 		.select("at")
 		.where("target", "=", id)
 		.where("action", "=", "workspace.network_throttle_lifted")
+		.where(
+			sql<boolean>`(metadata->'directions' is null or metadata->'directions' @> to_jsonb(${direction}::text))`,
+		)
 		.orderBy("id", "desc")
 		.limit(1)
 		.executeTakeFirst();
 	return row ? new Date(row.at) : null;
 }
 
+/** The direction's average over the window, counting no use from before its last lift. */
+async function windowAverage(
+	db: Kysely<Database>,
+	id: string,
+	direction: Direction,
+	minutes: number,
+	at: Date,
+): Promise<number | null> {
+	// A lift deletes no samples, so use from before it must not trip again at once.
+	const liftedAt = await lastLiftAt(db, id, direction);
+	const since =
+		liftedAt && liftedAt.getTime() > at.getTime() - minutes * 60_000 ? liftedAt : null;
+	const window = networkOverWindow(
+		await loadSamples(db, id, since, minutes, at),
+		at,
+		minutes,
+	);
+	if (!window) return null;
+	return direction === "up" ? window.upMbit : window.downMbit;
+}
+
 async function judgeNetworkTrip(
 	db: Kysely<Database>,
 	logger: Logger,
 	id: string,
+	free: readonly Direction[],
 	settings: NetworkGuardSettings,
 	at: Date,
 ): Promise<void> {
 	const windowMinutes = settings.network_guard_window_minutes;
-	let over = overThresholds(
-		await loadSamples(db, id, null, windowMinutes, at),
-		settings,
-		at,
-	);
-	if (!over) return;
-	// A lift deletes no samples, so use from before it must not trip again at once.
-	const liftedAt = await lastLiftAt(db, id);
-	if (liftedAt && liftedAt.getTime() > at.getTime() - windowMinutes * 60_000) {
-		over = overThresholds(
-			await loadSamples(db, id, liftedAt, windowMinutes, at),
-			settings,
-			at,
-		);
-		if (!over) return;
+	const tripping: Pick<NetworkThrottle, Direction> = { up: null, down: null };
+	for (const direction of free) {
+		const thresholdMbit =
+			direction === "up"
+				? settings.network_guard_up_threshold_mbit
+				: settings.network_guard_down_threshold_mbit;
+		const rateMbit =
+			direction === "up"
+				? settings.network_throttle_up_mbit
+				: settings.network_throttle_down_mbit;
+		const average = await windowAverage(db, id, direction, windowMinutes, at);
+		if (average === null || !(average > thresholdMbit)) continue;
+		tripping[direction] = {
+			at: at.toISOString(),
+			averageMbit: round1(average),
+			thresholdMbit,
+			rateMbit,
+		};
 	}
-	const { up, down } = over;
+	if (!tripping.up && !tripping.down) return;
 
-	const throttle: NetworkThrottle = { at: at.toISOString(), windowMinutes, up, down };
 	const written = await db.transaction().execute(async (trx) => {
-		const updated = await trx
-			.updateTable("workspaces")
-			.set({ network_throttle: JSON.stringify(throttle) })
+		const current = await trx
+			.selectFrom("workspaces")
+			.select(["owner_user_id", "state", "network_throttle"])
 			.where("id", "=", id)
-			.where("state", "=", "running")
-			.where("network_throttle", "is", null)
-			.returning("owner_user_id")
+			.forUpdate()
 			.executeTakeFirst();
-		if (!updated) return false;
+		if (current?.state !== "running") return false;
+		// An unreadable row is replaced, as the guard treats it as no throttle.
+		const before = NetworkThrottle.safeParse(current.network_throttle);
+		const base: NetworkThrottle = before.success
+			? before.data
+			: { at: at.toISOString(), windowMinutes, up: null, down: null };
+		// Only a direction still not slowed is added.
+		const added = {
+			up: base.up ? null : tripping.up,
+			down: base.down ? null : tripping.down,
+		};
+		if (!added.up && !added.down) return false;
+		const next: NetworkThrottle = {
+			...base,
+			up: base.up ?? added.up,
+			down: base.down ?? added.down,
+		};
+		await trx
+			.updateTable("workspaces")
+			.set({ network_throttle: JSON.stringify(next) })
+			.where("id", "=", id)
+			.execute();
 		await recordAudit(trx, {
 			actor: "worker",
 			target: id,
 			action: "workspace.network_throttled",
 			result: "ok",
-			metadata: { windowMinutes, up, down },
+			metadata: { windowMinutes, ...added },
 		});
-		await recordNotification(trx, updated.owner_user_id, {
+		await recordNotification(trx, current.owner_user_id, {
 			tone: "warning",
 			title: THROTTLED_TITLE,
-			body: `It used the network heavily for ${windowMinutes} minutes, so it was slowed to ${slowedTo(throttle)}. It goes back to full speed after a quiet spell, or when it stops.`,
+			body: `It used the network heavily for ${windowMinutes} minutes, so it was slowed to ${slowedTo(added)}. It goes back to full speed after a quiet spell, or when it stops.`,
 		});
 		// No name: the text may reach the model when alerts are explained (SPEC.md section 20.4).
 		await notifyAdministrators(trx, {
 			tone: "warning",
 			title: "A student's workspace was slowed for heavy network use",
-			body: `It was slowed to ${slowedTo(throttle)}. The Workspaces tab shows whose it is, and its detail panel can lift the throttle.`,
+			body: `It was slowed to ${slowedTo(added)}. The Workspaces tab shows whose it is, and its detail panel can lift the throttle.`,
 		});
 		return true;
 	});
 	if (written) {
 		logger.info(
-			{ workspaceId: id, upMbit: up?.averageMbit, downMbit: down?.averageMbit },
+			{
+				workspaceId: id,
+				upMbit: tripping.up?.averageMbit,
+				downMbit: tripping.down?.averageMbit,
+			},
 			"network throttled",
 		);
 	}
 }
 
 /** Below half the rate: a throttled workspace can always reach its rate, so the rate itself never lifts. */
-function quiet(
-	average: number | null,
-	direction: NetworkThrottleDirection | null,
-): boolean {
-	if (!direction) return true;
-	return average !== null && average < direction.rateMbit / 2;
+function quiet(average: number, direction: NetworkThrottleDirection): boolean {
+	return average < direction.rateMbit / 2;
 }
 
+/** Lift each slowed direction that has been quiet for the lift period since it tripped. */
 async function judgeNetworkLift(
 	db: Kysely<Database>,
 	logger: Logger,
@@ -254,21 +285,48 @@ async function judgeNetworkLift(
 	at: Date,
 ): Promise<void> {
 	const minutes = settings.network_guard_lift_minutes;
-	const samples = await loadSamples(db, id, new Date(throttle.at), minutes, at);
-	const window = usageOverWindow(samples, at, minutes);
-	if (!window || window.short) return;
-	if (!quiet(window.upMbit, throttle.up) || !quiet(window.downMbit, throttle.down))
-		return;
+	const lifting: Direction[] = [];
+	const averages: Partial<Record<Direction, number>> = {};
+	for (const direction of DIRECTIONS) {
+		const slowed = throttle[direction];
+		if (!slowed) continue;
+		const since = new Date(trippedAt(throttle, direction));
+		const window = networkOverWindow(
+			await loadSamples(db, id, since, minutes, at),
+			at,
+			minutes,
+		);
+		if (!window) continue;
+		const average = direction === "up" ? window.upMbit : window.downMbit;
+		if (!quiet(average, slowed)) continue;
+		lifting.push(direction);
+		averages[direction] = round1(average);
+	}
+	if (lifting.length === 0) return;
 
 	const lifted = await db.transaction().execute(async (trx) => {
-		const updated = await trx
-			.updateTable("workspaces")
-			.set({ network_throttle: null })
+		const current = await trx
+			.selectFrom("workspaces")
+			.select(["owner_user_id", "network_throttle"])
 			.where("id", "=", id)
-			.where(sql<string>`network_throttle->>'at'`, "=", throttle.at)
-			.returning("owner_user_id")
+			.forUpdate()
 			.executeTakeFirst();
-		if (!updated) return false;
+		const parsed = NetworkThrottle.safeParse(current?.network_throttle);
+		if (!current || !parsed.success) return false;
+		const now = parsed.data;
+		// Lift only what is still the throttle this tick judged.
+		const still = lifting.filter(
+			(d) => now[d] && trippedAt(now, d) === trippedAt(throttle, d),
+		);
+		if (still.length === 0) return false;
+		const next: NetworkThrottle = { ...now };
+		for (const d of still) next[d] = null;
+		const cleared = !next.up && !next.down;
+		await trx
+			.updateTable("workspaces")
+			.set({ network_throttle: cleared ? null : JSON.stringify(next) })
+			.where("id", "=", id)
+			.execute();
 		await recordAudit(trx, {
 			actor: "worker",
 			target: id,
@@ -276,16 +334,17 @@ async function judgeNetworkLift(
 			result: "ok",
 			metadata: {
 				reason: "idle",
-				upMbit: window.upMbit === null ? null : round1(window.upMbit),
-				downMbit: window.downMbit === null ? null : round1(window.downMbit),
+				directions: still,
+				...Object.fromEntries(still.map((d) => [`${d}Mbit`, averages[d]])),
 			},
 		});
-		await recordNotification(trx, updated.owner_user_id, {
+		await recordNotification(trx, current.owner_user_id, {
 			tone: "success",
-			title: THROTTLE_LIFTED_TITLE,
-			body: "It was quiet long enough, so its network limit was lifted.",
+			title: cleared ? THROTTLE_LIFTED_TITLE : PART_LIFTED_TITLE,
+			body: `It was quiet long enough, so its ${still.map((d) => (d === "up" ? "upload" : "download")).join(" and ")} limit was lifted.`,
 		});
 		return true;
 	});
-	if (lifted) logger.info({ workspaceId: id }, "network throttle lifted");
+	if (lifted)
+		logger.info({ workspaceId: id, directions: lifting }, "network throttle lifted");
 }

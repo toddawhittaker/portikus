@@ -8,8 +8,6 @@ import {
 
 /** Words for the Users list's usage columns (SPEC.md section 20.1). */
 
-export { USAGE_WINDOW_MINUTES, type UsageWindowMinutes };
-
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
 
@@ -30,10 +28,11 @@ export function mbitText(mbit: number): string {
 	return mbit >= 100 ? String(Math.round(mbit)) : mbit.toFixed(1);
 }
 
-/** "12.4 down, 0.8 up" in Mbit/s, or null when the window has no byte counters. */
+/** "12.4 down, 0.8 up" in Mbit/s; a direction with no counters shows a dash, and null when neither has any. */
 export function networkText(window: UsageWindow): string | null {
-	if (window.downMbit === null || window.upMbit === null) return null;
-	return `${mbitText(window.downMbit)} down, ${mbitText(window.upMbit)} up`;
+	if (window.downMbit === null && window.upMbit === null) return null;
+	const part = (mbit: number | null) => (mbit === null ? "—" : mbitText(mbit));
+	return `${part(window.downMbit)} down, ${part(window.upMbit)} up`;
 }
 
 function gibNumber(bytes: number): string {
@@ -46,7 +45,7 @@ export function sizeText(bytes: number): string {
 	return `${gibNumber(bytes)} GiB`;
 }
 
-export type Storage = NonNullable<AdminWorkspaceUsage["storage"]>;
+type Storage = NonNullable<AdminWorkspaceUsage["storage"]>;
 
 /** "4.2 GiB (Docker 3.1)": the student's total, with the Docker share. */
 export function storageText(storage: Storage): string {

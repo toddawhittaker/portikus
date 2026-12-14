@@ -107,6 +107,8 @@ export const LimitNetworkMbit = z.number().int().min(1).max(10000);
 
 /** One direction the network guard slowed (SPEC.md section 19.4, ADR 0089). */
 export const NetworkThrottleDirection = z.object({
+	/** When this direction tripped; absent in older rows, which use the throttle's `at`. */
+	at: z.string().datetime().optional(),
 	/** The average over the guard window that tripped it, in Mbit/s. */
 	averageMbit: z.number().nonnegative(),
 	thresholdMbit: LimitNetworkMbit,
@@ -117,7 +119,8 @@ export type NetworkThrottleDirection = z.infer<typeof NetworkThrottleDirection>;
 
 /**
  * `workspaces.network_throttle`: set while the network guard has slowed one
- * or both directions; a direction that did not trip is null (ADR 0089).
+ * or both directions; a direction not slowed is null. Each direction trips
+ * and lifts on its own (ADR 0089); `at` is when the first one tripped.
  */
 export const NetworkThrottle = z.object({
 	at: z.string().datetime(),
@@ -329,6 +332,7 @@ export const ApiErrorCode = z.enum([
 	"INVITATION_EXISTS",
 	// Lift throttle or clear memory flag with nothing set (ADR 0032).
 	"NOT_THROTTLED",
+	"HOST_CAPACITY_UNKNOWN",
 	"NOT_FLAGGED",
 	// Re-provision of a workspace that is not in error (SPEC.md section 20.1).
 	"NOT_IN_ERROR",
