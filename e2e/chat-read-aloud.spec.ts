@@ -368,7 +368,11 @@ test("the volume and speed set in Settings reach the speech engine, now and afte
 	await page.getByRole("menuitem", { name: "Settings" }).click();
 	const dialog = page.getByTestId("dialog-editor-settings");
 	await dialog.getByRole("slider", { name: "Read-aloud volume" }).fill("35");
-	await dialog.getByRole("slider", { name: "Read-aloud speed" }).fill("1.75");
+	const speed = dialog.getByRole("slider", { name: "Read-aloud speed" });
+	await speed.fill("1.75");
+	// A slider saves a moment after its last change, or on blur; until then
+	// "Saved" is the volume's alone.
+	await speed.blur();
 	await expect(dialog.getByTestId("settings-saved")).toHaveText("Saved");
 	await page.getByTestId("settings-close").click();
 	await expect(dialog).toBeHidden();

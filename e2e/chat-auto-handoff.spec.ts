@@ -211,13 +211,19 @@ test("Send here anyway sends into the cold chat", async ({ page, context }) => {
 	await page.emulateMedia({ colorScheme: "dark" });
 	const { id, view } = await awayAndNoted(page, context);
 	await post(id, "context", figures(70, 3600));
+	// A send before the page has the cold figures goes straight to the chat.
+	await expect(view.getByTestId("composer-restart")).toHaveAttribute(
+		"data-state",
+		"now",
+	);
 	await sendMessage(view, "Just here, please");
 	await view.getByRole("button", { name: "Send here anyway" }).click();
 	await expect(view.getByText("Just here, please", { exact: true })).toBeVisible();
 	await expect(view.getByTestId("chat-fresh-start")).toHaveCount(0);
-	expect((await receivedFrames(id, "send")).map((frame) => frame.text)).toContain(
-		"Just here, please",
-	);
+	// The log shows the message before the host has it.
+	await expect
+		.poll(async () => (await receivedFrames(id, "send")).map((frame) => frame.text))
+		.toContain("Just here, please");
 });
 
 test("a Codex chat past its 30-minute cache gets the notice and the choice too", async ({
@@ -249,6 +255,11 @@ test("at phone width the notice and the choice fit", async ({ page, context }) =
 	expect(await inside(notice)).toBe(true);
 	await page.screenshot({ path: "screenshots/auto-handoff-notice-phone-dark.png" });
 	await post(id, "context", figures(70, 3600));
+	// A send before the page has the cold figures goes straight to the chat.
+	await expect(view.getByTestId("composer-restart")).toHaveAttribute(
+		"data-state",
+		"now",
+	);
 	await sendMessage(view, "Phone send");
 	const choice = view.getByTestId("chat-cold-send");
 	await expect(choice).toBeVisible();
@@ -304,6 +315,11 @@ for (const colorScheme of ["dark", "light"] as const) {
 		const { id, view } = await awayAndNoted(page, context);
 		await post(id, "context", figures(70, 3600));
 		await post(id, "auto-handoff/note", { markdown: CHANGED });
+		// A send before the page has the cold figures goes straight to the chat.
+		await expect(view.getByTestId("composer-restart")).toHaveAttribute(
+			"data-state",
+			"now",
+		);
 		await sendMessage(view, "Now write the parser tests");
 		await view
 			.getByRole("button", { name: "Send in a fresh chat from the saved note" })
@@ -336,6 +352,11 @@ test("a fresh start from the cold-send choice that fails puts the message back a
 	const { id, view } = await awayAndNoted(page, context);
 	await post(id, "context", figures(70, 3600));
 	await post(id, "handoff-fail");
+	// A send before the page has the cold figures goes straight to the chat.
+	await expect(view.getByTestId("composer-restart")).toHaveAttribute(
+		"data-state",
+		"now",
+	);
 	await sendMessage(view, "Do not lose me");
 	await view
 		.getByRole("button", { name: "Send in a fresh chat from the saved note" })
