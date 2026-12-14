@@ -77,6 +77,12 @@ export interface FakeChat {
 	/** How the next agent swap goes, as a test set it. */
 	/** `refuse` true answers CHAT_BUSY; a string answers with that code. */
 	swap: { droppedTurns: number; delayMs: number; refuse: boolean | string };
+	/**
+	 * When set, the next settings change fails with this message at its
+	 * effort step, as a test set it: the model and mode are taken, the
+	 * effort is not.
+	 */
+	settingsFailure: string | null;
 	/** The handoff note waiting for review (SPEC.md §10.8). */
 	review: HandoffReview | null;
 }
@@ -147,6 +153,7 @@ export function fakeChatState(s: FakeAgentState) {
 				growth: noGrowth(),
 				sockets: new Set(),
 				swap: { droppedTurns: 0, delayMs: 0, refuse: false },
+				settingsFailure: null,
 				review: null,
 			};
 			chats.set(id, chat);

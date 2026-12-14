@@ -699,6 +699,47 @@ test("a PID reused during the grace period is never sent SIGKILL", async () => {
 	expect(signals).toEqual(["SIGTERM"]);
 });
 
+/**
+ * The owner exits and a stranger takes its PID while the protected set is
+ * read, after the first check: only the start time read just before the kill
+ * can catch it (SPEC.md §24).
+ */
+test("a port stop skips the signal when the start time changed just before the kill", async () => {
+	await writeProcNet([HEADER, row("00000000:1435", "0A", "3", 1000)].join("\n"));
+	await fakeProcess(88, "node", [3]);
+	const signals: string[] = [];
+	const monitor = monitorFor({
+		protectedPids: async () => {
+			clearProcNet();
+			writeFileSync(join(procRoot, "88", "stat"), statLine(88, "other", 900));
+			return new Set<number>();
+		},
+		kill: (_pid, signal) => {
+			signals.push(String(signal));
+		},
+		graceMs: 100,
+	});
+	await expect(monitor.stopListener(5173)).resolves.toBeUndefined();
+	expect(signals).toEqual([]);
+});
+
+test("a port stop sends the signal when the start time still matches just before the kill", async () => {
+	await writeProcNet([HEADER, row("00000000:1435", "0A", "3", 1000)].join("\n"));
+	await fakeProcess(88, "node", [3]);
+	const signals: string[] = [];
+	const monitor = monitorFor({
+		protectedPids: async () => new Set<number>(),
+		kill: (_pid, signal) => {
+			signals.push(String(signal));
+			clearProcNet();
+			exitProcess(88);
+		},
+		graceMs: 100,
+	});
+	await expect(monitor.stopListener(5173)).resolves.toBeUndefined();
+	expect(signals).toEqual(["SIGTERM"]);
+});
+
 /** A pid already gone is fine, as long as the port went with it. */
 test("a pid that is already gone stops cleanly when the port is free", async () => {
 	await writeProcNet([HEADER, row("00000000:1435", "0A", "3", 1000)].join("\n"));

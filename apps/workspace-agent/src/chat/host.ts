@@ -74,6 +74,13 @@ import { ChatTitle } from "./titles.js";
 /** The longest the host waits to read the model list before it opens its socket. */
 const MODELS_WAIT_MS = 3000;
 
+/** The longest one settings change may wait on Claude before it is given up. */
+export const SETTINGS_CHANGE_TIMEOUT_MS = 30_000;
+
+/** What the browser is told when Claude does not take a settings change in time. */
+const SETTINGS_TIMEOUT_MESSAGE =
+	"Claude did not answer the settings change in time. Try again.";
+
 /** The chat command that reads the MCP servers instead of reaching Claude. */
 const MCP_COMMAND = /^\/mcp\s*$/;
 
@@ -145,6 +152,12 @@ class ClaudeAgent implements ChatAgent {
 	/** The session's init said a skipped question may be marked so. */
 	private reportSkipped = false;
 	private readonly modelList = new ModelList((models) => this.sink.models(models));
+	/**
+	 * The last settings change still running, which the next one waits for.
+	 * One queue serves every session, so changes never run at once; the
+	 * timeout lets a stuck change go.
+	 */
+	private settingsQueue: Promise<void> = Promise.resolve();
 	private settings: ClaudeSettings = {
 		...CHAT_START_SETTINGS,
 	};
@@ -786,26 +799,90 @@ class ClaudeAgent implements ChatAgent {
 		}
 	}
 
-	async set(change: ChatSettingsChange): Promise<void> {
+	/**
+	 * Each change is worked out from the settings the one before it left, so
+	 * two browsers changing through here never undo each other's step (SPEC.md
+	 * §10.8). The model list refresh and the mode sync write outside this
+	 * queue. A failed change rejects its own caller and not the next one.
+	 */
+	set(change: ChatSettingsChange): Promise<void> {
+		const run = this.settingsQueue.then(() => this.applyWithinTimeout(change));
+		this.settingsQueue = run.catch(() => undefined);
+		return run;
+	}
+
+	/**
+	 * A control call that Claude never answers must not hold every later change
+	 * back. The slow change is abandoned: when it finally settles it writes and
+	 * broadcasts nothing, and the next change is worked out from what is stored.
+	 */
+	private async applyWithinTimeout(change: ChatSettingsChange): Promise<void> {
+		const abandoned = { value: false };
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timeout = new Promise<never>((_, reject) => {
+			timer = setTimeout(() => {
+				abandoned.value = true;
+				reject(new Error(SETTINGS_TIMEOUT_MESSAGE));
+			}, SETTINGS_CHANGE_TIMEOUT_MS);
+		});
+		try {
+			await Promise.race([this.applySettings(change, abandoned), timeout]);
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
+	private async applySettings(
+		change: ChatSettingsChange,
+		abandoned: { value: boolean },
+	): Promise<void> {
 		const steps = nextClaudeSettings(this.settings, change, this.modelList.current);
-		// Each step is stored as soon as the SDK takes it; the broadcast waits for all.
+		// Each step is stored as soon as the SDK takes it. Whatever was taken is
+		// broadcast, also when a later step fails, so every browser shows what
+		// the chat now runs with (SPEC.md §10.8).
 		const session = this.session;
-		if (steps.model !== undefined) {
-			await session?.setModel(steps.model);
-			this.settings.model = steps.model;
-			// Another model may have another context window.
-			if (session) void this.refreshWindow(session, undefined);
+		// Given up on, or answered by a session that a newer one has replaced.
+		const gone = () =>
+			abandoned.value ||
+			(session !== null && this.session !== null && this.session !== session);
+		const before = { ...this.settings };
+		const failures: unknown[] = [];
+		try {
+			if (steps.model !== undefined) {
+				await session?.setModel(steps.model);
+				if (gone()) return;
+				this.settings.model = steps.model;
+				// Another model may have another context window.
+				if (session) void this.refreshWindow(session, undefined);
+			}
+			if (steps.effort !== undefined) {
+				try {
+					await session?.applyFlagSettings({ effortLevel: toSdkEffort(steps.effort) });
+					if (gone()) return;
+					this.settings.effort = steps.effort;
+				} catch (error) {
+					if (gone()) return;
+					// The mode that goes with it, such as Ask on a model without
+					// Auto or the one a new chat restores, must still follow.
+					failures.push(error);
+				}
+			}
+			if (steps.mode !== undefined) {
+				const sdkMode = toSdkPermissionMode(steps.mode);
+				if (sdkMode) await session?.setPermissionMode(sdkMode);
+				if (gone()) return;
+				this.settings.mode = steps.mode;
+			}
+		} catch (error) {
+			if (gone()) return;
+			failures.push(error);
 		}
-		if (steps.effort !== undefined) {
-			await session?.applyFlagSettings({ effortLevel: toSdkEffort(steps.effort) });
-			this.settings.effort = steps.effort;
-		}
-		if (steps.mode !== undefined) {
-			const sdkMode = toSdkPermissionMode(steps.mode);
-			if (sdkMode) await session?.setPermissionMode(sdkMode);
-			this.settings.mode = steps.mode;
-		}
-		this.broadcastSettings();
+		const changed =
+			before.model !== this.settings.model ||
+			before.effort !== this.settings.effort ||
+			before.mode !== this.settings.mode;
+		if (failures.length === 0 || changed) this.broadcastSettings();
+		if (failures.length > 0) throw failures[0];
 	}
 
 	private broadcastSettings(): void {

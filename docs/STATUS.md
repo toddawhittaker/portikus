@@ -68,6 +68,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - **Epic 97, fix batch: code audit refactors.** The 2026-12-11 code audit's refactors land with no change in behaviour: one socket relay core for the terminal and message pipes, one live-help access and presence rule, one account lock order and last-administrator refusal, the controller's start options taken from the contract, assistant frames parsed once, one egress policy reader, Claude settings changes worked out by a pure function, one background ticker for the API's jobs and one reader for agent replies, `packages/events` merged into `packages/contracts`, one naming rule for test-only files, and a CI check of the package against Ubuntu 24.04's glibc, while three visual unifications change how the interface looks, with every status chip on `Badge`, off-scale type sizes snapped to the type scale, and one `Switch` for the seven on and off settings (SPEC.md sections 5.2, 6.4, 9.7, 10.8, 20.4, 20.5, 24.1, 24.7, 25.8, 26 and 27, STACK.md sections 2 and 13, and DESIGN.md section 11).
 - **Epic 98, fix batch: the remaining audit defects.** The defects the 2026-12-11 code audit left open are fixed, each with a test: a file renamed over an open file carries its unsaved text into that tab without a false conflict, the API stops a preview with the right message, writes an audit row for every settings change, refuses the 501st project and Docker rollbacks cleanly, the workspace agent keeps its Codex limits, treats a failed Git probe as an error, lets Stop work before Codex sends a turn id and refuses simultaneous `!` commands, the controller, worker and shared packages get a retry clock (`workspaces.errored_at`, migration 0093), caller timeouts, a presence TTL and pruning fixes, the web fixes composer heading size, drag order, closing a tab after a reload, Enter on a disabled Create and saving a profile link, the infrastructure fixes cover backups, install answers, rehearsal, image aliases and disk growth, and five test and tooling defects are gone. A review round fixed more, including the language server and early-Stop handling, the create-project dialog saying why Create did nothing, and a focus guard for Rename from the right-click menu with tighter checks in four browser specs. `pnpm lint` now also fails on a returned `pk-tag` class, a hand-made switch or an off-scale font size, and the last off-scale sizes moved onto the type scale. The API, worker and web tests share their test worlds, the browser tests wait on real conditions instead of fixed sleeps, and the relay test runs in 14 s instead of 40 s (SPEC.md sections 13.3 and 29, STACK.md sections 13 and 14, DESIGN.md "Type").
 - **Epic 99, fix batch: the audit refactors and three new defects.** The audit's remaining refactors land with no change in behaviour, the workspace agent has one `/proc` parser and process-gone check, one project opener and one set of shared patterns with the controller, API, web and infrastructure refactors alongside, and a port stop counts a zombie as exited, a plain file under `~/projects` is refused as not found and the controller's egress policy read is strict, while three defects are fixed (the "Old image" tag follows a finished rebuild at once, the registry cache smoke check waits for a fresh write, and keys typed while a terminal's socket connects are queued and sent on open), along with five flaky tests (SPEC.md sections 7.6, 9.6, 18.3, 20.1, 24.12 and 25.8, STACK.md section 13).
+- **Epic 100, fix batch.** The workspace agent reads a process's start time again just before every kill, a Claude settings change that fails partway still reaches every browser and changes are queued so two browsers never undo each other, a failed test sign-in is logged without secrets, the upload Replace toast returns focus, the Workspaces and Audit tabs announce new rows, a disabled Switch reads as unavailable in High Contrast, a test catches infra files the CI classifier misses, and the Codex host, presence cutoff and retry values are refactored with no change in behaviour (SPEC.md sections 6.4, 10.8, 24 and 25.8, STACK.md sections 13 and 15).
 
 ## Open items
 
@@ -120,8 +121,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - On tmux 3.4 hosts, a chat agent switch in a directory containing `$` starts in the home directory (the image's tmux 3.5a is not affected).
 - Recovery storage is measured two ways: the API sums raw bytes, the worker's retention counts block-rounded sizes.
 - The preview hint cannot recognise a refusal from Jupyter or Next.js 16, because both refuse only paths other than `/`; the Jupyter config file and the guide cover them. SvelteKit's `vite preview` refuses form posts through the https preview.
-- `countActiveByWorkspace` keeps its own copy of the presence window.
-- The workspace agent's pidfd check-then-kill gap: it checks a process and then kills it, so a reused PID could be hit in between. It predates Epic 99.
+- Accepted (Epic 100): the workspace agent reads a process's start time again just before each kill, so a reused PID is skipped; only the microseconds between that read and the kill remain open.
 
 ### Files, editor and terminals
 
@@ -158,8 +158,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - A side conversation's memory is uncapped until the pane closes; before the first session `/btw` goes to the main conversation; a side pane can keep stale content after a disconnect; and a busy refusal from a second tab lands mid-answer.
 - Accepted: Escape closes the subagent panel only when focus is inside it. A Claude Code model row ending in `[1m]` would list as its own family.
 - Unread marks do not survive a reload, usage warnings are remembered per browser, and Codex caps a tool's output in the chat while Claude does not.
-- A Claude settings change that fails partway is not broadcast, so browsers show the old model until the next change.
-- A model change while the chat is at Auto always sends the permission mode again; a failed effort step on a model without Auto leaves the chat at Auto.
+- After a failed effort step the chat keeps its old effort, even when the new model does not offer it, because the SDK refused the change.
 
 ### Built-in AI
 
@@ -171,14 +170,13 @@ that is not a gap in something built goes in a GitHub issue instead.
 
 - After a workspace socket closes with 4404, the web reconnects every few seconds instead of leaving the view.
 - A toast can cover a focused row near a drawer's bottom (WCAG 2.4.11), and the plan meter popover can cover a toast.
-- Refreshing admin tabs do not announce new rows.
+- The Logs and Backups admin tabs do not announce new rows; Workspaces and Audit do, on their first page.
+- With several upload clash toasts open, Escape on one returns focus to the opener, so the next toast needs F8 again.
 - The shared Checkbox's unavailable look is faint in both themes, and a course profile change picked up on window focus can remove the focused control.
 - Audit has no date-range or result filter (both need an API change), and each course card asks for its own member and live help counts.
 - `useFocusFirstError` does not blur before focusing, unlike `focusField`.
-- After the upload Replace toast closes, focus is on the page body.
 - On narrow panes the usage tables are restyled as blocks, which some screen readers may not read as tables.
 - The Switch's thumb is positioned for left-to-right layouts only.
-- In High Contrast, a disabled Switch looks the same as an enabled one.
 
 ### Infrastructure, packaging and backups
 
@@ -213,9 +211,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - Nothing checks that the guides and the in-app Help agree, and the documentation images show scripted data.
 - The build script for `design/mockups/portikus-console.css` is not committed, and `design/system/components/index.d.ts` still declares the deleted `DialogTrigger`.
 - `projects.state` and `projects.source` are typed as strings in the database schema, and the Vite dev proxy in `apps/web/vite.config.ts` lacks `/mcp`, `/openapi.json` and `/.well-known/portikus-preflight/*`.
-- `apps/api/src/site/signin.ts` swallows `OidcError` without a log line.
 - About 40 database-only API suites and four matrix suites do not use `useApiWorld` yet, `apps/worker/src/grants.test.ts` and `apps/web/src/lsp/client.test.ts` keep their own setup and fake WebSocket, and `e2e/helpers.ts` is 1144 lines and needs a split (#3015).
-- CI's change classifier lists by hand the infra files the app jobs read, so a new one must be added there.
-- `apps/workspace-agent/src/chat/codex/host.ts` is over 800 lines.
+- CI's change classifier test (`scripts/ci-classifier.test.ts`) catches single infra files that app code reads, not whole-directory reads such as `infra/ansible`.
+- `apps/workspace-agent/src/chat/host.ts` is over 800 lines.
 - Unreliable browser tests seen in Epic 99: `e2e/admin-layout.spec.ts:473`, the `e2e/preview-pick.spec.ts` groups under load, `e2e/admin-egress.spec.ts:423` (a strict-mode error, because two alerts match) and `e2e/tree-drag-split.spec.ts:84` (about 1 run in 58); and one unexplained `host-hardening-test.sh` failure.
-- Small refactor leftovers: `apps/web/src/lsp/connection.ts` keeps its own 1, 15 and 5 second backoff values instead of `api/backoff.ts`, the `packages/ui` `Dialog` still takes an `onClose` prop that no web dialog passes, and `packages/ui` `overlays/tabs.tsx` still uses `.pk-visually-hidden` instead of `sr-only`.

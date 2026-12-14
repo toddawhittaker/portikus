@@ -209,11 +209,11 @@ function TabTrigger({
 			<Icon name={KIND_ICON[tab.kind]} size="sm" />
 			<span className="pk-tab-label">
 				{tab.label}
-				{tab.ended ? <span className="pk-visually-hidden">(session ended)</span> : null}
+				{tab.ended ? <span className="sr-only">(session ended)</span> : null}
 				{tab.agentState ? (
 					<>
 						{" "}
-						<span className="pk-visually-hidden">
+						<span className="sr-only">
 							({agentStateWords(tab.agentState, tab.unread)})
 						</span>
 					</>
@@ -233,7 +233,7 @@ function TabTrigger({
 					className="pk-tab-dirty"
 					data-testid={tab.testId ? `${tab.testId}-dirty` : undefined}
 				>
-					<span className="pk-visually-hidden">Unsaved changes</span>
+					<span className="sr-only">Unsaved changes</span>
 				</span>
 			) : null}
 			{/* Pointer only: nested buttons are invalid HTML, and the keyboard
@@ -421,11 +421,11 @@ export function Tabs({
 					<IconButton icon="plus" label="New tab" size="sm" aria-haspopup="menu" />
 				)}
 			</div>
-			<span id={hintId} className="pk-visually-hidden">
+			<span id={hintId} className="sr-only">
 				Delete closes the tab. Alt+Shift+Left or Right Arrow moves it. Shift+F10 opens
 				its menu.
 			</span>
-			<span className="pk-visually-hidden" aria-live="polite">
+			<span className="sr-only" aria-live="polite">
 				{announcement}
 			</span>
 		</RadixTabs.Root>

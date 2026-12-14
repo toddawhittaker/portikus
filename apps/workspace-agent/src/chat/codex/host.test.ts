@@ -29,12 +29,8 @@ import {
 	recordingThread,
 	segment,
 } from "./fake-app-server.js";
-import {
-	CodexAgent,
-	CodexChatHost,
-	type PostedState,
-	SIGN_IN_MESSAGE,
-} from "./host.js";
+import { CodexAgent, CodexChatHost, type PostedState } from "./host.js";
+import { SIGN_IN_MESSAGE } from "./turns.js";
 
 /** The recorded first thread of every fixture, which the stand-in also starts. */
 const MAIN = "00000000-0000-7000-8000-000000000002";

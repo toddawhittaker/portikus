@@ -19,7 +19,11 @@ import {
 } from "@portikus/ui";
 import { useSearch } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { SortAnnouncement, useAnnouncedSort } from "../table/announce.js";
+import {
+	TableAnnouncement,
+	useAnnouncedSort,
+	useNewRowsAnnouncement,
+} from "../table/announce.js";
 import { revealFocused } from "../table/revealFocus.js";
 import { SortHeader } from "../table/SortHeader.js";
 import { type SortState, sortText } from "../table/sort.js";
@@ -61,6 +65,8 @@ const ROLE_OPTION: Record<(typeof ROLE_FILTERS)[number], string> = {
 	student: "Student",
 };
 
+const NEW_ACCOUNT = { one: "account", other: "accounts" };
+
 /** One row per account, with its workspace beside it (SPEC.md §20.1). */
 export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 	const [filters, setFilters] = useState<AccountFilters>(NO_FILTERS);
@@ -99,6 +105,14 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 	const [confirming, setConfirming] = useState<BulkConfirm | null>(null);
 
 	const rows = users.data?.users ?? [];
+	// A new filter, sort or page brings other rows; only a refresh of the same view adds new ones,
+	// and only the first page can tell: a later page also gains rows pushed over from the one before.
+	const newRows = useNewRowsAnnouncement(
+		users.isPlaceholderData ? undefined : users.data?.users.map((user) => user.id),
+		JSON.stringify([sent, sort, page]),
+		NEW_ACCOUNT,
+		page === 0,
+	);
 	const total = users.data?.total ?? 0;
 	const pageCount = Math.max(1, Math.ceil(total / ADMIN_USERS_PAGE_SIZE));
 	// An open panel can belong to an account on another page; the full list finds it.
@@ -481,8 +495,9 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 					) : null}
 				</div>
 			</div>
-			<SortAnnouncement text={announcement} testId="admin-sort-announce" />
-			<SortAnnouncement text={pageAnnouncement} testId="admin-page-announce" />
+			<TableAnnouncement text={announcement} testId="admin-sort-announce" />
+			<TableAnnouncement text={pageAnnouncement} testId="admin-page-announce" />
+			<TableAnnouncement text={newRows} testId="admin-new-rows" />
 		</AdminSection>
 	);
 }

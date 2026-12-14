@@ -910,3 +910,47 @@ describe("growth counts, as the host's chat core keeps them (SPEC.md section 10.
 		client.ws.close();
 	});
 });
+
+test("a settings change a test makes fail sends what was taken to every browser and the error to the asker", async () => {
+	const id = "550e8400-e29b-41d4-a716-446655440017";
+	const asker = await attached(id, "claude");
+	const other = await connect(id);
+	await untilAttached(other);
+	const sent = await fetch(
+		`http://127.0.0.1:${agent.port}/__test/chats/${id}/settings-fail`,
+		{
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ message: "settings_not_applied" }),
+		},
+	);
+	expect(sent.status).toBe(204);
+	const before = { asker: asker.frames.length, other: other.frames.length };
+	asker.ws.send(JSON.stringify({ type: "set", model: "sonnet", effort: "low" }));
+	await expect.poll(() => types(asker.frames).at(-1)).toBe("error");
+	await expect.poll(() => types(other.frames).at(-1)).toBe("settings");
+	const taken = {
+		agent: "claude",
+		model: "sonnet",
+		effort: CHAT_START_SETTINGS.effort,
+		mode: CHAT_START_SETTINGS.mode,
+	};
+	expect(first_(parsed(other.frames.slice(before.other)), "settings")).toMatchObject(
+		taken,
+	);
+	const later = parsed(asker.frames.slice(before.asker));
+	expect(first_(later, "settings")).toMatchObject(taken);
+	expect(first_(later, "error").message).toBe("settings_not_applied");
+	expect(types(other.frames.slice(before.other))).not.toContain("error");
+	// Only the next change fails.
+	asker.ws.send(JSON.stringify({ type: "set", effort: "low" }));
+	await expect
+		.poll(() =>
+			parsed(asker.frames)
+				.filter((one) => one.type === "settings")
+				.at(-1),
+		)
+		.toMatchObject({ effort: "low" });
+	asker.ws.close();
+	other.ws.close();
+});

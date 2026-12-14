@@ -130,6 +130,13 @@ export function registerChatTestRoutes(
 		return reply.status(204).send();
 	});
 
+	// Make the chat's next settings change fail at its effort step (body: message).
+	app.post("/__test/chats/:id/settings-fail", async (request, reply) => {
+		const chat = chatOf((request.params as { id: string }).id);
+		chat.settingsFailure = (request.body as { message: string }).message;
+		return reply.status(204).send();
+	});
+
 	// Make the chat's next fresh start fail.
 	app.post("/__test/chats/:id/handoff-fail", async (request, reply) => {
 		failNext((request.params as { id: string }).id);

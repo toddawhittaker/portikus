@@ -250,14 +250,14 @@ test("the start ticks are checked before the signal, not after", async () => {
 	expect(signals).toEqual([]);
 });
 
-test("a zombie counts as exited", async () => {
+test("a zombie counts as exited and is not signalled", async () => {
 	expect(
 		await stopProcess(303, { startTicks: 90, force: false }, fakeOptions()),
 	).toEqual({
 		pid: 303,
 		exited: true,
 	});
-	expect(signals).toEqual([[303, "SIGTERM"]]);
+	expect(signals).toEqual([]);
 });
 
 test("gone: a live process is not gone, a missing one or a reused pid is", async () => {
@@ -325,6 +325,44 @@ test("a process that stays past the grace is not killed on its own", async () =>
 		[302, "SIGTERM"],
 		[302, "SIGKILL"],
 	]);
+});
+
+/**
+ * A process whose PID is reused while the protected set is read, after the
+ * stop path's first check: only the start time read just before the kill
+ * can catch it (SPEC.md §24).
+ */
+async function stopRouteWithReuse(reuse: boolean) {
+	await fakeProcess(310, "server", STUDENT, 310);
+	const routeApp = Fastify();
+	await routeApp.register(processesRoutes, {
+		...fakeOptions(),
+		protectedPids: async () => {
+			if (reuse) await fakeProcess(310, "stranger", STUDENT, 9999);
+			return new Set([TMUX, ATTACH]);
+		},
+	});
+	try {
+		return await routeApp.inject({
+			method: "POST",
+			url: "/processes/310/stop",
+			payload: { startTicks: 310 },
+		});
+	} finally {
+		await routeApp.close();
+	}
+}
+
+test("a stop skips the signal when the start time changed just before the kill", async () => {
+	const response = await stopRouteWithReuse(true);
+	expect(response.json()).toEqual({ pid: 310, exited: true });
+	expect(signals).toEqual([]);
+});
+
+test("a stop sends the signal when the start time still matches just before the kill", async () => {
+	const response = await stopRouteWithReuse(false);
+	expect(response.json()).toEqual({ pid: 310, exited: false });
+	expect(signals).toEqual([[310, "SIGTERM"]]);
 });
 
 test("command lines turn NULs into spaces and are capped", () => {
