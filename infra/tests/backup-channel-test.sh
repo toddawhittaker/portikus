@@ -129,7 +129,7 @@ EOF
 cat >"${work}/bin/fake-backup" <<'EOF'
 #!/usr/bin/env bash
 printf 'backup %s dir=%s\n' "$*" "$PORTIKUS_BACKUP_DIR" >>"$FAKE_DIR/calls.log"
-echo "${PORTIKUS_BACKUP_MIN_AGE_DAYS:-unset} ${PORTIKUS_BACKUP_KEEP_COMPLETE:-unset}" >"$FAKE_DIR/floor"
+echo "${PORTIKUS_BACKUP_MIN_AGE_DAYS:-unset} ${PORTIKUS_BACKUP_KEEP_COMPLETE:-unset} ${PORTIKUS_BACKUP_KEEP:-unset}" >"$FAKE_DIR/floor"
 [ -z "${FAKE_BACKUP_FAILS:-}" ] || { echo "[backup] FAIL: vm said no" >&2; exit 1; }
 mkdir -p "$PORTIKUS_BACKUP_DIR/portikus/$FAKE_BACKUP_STAMP"
 # As backup.sh does, before its rename.
@@ -247,6 +247,7 @@ run_channel() {
     PORTIKUS_BACKUP_KEY="$key" PORTIKUS_BACKUP_CHANNEL_STATE="$state" \
     PORTIKUS_BACKUP_CMD="${work}/bin/fake-backup" PORTIKUS_RESTORE_COPY_CMD="${repo}/infra/host/restore-copy.sh" \
     PORTIKUS_BACKUP_MIN_AGE_DAYS="${MIN_AGE-0}" PORTIKUS_BACKUP_KEEP_COMPLETE="${KEEP-1}" \
+    PORTIKUS_BACKUP_KEEP="${SETS_KEPT-}" \
     bash "$channel" --operator "$(id -un)" --vm-name "$VM_NAME" "$VM_IP" >"${work}/out" 2>&1
 }
 
@@ -291,8 +292,9 @@ r = json.loads(raw)
 assert set(r) == {"request", "status"}
 s = r["status"]
 assert set(s) - {"offsite"} == {"vm", "reportedAt", "nextRunAt", "lastRun", "lastFailure", "running", "keyInstalled", "sets", "dumps", "floor"}, set(s)
-assert set(s["floor"]) == {"keepComplete"}
+assert set(s["floor"]) == {"keepComplete", "keep"}
 assert isinstance(s["floor"]["keepComplete"], int) and 0 <= s["floor"]["keepComplete"] <= 999
+assert isinstance(s["floor"]["keep"], int) and 0 <= s["floor"]["keep"] <= 999
 ts = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?([+-]\d\d:\d\d|Z)")
 assert re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", s["vm"])
 assert ts.fullmatch(s["reportedAt"])
@@ -532,7 +534,7 @@ expect "a backup runs backup.sh as the operator for this VM's name" \
   "grep -qx 'backup --vm-name ${VM_NAME} ${VM_IP} dir=${backups}' '$log' && grep -B1 '^backup ' '$log' | grep -qx \"runuser \$(id -un)\""
 expect "its result names the new set" "[ \"\$(field \"(r['request']['state'], r['request']['stamp'])\")\" = \"('done', '${FAKE_BACKUP_STAMP}')\" ]"
 expect "it becomes the last run" "[ \"\$(field \"r['status']['lastRun']['result']\")\" = success ]"
-expect "the backup gets the host's retention floor, not the VM's" "[ \"\$(cat '${fakes}/floor')\" = '0 1' ]"
+expect "the backup gets the host's retention floor, not the VM's" "[ \"\$(cat '${fakes}/floor')\" = '0 1 14' ]"
 # A compromised VM must not queue backups back to back (ADR 0039).
 : >"$log"
 pull "{\"id\":\"${ID}\",\"kind\":\"backup\",\"args\":{}}"
@@ -612,12 +614,16 @@ expect "a backup is refused while the nightly one runs" "[ \"\$(field \"r['reque
 echo "--- the host's retention floor ---"
 reset
 pull ""
-MIN_AGE=9 KEEP=4 run_channel
-expect "the report carries the unit's floor" "[ \"\$(field \"r['status']['floor']\")\" = \"{'keepComplete': 4}\" ]"
+MIN_AGE=9 KEEP=4 SETS_KEPT=30 run_channel
+expect "the report carries the unit's floor and the sets it keeps" "[ \"\$(field \"r['status']['floor']\")\" = \"{'keepComplete': 4, 'keep': 30}\" ]"
 MIN_AGE='' KEEP='' run_channel
-expect "the reported floor is the defaults when the unit sets none" "[ \"\$(field \"r['status']['floor']\")\" = \"{'keepComplete': 3}\" ]"
-MIN_AGE=abc KEEP=-1 run_channel
-expect "a malformed floor is reported as the defaults the host enforces" "[ \"\$(field \"r['status']['floor']\")\" = \"{'keepComplete': 3}\" ]"
+expect "the reported floor is the defaults when the unit sets none" "[ \"\$(field \"r['status']['floor']\")\" = \"{'keepComplete': 3, 'keep': 14}\" ]"
+MIN_AGE=abc KEEP=-1 SETS_KEPT=1000 run_channel
+expect "a malformed floor is reported as the defaults the host enforces" "[ \"\$(field \"r['status']['floor']\")\" = \"{'keepComplete': 3, 'keep': 14}\" ]"
+reset
+pull "{\"id\":\"${ID}\",\"kind\":\"backup\",\"args\":{}}"
+SETS_KEPT=30 run_channel
+expect "a requested backup keeps the unit's number of sets" "[ \"\$(cut -d' ' -f3 '${fakes}/floor')\" = 30 ]"
 ago() { date -u -d "-$1 days" +%Y%m%dT%H%M%SZ; }
 floor_refused() { refused && field "r['request']['error']" | grep -q '^refused by the host: retention floor ('; }
 del() { pull "{\"id\":\"${ID}\",\"kind\":\"delete_set\",\"args\":{\"stamp\":\"$1\"}}"; }

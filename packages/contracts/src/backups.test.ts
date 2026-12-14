@@ -195,6 +195,9 @@ describe("the report", () => {
 		expect(withFloor({})).toBe(false);
 		expect(withFloor({ keepComplete: 3, minAgeDays: 14 })).toBe(false);
 		expect(withFloor({ keepComplete: 3, extra: 1 })).toBe(false);
+		expect(withFloor({ keepComplete: 3, keep: 30 })).toBe(true);
+		expect(withFloor({ keepComplete: 3, keep: 1000 })).toBe(false);
+		expect(withFloor({ keepComplete: 3, keep: 1.5 })).toBe(false);
 		// An older host sends none.
 		expect(BackupChannelReport.safeParse({ request: null, status }).success).toBe(true);
 	});

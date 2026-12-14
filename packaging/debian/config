@@ -33,7 +33,7 @@ cloudflare_api_token cloudflare_preview_api_token tls_cert tls_key provider entr
 google_admin_email oidc_issuer client_id client_secret oidc_groups_claim ldap_host ldap_schema ldap_ip_allow
 ldap_bind_dn ldap_bind_password ldap_user_base_dn ldap_user_filter
 ldap_group_base_dn ldap_root_ca student_group instructor_group admin_group
-storage storage_confirm storage_size registry_cache_gib workspace_upload_budget tunnel_upload_rate summary"
+storage storage_confirm storage_size registry_cache_gib workspace_upload_budget tunnel_upload_rate backup_keep summary"
 # shellcheck disable=SC2086
 LAST=$(set -- $STEPS; echo $#)
 
@@ -69,6 +69,7 @@ names = {
     "portikus_registry_cache_gib": "registry_cache_gib",
     "portikus_shaping_workspace_upload_mbit": "workspace_upload_budget",
     "portikus_shaping_tunnel_mbit": "tunnel_upload_rate",
+    "portikus_backup_keep": "backup_keep",
 }
 try:
     with open(sys.argv[1]) as f:
@@ -492,6 +493,8 @@ summary() {
 		db_get portikus/tunnel_upload_rate
 		[ -z "$RET" ] || line "Tunnel: sent at $RET Mbit/s"
 	fi
+	db_get portikus/backup_keep
+	line "Backups: the newest $RET complete sets are kept"
 	SUMMARY=$out
 }
 
@@ -762,6 +765,17 @@ check() {
 			return 1
 		fi
 		;;
+	backup_keep)
+		case "$value" in '' | *[!0-9]* | 0*)
+			PROBLEM="Give a whole number of sets from 1 to 999, such as 14."
+			return 1
+			;;
+		esac
+		if [ "${#value}" -gt 3 ]; then
+			PROBLEM="Give a whole number of sets from 1 to 999, such as 14."
+			return 1
+		fi
+		;;
 	workspace_upload_budget | tunnel_upload_rate)
 		# A typo must not shape the uplink to nothing (SPEC.md section 23.6).
 		[ -n "$value" ] || return 0
@@ -784,7 +798,7 @@ check() {
 # and a preseed reach them.
 priority() {
 	case "$1" in
-	preview_suffix | trusted_proxies | tunnel | cloudflare_preview_api_token | workspace_upload_budget | tunnel_upload_rate) echo medium ;;
+	preview_suffix | trusted_proxies | tunnel | cloudflare_preview_api_token | workspace_upload_budget | tunnel_upload_rate | backup_keep) echo medium ;;
 	*) echo high ;;
 	esac
 }
