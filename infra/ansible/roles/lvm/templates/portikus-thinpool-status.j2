@@ -27,19 +27,23 @@ set +e
 (
   set -eu
   pool={{ (lvm_vg_name | replace('-', '--')) ~ '-' ~ (lvm_thinpool_name | replace('-', '--')) }}
+  # The thin-pool target sits in a -tpool layer only while the pool holds
+  # thin volumes; a pool with none, as on a fresh install, is the target itself.
+  tpool="${pool}-tpool"
+  dmsetup info "$tpool" >/dev/null 2>&1 || tpool="$pool"
   vout=/run/portikus-thin-volumes.json
   vtmp=$(mktemp /run/portikus-thin-volumes.json.XXXXXX)
   # The traps release our metadata snapshot, also when the unit's start
   # timeout sends SIGTERM; releasing one not held does nothing.
-  trap 'dmsetup message "${pool}-tpool" 0 release_metadata_snap 2>/dev/null || true; rm -f "$vtmp"' EXIT
+  trap 'dmsetup message "$tpool" 0 release_metadata_snap 2>/dev/null || true; rm -f "$vtmp"' EXIT
   trap 'exit 143' INT TERM
   # Names first, so the snapshot is held only while thin_ls reads it.
   names=$(LC_ALL=C lvs --noheadings -o lv_name,thin_id \
     --select 'pool_lv={{ lvm_thinpool_name }}' {{ lvm_vg_name }})
   # Only one metadata snapshot can exist, and one a killed run left would
   # make the reserve fail forever, so it is released first.
-  dmsetup message "${pool}-tpool" 0 release_metadata_snap 2>/dev/null || true
-  dmsetup message "${pool}-tpool" 0 reserve_metadata_snap
+  dmsetup message "$tpool" 0 release_metadata_snap 2>/dev/null || true
+  dmsetup message "$tpool" 0 reserve_metadata_snap
   mapped=$(thin_ls --metadata-snap --no-headers -o DEV,MAPPED_BYTES "/dev/mapper/${pool}_tmeta")
   # Both listings are "<key> <number>" lines; a thin id with no LV (one being
   # created or removed) and an LV with no mapping are left out.
