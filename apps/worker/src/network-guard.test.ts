@@ -1,7 +1,7 @@
 import { type InstanceUsage, THROTTLE_LIFTED_TITLE } from "@portikus/contracts";
 import { hasTestDb, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
-import { sql } from "kysely";
+import { type KyselyPlugin, sql } from "kysely";
 import { beforeEach, expect, test } from "vitest";
 import { FakeControllerClient } from "./fake-controller.js";
 import { createGuard } from "./guard.js";
@@ -95,12 +95,14 @@ function harness(opts: {
 	let minute = 0;
 	let rx = 0;
 	let tx = 0;
+	let boot = 1000;
+	let bootMinute = 0;
 	const up = opts.up ?? (() => 0);
 	const down = opts.down ?? (() => 0);
 	const usage = (): InstanceUsage => ({
 		name: opts.instance,
-		cpuUsageNs: minute * 1e9,
-		bootMarker: 1000,
+		cpuUsageNs: (minute - bootMinute) * 1e9,
+		bootMarker: boot,
 		cpuLimit: 2,
 		memoryBytes: 1,
 		memoryLimitBytes: 100,
@@ -133,6 +135,16 @@ function harness(opts: {
 				await tick();
 			}
 		},
+		/** One minute that ends in a reboot from inside: the counters start again from it. */
+		async rebootStep() {
+			rx = perMinute(down(minute));
+			tx = perMinute(up(minute));
+			minute++;
+			boot++;
+			bootMinute = minute;
+			controller.usageResult = [usage()];
+			await tick();
+		},
 	};
 }
 
@@ -152,7 +164,7 @@ test.skipIf(skip)(
 		expect(await throttleOf(ws.id)).toEqual({
 			at: h.at(15).toISOString(),
 			windowMinutes: 15,
-			up: { averageMbit: 8, thresholdMbit: 5, rateMbit: 2 },
+			up: { at: h.at(15).toISOString(), averageMbit: 8, thresholdMbit: 5, rateMbit: 2 },
 			down: null,
 		});
 		expect(await audits(ws.id)).toEqual([
@@ -161,7 +173,12 @@ test.skipIf(skip)(
 				action: "workspace.network_throttled",
 				metadata: {
 					windowMinutes: 15,
-					up: { averageMbit: 8, thresholdMbit: 5, rateMbit: 2 },
+					up: {
+						at: h.at(15).toISOString(),
+						averageMbit: 8,
+						thresholdMbit: 5,
+						rateMbit: 2,
+					},
 					down: null,
 				},
 			},
@@ -189,6 +206,7 @@ test.skipIf(skip)("a heavy download throttles only the download", async () => {
 	const throttle = await throttleOf(ws.id);
 	expect(throttle?.up).toBeNull();
 	expect(throttle?.down).toEqual({
+		at: expect.any(String),
 		averageMbit: 150,
 		thresholdMbit: 100,
 		rateMbit: 10,
@@ -240,7 +258,7 @@ test.skipIf(skip)(
 		expect(lifted).toEqual({
 			actor: "worker",
 			action: "workspace.network_throttle_lifted",
-			metadata: expect.objectContaining({ reason: "idle", downMbit: 0 }),
+			metadata: expect.objectContaining({ reason: "idle", directions: ["up"] }),
 		});
 		expect((await notices(ws.owner)).map((n) => n.title)).toContain(
 			THROTTLE_LIFTED_TITLE,
@@ -323,5 +341,172 @@ test.skipIf(skip)(
 		expect(await throttleOf(ws.id)).toBeNull();
 		await sync();
 		expect(lastSet()).toMatchObject({ networkUpMbit: 4, networkDownMbit: 200 });
+	},
+);
+
+// SPEC.md section 19.4, as the CPU guard: a reboot from inside must not hide use from the window.
+test.skipIf(skip)(
+	"rebooting every 14 minutes while uploading still trips",
+	async () => {
+		const ws = await insertWorkspace();
+		const h = harness({ instance: ws.instance, up: () => 8 });
+		await h.tick();
+		for (let i = 0; i < 3 && (await throttleOf(ws.id)) === null; i++) {
+			await h.steps(13);
+			await h.rebootStep();
+		}
+		expect(await throttleOf(ws.id)).toMatchObject({
+			up: { averageMbit: 8, thresholdMbit: 5, rateMbit: 2 },
+		});
+	},
+);
+
+test.skipIf(skip)(
+	"a reboot inside the window is no short window once a full window is sampled",
+	async () => {
+		const ws = await insertWorkspace();
+		const h = harness({ instance: ws.instance, up: () => 8 });
+		await h.tick();
+		await h.steps(10);
+		await h.rebootStep();
+		await h.steps(3);
+		// Fourteen minutes since the first sample: still short.
+		expect(await throttleOf(ws.id)).toBeNull();
+		await h.steps(1);
+		expect(await throttleOf(ws.id)).not.toBeNull();
+	},
+);
+
+// SPEC.md section 19.4: each direction is judged on its own, even while the other is slowed.
+test.skipIf(skip)(
+	"a heavy download trips the download while the upload is already slowed",
+	async () => {
+		const ws = await insertWorkspace();
+		const h = harness({
+			instance: ws.instance,
+			up: () => 8,
+			down: (m) => (m < 20 ? 0 : 150),
+		});
+		await h.tick();
+		await h.steps(15);
+		expect((await throttleOf(ws.id))?.down).toBeNull();
+		await h.steps(20);
+		const throttle = await throttleOf(ws.id);
+		expect(throttle?.at).toBe(h.at(15).toISOString());
+		expect(throttle?.up?.at).toBe(h.at(15).toISOString());
+		expect(throttle?.down).toMatchObject({ thresholdMbit: 100, rateMbit: 10 });
+		expect(Date.parse(throttle?.down?.at ?? "")).toBeGreaterThan(h.at(15).getTime());
+		const trips = (await audits(ws.id)).filter(
+			(a) => a.action === "workspace.network_throttled",
+		);
+		expect(
+			trips.map((a) => [a.metadata?.up !== null, a.metadata?.down !== null]),
+		).toEqual([
+			[true, false],
+			[false, true],
+		]);
+		expect(await notices(ws.owner)).toHaveLength(2);
+	},
+);
+
+test.skipIf(skip)("each direction lifts on its own", async () => {
+	const ws = await insertWorkspace();
+	const h = harness({
+		instance: ws.instance,
+		up: (m) => (m < 15 ? 8 : 0),
+		// Still above half the 10 Mbit/s rate until minute 40, then quiet.
+		down: (m) => (m < 15 ? 150 : m < 40 ? 8 : 0),
+	});
+	await h.tick();
+	await h.steps(15);
+	expect(await throttleOf(ws.id)).toMatchObject({ up: {}, down: {} });
+
+	await h.steps(15);
+	const partly = await throttleOf(ws.id);
+	expect(partly?.up).toBeNull();
+	expect(partly?.down).not.toBeNull();
+	expect(partly?.at).toBe(h.at(15).toISOString());
+
+	await h.steps(25);
+	expect(await throttleOf(ws.id)).toBeNull();
+	const lifts = (await audits(ws.id)).filter(
+		(a) => a.action === "workspace.network_throttle_lifted",
+	);
+	expect(lifts.map((a) => a.metadata?.directions)).toEqual([["up"], ["down"]]);
+	const titles = (await notices(ws.owner)).map((n) => n.title);
+	expect(titles).toContain(THROTTLE_LIFTED_TITLE);
+	expect(titles).toContain("Part of your workspace's network is back to full speed");
+});
+
+// An unreadable throttle is treated as none and logged once, not on every tick.
+test.skipIf(skip)(
+	"an unreadable throttle is logged once and the guard carries on",
+	async () => {
+		const ws = await insertWorkspace();
+		await tdb.db
+			.updateTable("workspaces")
+			.set({ network_throttle: JSON.stringify({ at: "never", up: "fast" }) })
+			.where("id", "=", ws.id)
+			.execute();
+		const controller = new FakeControllerClient();
+		const { logger, lines } = collectingLogger();
+		let minute = 0;
+		const tick = createGuard({
+			db: tdb.db,
+			controller,
+			logger,
+			now: () => new Date(T0 + minute * 60_000),
+		});
+		for (; minute < 3; minute++) {
+			controller.usageResult = [
+				{
+					name: ws.instance,
+					cpuUsageNs: minute * 1e9,
+					bootMarker: 1000,
+					cpuLimit: 2,
+					memoryBytes: 1,
+					memoryLimitBytes: 100,
+					cpuAllowance: null,
+					rxBytes: 0,
+					txBytes: 0,
+				},
+			];
+			await tick();
+		}
+		expect(await sampleCount(ws.id)).toBe(3);
+		const logged = lines.filter((l) => l.errorCode === "NETWORK_THROTTLE_INVALID");
+		expect(logged).toEqual([expect.objectContaining({ workspaceId: ws.id })]);
+		expect(JSON.stringify(logged)).not.toContain("fast");
+	},
+);
+
+// SPEC.md section 24.11: the cleared throttle and its audit row commit together.
+test.skipIf(skip)(
+	"a stop whose audit cannot be written keeps the throttle",
+	async () => {
+		const ws = await insertWorkspace();
+		const h = harness({ instance: ws.instance, up: () => 8 });
+		await h.tick();
+		await h.steps(15);
+		const failAudits: KyselyPlugin = {
+			transformQuery: (args) => {
+				const node = args.node as {
+					kind: string;
+					into?: { table?: { identifier?: { name?: string } } };
+				};
+				if (
+					node.kind === "InsertQueryNode" &&
+					node.into?.table?.identifier?.name === "audit_events"
+				) {
+					throw new Error("audit insert failed");
+				}
+				return args.node;
+			},
+			transformResult: async (args) => args.result,
+		};
+		await expect(
+			clearGuardAtStop(tdb.db.withPlugin(failAudits), ws.id),
+		).rejects.toThrow("audit insert failed");
+		expect(await throttleOf(ws.id)).not.toBeNull();
 	},
 );

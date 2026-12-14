@@ -7,6 +7,7 @@ import {
 	type InstanceUsage,
 	idleLift,
 	latestRun,
+	newRunBetween,
 	SAMPLE_RETENTION_MINUTES,
 	THROTTLE_LIFTED_TITLE,
 	type ThrottleHoldPlatform,
@@ -23,8 +24,13 @@ import { errorMessage, type Logger } from "@portikus/observability";
 import { type Kysely, sql } from "kysely";
 import { type ControllerClient, controllerErrorCode } from "./controller-client.js";
 import { startLoop } from "./loop.js";
-import { judgeNetwork, NETWORK_GUARD_COLUMNS, usageSampleOf } from "./network-guard.js";
+import {
+	createThrottleReader,
+	judgeNetwork,
+	NETWORK_GUARD_COLUMNS,
+} from "./network-guard.js";
 import { createRetryGate } from "./retry-gate.js";
+import { usageSampleOf } from "./usage-sum.js";
 
 /** How long one usage listing may take before the tick gives up. */
 const USAGE_BUDGET_MS = 20_000;
@@ -37,16 +43,6 @@ export interface GuardOptions {
 }
 
 type Throttle = NonNullable<Database["workspaces"]["cpu_throttle"]["__select__"]>;
-
-/**
- * Whether the instance rebooted between two samples: the restart rule
- * latestRun applies (a new boot, or a counter going down), without its gap
- * test. A gap where the worker took no samples is no reboot; the counters
- * run on, so the CPU sum must not count the later one in full.
- */
-function rebootedBetween(prev: UsageSample, cur: UsageSample): boolean {
-	return latestRun([{ ...prev, observedAt: cur.observedAt }, cur]).length === 1;
-}
 
 /** The mean of each sample's memory use as a percentage of its limit. */
 function averageMemoryPercent(
@@ -76,6 +72,7 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 	const now = options.now ?? (() => new Date());
 	// No rest: a failed allowance write is tried again on the next tick, and audited once.
 	const gate = createRetryGate<string | null>({ now });
+	const readThrottle = createThrottleReader(logger);
 
 	return async function tick(): Promise<void> {
 		try {
@@ -168,7 +165,14 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 			else if (!throttle)
 				throttle = await judgeCpu(row.id, inst, effective, settings, at);
 			if (!row.memory_flag) await judgeMemory(row.id, effective, at);
-			await judgeNetwork(db, logger, row, settings, at);
+			const networkThrottle = readThrottle(row.id, row.network_throttle);
+			await judgeNetwork(
+				db,
+				logger,
+				{ id: row.id, network_throttle: networkThrottle },
+				settings,
+				at,
+			);
 		}
 		await syncAllowance(row.id, inst, throttle?.allowance ?? null);
 	}
@@ -239,7 +243,7 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 			const cur = samples[i];
 			if (!prev || !cur) continue;
 			const after = BigInt(cur.cpu_usage_ns);
-			if (rebootedBetween(usageSampleOf(prev), usageSampleOf(cur))) {
+			if (newRunBetween(usageSampleOf(prev), usageSampleOf(cur))) {
 				const gapMs = cur.observed_at.getTime() - prev.observed_at.getTime();
 				const tailMs = Math.min(Math.max(gapMs, 0), GUARD_SAMPLE_SECONDS * 1000);
 				usedNs += after + BigInt(tailMs) * 1_000_000n * BigInt(cur.cpu_limit);
@@ -313,7 +317,7 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 	 * above the threshold; returns the new row. Usage is remembered across
 	 * restarts: the CPU time between consecutive
 	 * samples is summed and stopped time counts as no use. Across a restart
-	 * (see rebootedBetween) the later counter counts in full, plus the time
+	 * (see newRunBetween) the later counter counts in full, plus the time
 	 * before the restart, up to one sample interval, as full use: a reboot
 	 * from inside the workspace must not hide what ran before it (security
 	 * review, SPEC.md 19.4). The first judgement waits until the

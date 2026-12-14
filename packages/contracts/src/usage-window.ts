@@ -48,13 +48,20 @@ function counterDropped(prev: bigint | null, cur: bigint | null): boolean {
 	return prev !== null && cur !== null && cur < prev;
 }
 
-/** Whether a new run began between two consecutive samples. */
-function newRunBetween(prev: UsageSample, cur: UsageSample): boolean {
+/**
+ * Whether the instance restarted between two consecutive samples: a new boot
+ * or the CPU counter going down (restartedBetween), or a byte counter going
+ * down, as they reset at boot. A gap with no samples is not a restart here:
+ * the counters run on across it. The guard and the Health tab use this rule.
+ */
+export function newRunBetween(
+	prev: Pick<UsageSample, "bootMarker" | "cpuUsageNs" | "rxBytes" | "txBytes">,
+	cur: Pick<UsageSample, "bootMarker" | "cpuUsageNs" | "rxBytes" | "txBytes">,
+): boolean {
 	return (
 		restartedBetween(prev, cur) ||
 		counterDropped(prev.rxBytes, cur.rxBytes) ||
-		counterDropped(prev.txBytes, cur.txBytes) ||
-		cur.observedAt.getTime() - prev.observedAt.getTime() > RUN_GAP_MS
+		counterDropped(prev.txBytes, cur.txBytes)
 	);
 }
 
@@ -68,7 +75,9 @@ export function latestRun<T extends UsageSample>(samples: readonly T[]): T[] {
 	for (let i = 1; i < samples.length; i++) {
 		const prev = samples[i - 1];
 		const cur = samples[i];
-		if (prev && cur && newRunBetween(prev, cur)) runStart = i;
+		const gap =
+			prev && cur && cur.observedAt.getTime() - prev.observedAt.getTime() > RUN_GAP_MS;
+		if (prev && cur && (newRunBetween(prev, cur) || gap)) runStart = i;
 	}
 	return samples.slice(runStart);
 }
