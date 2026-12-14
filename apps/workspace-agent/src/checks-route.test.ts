@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_CHECK_OUTPUT_BYTES } from "@portikus/contracts";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { HIGH_WATER_BYTES, LOW_WATER_BYTES } from "./backpressure.js";
 import { CheckRunner, MAX_CHECKS_FILE_BYTES, readChecksFile } from "./checks-route.js";
 import { buildServer } from "./server.js";
@@ -53,13 +53,23 @@ function call(method: string, url: string) {
 	});
 }
 
+// Each test gets its own server, so a run one test starts (or leaves
+// running) is never in the next test's list of runs.
 beforeAll(async () => {
 	homeDir = await mkdtemp(join(tmpdir(), "pk-checks-"));
-	const tokenPath = join(homeDir, "token");
-	await writeFile(tokenPath, TOKEN);
+	await writeFile(join(homeDir, "token"), TOKEN);
+});
+
+afterAll(async () => {
+	await rm(homeDir, { recursive: true, force: true });
+});
+
+beforeEach(async () => {
+	await rm(join(homeDir, "projects"), { recursive: true, force: true });
+	await mkdir(join(homeDir, "projects", SLUG), { recursive: true });
 	app = buildServer({
 		tmuxSocketName: "portikus-test",
-		tokenPath,
+		tokenPath: join(homeDir, "token"),
 		homeDir,
 		checkMaxProcesses: (await userTaskCount()) + 2000,
 	});
@@ -68,14 +78,8 @@ beforeAll(async () => {
 	expect(port).toBeGreaterThan(0);
 });
 
-afterAll(async () => {
+afterEach(async () => {
 	await app.close();
-	await rm(homeDir, { recursive: true, force: true });
-});
-
-beforeEach(async () => {
-	await rm(join(homeDir, "projects"), { recursive: true, force: true });
-	await mkdir(join(homeDir, "projects", SLUG), { recursive: true });
 });
 
 test("a project with no checks file has no checks and no error", async () => {

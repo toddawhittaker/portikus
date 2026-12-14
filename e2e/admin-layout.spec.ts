@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { type Box, boxOf, frameLayout, ONE_ROW_WIDTH } from "./admin-frame";
 import {
@@ -473,13 +474,27 @@ test.describe("admin layout", () => {
 	test("only the framed content scrolls: the header, the rail and the frame stay put", async ({
 		page,
 	}) => {
+		// The test's own audit rows make the page taller than the window; a fresh
+		// database may hold no other events yet.
+		const workspaceId = randomUUID();
+		await query(
+			`insert into audit_events (actor, target, action, result, metadata)
+			 select 'system', $1, 'workspace.stop_requested', 'success', jsonb_build_object('n', n)
+			 from generate_series(1, 30) as n`,
+			[workspaceId],
+		);
 		await page.setViewportSize({ width: 1280, height: 600 });
 		await loginAs(page, "carol");
-		await page.goto("/admin/audit");
+		await page.goto(`/admin/audit?workspace=${workspaceId}`);
 		const main = page.getByTestId("page-admin");
 		await expect(main.getByRole("heading", { level: 2, name: "Audit" })).toBeVisible({
 			timeout: 15_000,
 		});
+		await expect(
+			main
+				.getByRole("table", { name: /Audit events, newest first/ })
+				.locator("tbody tr"),
+		).toHaveCount(30);
 		const before = await frameLayout(page);
 		const scrolled = await main.evaluate((el) => {
 			el.scrollTop = 400;
