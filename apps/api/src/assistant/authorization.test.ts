@@ -1,17 +1,12 @@
 import type { AddressInfo } from "node:net";
-import {
-	type CookieJar,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
-import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
+import type { CookieJar } from "@portikus/auth/testing";
+import { dbDescribe, hasTestDb } from "@portikus/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
 import WebSocket from "ws";
 import { OPERATIONS, operationByKey } from "../catalog/index.js";
 import { runOperation } from "../catalog/run.js";
 import { ROUTE_POLICY, splitKey } from "../route-policy.js";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import { prepareMatrix, type WithWorld } from "../testing/matrix-fixture.js";
 import { PAYLOADS, QUERIES } from "../testing/matrix-samples.js";
 import {
@@ -24,7 +19,7 @@ import {
 	parityChange,
 	pathValues,
 } from "../testing/parity-world.js";
-import { MATRIX_MOCK_USERS, PUBLIC_URL } from "../testing/test-support.js";
+import { MATRIX_MOCK_USERS, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 import { assistantTools, systemPrompt } from "./tools.js";
 
 /**
@@ -42,25 +37,13 @@ const PUBLIC_ORIGIN = new URL(PUBLIC_URL).origin;
 const TIMEOUT = 60_000;
 
 let withWorld: WithWorld<ParityWorld>;
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
+const api = useApiWorld({ users: MATRIX_MOCK_USERS, agent: AGENT_TOKEN, reset: false });
 
 beforeAll(async () => {
 	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ users: MATRIX_MOCK_USERS });
-	agent = await startFakeAgent(AGENT_TOKEN);
-	withWorld = await prepareMatrix(testDb, mock.issuer, agent, (app) =>
-		buildParityWorld(app, testDb.db, AGENT_TOKEN),
+	withWorld = await prepareMatrix(api.testDb, api.mock.issuer, api.agent, (app) =>
+		buildParityWorld(app, api.db, AGENT_TOKEN),
 	);
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-	await mock.close();
-	await agent.close();
 });
 
 type Channel = "http" | "assistant";
@@ -110,7 +93,7 @@ async function ask(
 		if (!sessionToken) throw new Error(`${holder.name} has no session`);
 		const result = await runOperation(
 			app,
-			testDb.db,
+			api.db,
 			{ kind: "assistant", sessionToken, ip: "127.0.0.1" },
 			operation.name,
 			{
