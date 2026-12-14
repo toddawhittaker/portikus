@@ -1,5 +1,6 @@
 import * as crypto from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
+import { workspaceInstanceName } from "../packages/contracts/dist/workspace-names.js";
 import { DEX_ACCOUNT_ISSUER, loginAs, openAdmin, query, toast } from "./helpers";
 
 /**
@@ -28,7 +29,7 @@ async function insertStudent(name: string, state: string | null): Promise<string
 				workspace,
 				row.id,
 				`ws-${workspace.slice(0, 8)}`,
-				`ws-${workspace.replace(/-/g, "").slice(0, 24)}`,
+				workspaceInstanceName(workspace),
 				state,
 			],
 		);

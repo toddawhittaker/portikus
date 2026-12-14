@@ -9,6 +9,7 @@ import { copyFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BrowserContext, expect, type Page } from "@playwright/test";
+import { workspaceInstanceName } from "../../packages/contracts/dist/workspace-names.js";
 import {
 	addSession,
 	createProject,
@@ -192,7 +193,7 @@ export async function person(
 			workspaceId,
 			user.id,
 			label,
-			`ws-${workspaceId.replace(/-/g, "").slice(0, 24)}`,
+			workspaceInstanceName(workspaceId),
 			options.state ?? "running",
 			`${FAKE_AGENT_TOKEN}:${workspaceId}`,
 			// A stopped workspace is meant to stay stopped; otherwise it reads as starting.

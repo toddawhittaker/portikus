@@ -1,5 +1,6 @@
 import * as crypto from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
+import { workspaceInstanceName } from "../packages/contracts/dist/workspace-names.js";
 import {
 	createStudent,
 	DEX_ACCOUNT_ISSUER,
@@ -715,7 +716,7 @@ test.describe("the Users table layout", () => {
 					workspace,
 					id,
 					`ws-${workspace.slice(0, 8)}`,
-					`ws-${workspace.replace(/-/g, "").slice(0, 24)}`,
+					workspaceInstanceName(workspace),
 				],
 			);
 		}
