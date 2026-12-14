@@ -158,9 +158,16 @@ ui_done() {
 # Welcome, then the web address and the suggested administrator email.
 # At medium priority the upload budget follows the Docker cache; the tunnel
 # rate only behind a tunnel, which no screen run here answers Yes.
+# ui_shaping_screens [reconfigure] [tunnel] -- leave the upload budget blank,
+# and the tunnel's rate too when the tunnel is on.  They are medium-priority
+# questions, which dpkg-reconfigure also shows.
 ui_shaping_screens() {
-	[ "$UI_PRIORITY" = medium ] || return 0
+	local flags=" $* "
+	[ "$UI_PRIORITY" = medium ] || [[ "$flags" == *" reconfigure "* ]] || return 0
 	wait_for "Upload budget all workspaces share"
+	keys Enter
+	[[ "$flags" == *" tunnel "* ]] || return 0
+	wait_for "Upload rate for the tunnel"
 	keys Enter
 }
 ui_first_screens() {
@@ -1167,7 +1174,7 @@ EOF
 	keys Enter
 	wait_for "Size of the Docker image cache"
 	keys Enter
-	ui_shaping_screens
+	ui_shaping_screens reconfigure
 	wait_for "Save these answers and start setup?"
 	keys Enter
 	ui_done
@@ -1222,7 +1229,7 @@ ui-preview)
 	keys Enter
 	wait_for "Size of the Docker image cache"
 	keys Enter
-	ui_shaping_screens
+	ui_shaping_screens tunnel
 	wait_for "Save these answers and start setup?"
 	screen | grep -qF "Student previews: under kitestringlabs.dev" || fail "the summary does not show the preview domain"
 	screen | grep -qF "Cloudflare Tunnel: HTTPS from the trusted addresses only" || fail "the summary does not show the tunnel"
