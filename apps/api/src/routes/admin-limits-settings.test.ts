@@ -262,3 +262,32 @@ dbTest("a student cannot change the network guard or site limits", async () => {
 	expect((await put(jar, { workspaceCpu: 1 })).statusCode).toBe(403);
 	expect((await put(jar, { networkGuardEnabled: false })).statusCode).toBe(403);
 });
+
+// SPEC.md section 19.4: a workspace with no stored sizes shows the site's in the Users list.
+dbTest(
+	"the Users list shows the site's sizes for a workspace with none stored",
+	async () => {
+		await seedSettings();
+		const alice = await jarFor("alice");
+		await world.app.inject({
+			method: "POST",
+			url: "/workspaces",
+			headers: csrfHeaders(alice, PUBLIC_URL),
+		});
+		await world.db.updateTable("workspaces").set({ quota_config: null }).execute();
+		await world.db
+			.updateTable("settings")
+			.set({ workspace_home_gib: 40, workspace_docker_gib: 30 })
+			.execute();
+		const carol = await jarFor("carol");
+		const res = await world.app.inject({
+			method: "GET",
+			url: "/admin/users",
+			headers: { cookie: carol.cookieHeader() },
+		});
+		const row = res
+			.json()
+			.users.find((u: { displayName: string }) => u.displayName === "Alice Student");
+		expect(row?.workspace?.quotaConfig).toEqual({ homeGiB: 40, dockerGiB: 30 });
+	},
+);

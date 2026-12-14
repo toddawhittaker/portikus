@@ -243,6 +243,24 @@ dbTest(
 	},
 );
 
+// A throttle the worker cannot read must not hold back every other limit (SPEC.md 19.4).
+dbTest(
+	"an unreadable network throttle is logged and the limits apply without it",
+	async () => {
+		const ws = await insertWorkspace({
+			config: { cpu: 1 },
+			applied: null,
+			throttle: { at: "not a time", up: "fast" },
+		});
+		const { tick, sets, lines } = build();
+		await tick();
+		expect(sets().map((c) => c.args)).toEqual([[ws.instance, site({ cpu: 1 })]]);
+		const logged = lines.find((l) => l.errorCode === "NETWORK_THROTTLE_INVALID");
+		expect(logged).toMatchObject({ workspaceId: ws.id });
+		expect(JSON.stringify(logged)).not.toContain("fast");
+	},
+);
+
 dbTest("a stopped workspace gets its limits too", async () => {
 	const ws = await insertWorkspace({
 		config: { processes: 1000 },
