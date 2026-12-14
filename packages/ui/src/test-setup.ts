@@ -11,8 +11,8 @@ import { afterEach } from "vitest";
 // own automatic cleanup. Unmount between tests so queries see one render at a time.
 afterEach(cleanup);
 
-// Browser storage outlives a test within a worker, so one test's remembered
-// choice would otherwise be read by the next test file.
+// Browser storage outlives a test within its file, so one test's remembered
+// choice would otherwise be read by the next test.
 afterEach(() => {
 	localStorage.clear();
 	sessionStorage.clear();
