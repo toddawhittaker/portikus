@@ -8,6 +8,8 @@ use=$(LC_ALL=C lvs --noheadings --nosuffix --separator , \
   -o data_percent,metadata_percent {{ lvm_vg_name }}/{{ lvm_thinpool_name }} | tr -d ' ')
 tmp=$(mktemp /run/portikus-thinpool.json.XXXXXX)
 trap 'rm -f "$tmp"' EXIT
+# dash runs no EXIT trap when a signal kills it, so exit on one.
+trap 'exit 143' INT TERM
 # --argjson only refuses text that is not JSON; the controller checks for numbers.
 jq -n --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --argjson data "${use%%,*}" --argjson meta "${use#*,}" \
@@ -27,14 +29,18 @@ set +e
   pool={{ (lvm_vg_name | replace('-', '--')) ~ '-' ~ (lvm_thinpool_name | replace('-', '--')) }}
   vout=/run/portikus-thin-volumes.json
   vtmp=$(mktemp /run/portikus-thin-volumes.json.XXXXXX)
-  # Only one metadata snapshot can exist; one a killed run left would make
-  # the reserve fail forever, so it goes first, and the trap releases ours.
-  dmsetup message "${pool}-tpool" 0 release_metadata_snap 2>/dev/null || true
+  # The traps release our metadata snapshot, also when the unit's start
+  # timeout sends SIGTERM; releasing one not held does nothing.
   trap 'dmsetup message "${pool}-tpool" 0 release_metadata_snap 2>/dev/null || true; rm -f "$vtmp"' EXIT
-  dmsetup message "${pool}-tpool" 0 reserve_metadata_snap
-  mapped=$(thin_ls --metadata-snap --no-headers -o DEV,MAPPED_BYTES "/dev/mapper/${pool}_tmeta")
+  trap 'exit 143' INT TERM
+  # Names first, so the snapshot is held only while thin_ls reads it.
   names=$(LC_ALL=C lvs --noheadings -o lv_name,thin_id \
     --select 'pool_lv={{ lvm_thinpool_name }}' {{ lvm_vg_name }})
+  # Only one metadata snapshot can exist, and one a killed run left would
+  # make the reserve fail forever, so it is released first.
+  dmsetup message "${pool}-tpool" 0 release_metadata_snap 2>/dev/null || true
+  dmsetup message "${pool}-tpool" 0 reserve_metadata_snap
+  mapped=$(thin_ls --metadata-snap --no-headers -o DEV,MAPPED_BYTES "/dev/mapper/${pool}_tmeta")
   # Both listings are "<key> <number>" lines; a thin id with no LV (one being
   # created or removed) and an LV with no mapping are left out.
   jq -n --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg mapped "$mapped" --arg names "$names" '
@@ -49,6 +55,6 @@ set +e
 volumes=$?
 set -e
 if [ "$volumes" -ne 0 ]; then
-  echo "portikus-thinpool-status: thin volume use not written (exit ${volumes}); pool use was" >&2
+  echo "portikus-thinpool-status: thin volume use not written (exit ${volumes}); pool use was written" >&2
   exit "$volumes"
 fi
