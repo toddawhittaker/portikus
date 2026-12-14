@@ -1,15 +1,16 @@
 import type { UsageWindowMinutes } from "@portikus/contracts";
+import { NO_FILTERS } from "./filters.js";
 import { isWindowMinutes } from "./usageText.js";
 
 export const USAGE_WINDOW_STORAGE_KEY = "portikus.admin.usersUsageWindow";
 
-/** The remembered usage window, or 5 minutes; storage may be missing or refuse. */
+/** The remembered usage window, or the default; storage may be missing or refuse. */
 export function readStoredUsageWindow(): UsageWindowMinutes {
 	try {
 		const stored = localStorage.getItem(USAGE_WINDOW_STORAGE_KEY);
-		return stored !== null && isWindowMinutes(stored) ? stored : "5";
+		return stored !== null && isWindowMinutes(stored) ? stored : NO_FILTERS.window;
 	} catch {
-		return "5";
+		return NO_FILTERS.window;
 	}
 }
 
