@@ -1,5 +1,6 @@
 import * as crypto from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { workspaceInstanceName } from "../packages/contracts/dist/workspace-names.js";
 import {
 	DEX_ACCOUNT_ISSUER,
 	FAKE_AGENT_TOKEN,
@@ -94,7 +95,7 @@ async function insertWorkspace(userId: string, state: string): Promise<string> {
 			id,
 			userId,
 			`ws-${short.slice(0, 8)}`,
-			`ws-${short.slice(0, 24)}`,
+			workspaceInstanceName(id),
 			state,
 			`${FAKE_AGENT_TOKEN}:${id}`,
 		],

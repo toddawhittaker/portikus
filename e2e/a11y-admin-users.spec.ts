@@ -4,8 +4,10 @@
  * selection, the detail panel beside the table at 1024 px, and the bulk
  * Enable confirmation, in the light and dark themes.
  */
+
 import * as crypto from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { workspaceInstanceName } from "../packages/contracts/dist/workspace-names.js";
 import {
 	DEX_ACCOUNT_ISSUER,
 	expectNoViolations,
@@ -49,7 +51,7 @@ for (const scheme of ["light", "dark"] as const) {
 				workspace,
 				active,
 				`ws-${workspace.slice(0, 8)}`,
-				`ws-${workspace.replace(/-/g, "").slice(0, 24)}`,
+				workspaceInstanceName(workspace),
 			],
 		);
 		// Every tag the table can draw, on one row.
