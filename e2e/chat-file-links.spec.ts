@@ -133,9 +133,12 @@ for (const colorScheme of ["light", "dark"] as const) {
 		await expect(note).toBeFocused();
 		await page.keyboard.press("Enter");
 		const editor = page.getByTestId("editor-notes.md");
-		await expect(editor).toBeVisible({ timeout: 15_000 });
-		// Opened at the line the reply named.
-		await expect(editor.locator(".active-line-number")).toHaveText("2");
+		await expect(editor).toBeVisible();
+		// Opened at the line the reply named. The tab shows at once; Monaco is
+		// what takes the time to load.
+		await expect(editor.locator(".active-line-number")).toHaveText("2", {
+			timeout: 15_000,
+		});
 
 		await workTabs(page).getByRole("tab", { name: "Claude Code (GUI)" }).click();
 		await reply.getByRole("button", { name: `Open ${ROOT}/index.html` }).press("Space");

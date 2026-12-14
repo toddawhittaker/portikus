@@ -9,7 +9,7 @@ import { makeChatTab, scriptedChat } from "./chat-helpers";
 import { expectEvenRing } from "./focus-ring-helpers";
 import { expectNoViolations, terminalIds } from "./helpers";
 import { FAKE_AGENT_URL } from "./ports";
-import { splitPane } from "./split-helpers";
+import { splitChatPane } from "./split-helpers";
 
 /**
  * A subagent's own conversation in the Claude Code (GUI) chat (SPEC.md §8.2,
@@ -47,7 +47,7 @@ async function openSplit(page: Page, context: BrowserContext, width: number) {
 	await page.reload();
 	const view = page.getByTestId(`chat-view-${id}`);
 	await expect(view.getByText("Started it.")).toBeVisible({ timeout: 15_000 });
-	await splitPane(page, id, "right");
+	await splitChatPane(page, id, "right", view, view.getByText("Started it."));
 	await expect
 		.poll(async () => (await terminalIds(student.workspaceId, project.id)).length)
 		.toBe(2);
