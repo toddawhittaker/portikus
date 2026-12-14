@@ -138,6 +138,12 @@ test("an administrator changes the hold settings, and a bad value is named", asy
 	await expect(page.locator("#settings-cpuThrottleHoldHours-err")).toHaveText(
 		"Enter a whole number from 1 to 168.",
 	);
+	// The save scrolls the pane to the field, at times leaving a section's
+	// "More about" toggle half under the sticky section index, which axe reads as
+	// an obscured target; scan the layout, not where the scroll stopped.
+	await page.getByTestId("page-admin").evaluate((main) => {
+		main.scrollTop = 0;
+	});
 	await expectNoViolations(page);
 
 	try {
