@@ -142,10 +142,7 @@ test("an upload stores a student's key, refuses each bad row with its reason, an
 test.describe("with the built-in AI's key set", () => {
 	let release: (() => Promise<void>) | undefined;
 
-	// Other specs hold the AI settings lock for a whole file, so it is waited
-	// for here, outside the test's own budget, as those specs wait for it.
 	test.beforeAll(async () => {
-		test.setTimeout(600_000);
 		release = await holdAiSettings();
 	});
 

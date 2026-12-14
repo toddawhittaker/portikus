@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { type Browser, expect, test } from "@playwright/test";
+import { AI_SETTINGS_LOCK } from "./assistant-helpers";
 import {
 	createStudent,
-	lockSharedState,
+	holdSharedState,
 	loginAs,
 	openToggletip,
 	query,
@@ -273,16 +274,11 @@ for (const width of [320, 375, 560]) {
 	}
 }
 
-/** The price table is the AI settings specs' shared state, so this one waits its turn. */
-const AI_SETTINGS_LOCK = "e2e-ai-settings";
-
 test("the Built-in assistant section estimates dollars from the price table and says what it left out", async ({
 	page,
 	browser,
 }) => {
-	// The wait for another spec holding the settings row counts against this test.
-	test.setTimeout(600_000);
-	const release = await lockSharedState(AI_SETTINGS_LOCK);
+	const release = await holdSharedState(AI_SETTINGS_LOCK);
 	const priced = `e2e-priced-${randomUUID().slice(0, 8)}`;
 	const unpriced = `e2e-unpriced-${randomUUID().slice(0, 8)}`;
 	let studentId: string | undefined;

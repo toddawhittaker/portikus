@@ -2,11 +2,12 @@ import { mkdirSync } from "node:fs";
 
 import { expect, type Page, test } from "@playwright/test";
 import { AI_NOTICE_VERSION } from "../packages/contracts/dist/ai.js";
+import { AI_SETTINGS_LOCK } from "./assistant-helpers";
 import { FAKE_PRICE_ROWS } from "./fake-model-server.mjs";
 import {
 	expectNoViolations,
+	holdSharedState,
 	instructorPage,
-	lockSharedState,
 	openAdmin,
 	query,
 	WEB_ORIGIN,
@@ -21,8 +22,6 @@ import { FAKE_MODEL_PORT } from "./ports";
  * no tab.
  */
 
-/** The same lock as the AI settings specs: these tests change the one AI settings row. */
-const AI_SETTINGS_LOCK = "e2e-ai-settings";
 const SHOTS = "/tmp/epic69/t12/shots";
 
 const AI_COLUMNS =
@@ -48,9 +47,7 @@ async function clearPrices() {
 
 test.describe.configure({ mode: "serial" });
 test.beforeAll(async () => {
-	// Other specs hold the lock for minutes; waiting for it is not a failure.
-	test.setTimeout(600_000);
-	release = await lockSharedState(AI_SETTINGS_LOCK);
+	release = await holdSharedState(AI_SETTINGS_LOCK);
 	[savedAi] = await query(`select ${AI_COLUMNS} from ai_settings where id = 1`);
 	for (const table of PRICE_TABLES)
 		savedTables[table] = await query(`select * from ${table}`);

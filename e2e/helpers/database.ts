@@ -1,3 +1,4 @@
+import { test } from "@playwright/test";
 import pg from "pg";
 import { TEST_DATABASE_URL } from "../ports";
 
@@ -36,6 +37,31 @@ export async function lockSharedState(
 	return async () => {
 		await client.end();
 	};
+}
+
+/** The longest a test or hook waits for another spec to let go of a lock. */
+const LOCK_WAIT_MS = 600_000;
+
+/**
+ * `lockSharedState` with the wait kept out of the caller's budget. Another
+ * spec may hold the lock for its whole file, so how long the wait takes says
+ * nothing about the caller: a 30-second test or hook that waited inside its
+ * own budget timed out under load. The budget is raised only by the
+ * time actually waited, at most LOCK_WAIT_MS, so the caller's own work keeps
+ * the budget it had. Call it from the test or hook that holds the lock.
+ */
+export async function holdSharedState(
+	name: string,
+	options: { shared?: boolean } = {},
+): Promise<() => Promise<void>> {
+	const info = test.info();
+	const budget = info.timeout;
+	const started = Date.now();
+	// A budget of 0 means no timeout, so there is nothing to keep the wait out of.
+	if (budget > 0) info.setTimeout(budget + LOCK_WAIT_MS);
+	const release = await lockSharedState(name, options);
+	if (budget > 0) info.setTimeout(budget + (Date.now() - started));
+	return release;
 }
 
 /** Run one statement on the test database. A client per call needs no teardown. */

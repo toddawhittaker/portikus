@@ -1,4 +1,11 @@
-import type { APIResponse, Locator, Page, Request, Route } from "@playwright/test";
+import {
+	type APIResponse,
+	expect,
+	type Locator,
+	type Page,
+	type Request,
+	type Route,
+} from "@playwright/test";
 import { WEB_ORIGIN } from "../ports";
 
 /**
@@ -107,6 +114,49 @@ export async function recordToasts(page: Page): Promise<() => Promise<string[]>>
 	});
 	return () =>
 		page.evaluate(() => (window as unknown as { shownToasts: string[] }).shownToasts);
+}
+
+/** Lets the page render what its last answer changed. */
+async function settled(page: Page): Promise<void> {
+	await page.evaluate(
+		() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))),
+	);
+}
+
+/**
+ * Run an admin page past its next poll for pending operations and its next
+ * outcome retry, and wait for what they start, so a test can then check that
+ * an operation's end was toasted once without sleeping through a poll. The
+ * page's clock moves 6 seconds, past the 5-second poll and retry, and the tab
+ * is shown again, so the pending list is read once more even when nothing is
+ * pending and its poll has stopped. An end is toasted only after an audit
+ * read, so each one started is waited for. The test calls
+ * `page.clock.install()` before the page loads.
+ */
+export async function runPastOperationPoll(page: Page): Promise<void> {
+	const auditReads = new Set<Request>();
+	const started = (req: Request) => {
+		if (req.url().includes("/admin/audit")) auditReads.add(req);
+	};
+	const ended = (req: Request) => auditReads.delete(req);
+	page.on("request", started);
+	page.on("requestfinished", ended);
+	page.on("requestfailed", ended);
+	try {
+		const polled = page.waitForResponse((res) =>
+			res.url().includes("/admin/users?pending=1"),
+		);
+		await page.clock.fastForward(6000);
+		await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+		await polled;
+		await settled(page);
+		await expect.poll(() => auditReads.size).toBe(0);
+		await settled(page);
+	} finally {
+		page.off("request", started);
+		page.off("requestfinished", ended);
+		page.off("requestfailed", ended);
+	}
 }
 
 /** The named headers a response carries, for replaying into a fulfilled route. */

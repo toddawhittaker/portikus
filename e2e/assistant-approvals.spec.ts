@@ -36,8 +36,6 @@ let restore: (() => Promise<void>) | undefined;
 
 test.describe.configure({ mode: "serial" });
 test.beforeAll(async () => {
-	// The wait for another spec holding the settings row counts against this hook.
-	test.setTimeout(600_000);
 	restore = await holdAiSettings();
 });
 test.afterAll(async () => {

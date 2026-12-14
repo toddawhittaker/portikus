@@ -20,6 +20,7 @@ import {
 	DEX_ACCOUNT_ISSUER,
 	expectNoViolations,
 	gotoAdmin,
+	holdSharedState,
 	lapseStepUp,
 	lockSharedState,
 	openAdmin,
@@ -46,8 +47,6 @@ let restore: (() => Promise<void>) | undefined;
 
 test.describe.configure({ mode: "serial" });
 test.beforeAll(async () => {
-	// The wait for another spec holding the settings row counts against this hook.
-	test.setTimeout(600_000);
 	restore = await holdAiSettings();
 });
 test.afterAll(async () => {
@@ -248,9 +247,7 @@ test("a backup is run behind a change card and the host is asked once", async ({
 		{ toolCalls: [{ name: "backups_run", arguments: {} }] },
 		{ text: `Backup asked for ${tag}.` },
 	]);
-	// Waiting for another spec to let go of the channel counts against the test.
-	test.setTimeout(600_000);
-	const release = await lockSharedState(BACKUP_CHANNEL_LOCK);
+	const release = await holdSharedState(BACKUP_CHANNEL_LOCK);
 	try {
 		await resetBackups();
 		hostReport(hostStatus());
