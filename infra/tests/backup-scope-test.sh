@@ -1175,7 +1175,7 @@ cat >"${r6}/bin/runuser" <<'EOF'
 #!/bin/bash
 case "$*" in
   *"FROM settings"*) echo 20 ;;
-  *"FROM workspaces"*) cat "$FAKE_DIR/rows" ;;
+  *"FROM workspaces"*) [ -z "${FAKE_PSQL_FAILS:-}" ] || exit 2; cat "$FAKE_DIR/rows" ;;
 esac
 EOF
 cat >"${r6}/bin/incus" <<'EOF'
@@ -1187,7 +1187,14 @@ esac
 EOF
 cat >"${r6}/bin/curl" <<'EOF'
 #!/bin/bash
-while [ $# -gt 0 ]; do [ "$1" = -d ] && echo "$2" >>"$FAKE_DIR/created"; shift; done
+# FAKE_CURL_REFUSES names an instance the controller answers with a non-2xx.
+while [ $# -gt 0 ]; do
+  if [ "$1" = -d ]; then
+    [ -z "${FAKE_CURL_REFUSES:-}" ] || [[ "$2" != *"$FAKE_CURL_REFUSES"* ]] || exit 22
+    echo "$2" >>"$FAKE_DIR/created"
+  fi
+  shift
+done
 EOF
 cat >"${r6}/bin/cat" <<'EOF'
 #!/bin/bash
@@ -1230,6 +1237,23 @@ expect "a row with some sizes keeps each in its own place" \
   "grep -qxF '{\"name\":\"$(w 5)\",\"homeGiB\":25,\"dockerGiB\":12,\"recoveryGiB\":5}' '${r6}/created'"
 expect "the result counts what was recreated and skipped" "grep -qx 'recreated 4 instances, skipped 1' '${r6}/out'"
 expect "no request was malformed" "! grep -qE ':,|:}' '${r6}/created'"
+
+# A query that fails must fail the step, not read as no workspaces.
+FAKE_PSQL_FAILS=1 FAKE_DIR="$r6" PATH="${r6}/bin:${PATH}" bash "${r6}/script" "$INSTANCE_PATTERN_TEST" >"${r6}/psql-out" 2>&1
+psql_status=$?
+expect "a failed workspace query fails the step" "[ $psql_status != 0 ]"
+expect "and does not claim to have recreated anything" "! grep -q '^recreated' '${r6}/psql-out'"
+
+# A controller refusal skips that row, counts it, and the rows after it still run.
+rm -f "${r6}/created"
+FAKE_CURL_REFUSES="$(w 2)" FAKE_DIR="$r6" PATH="${r6}/bin:${PATH}" bash "${r6}/script" "$INSTANCE_PATTERN_TEST" >"${r6}/refused-out" 2>&1
+refused_status=$?
+expect "a controller refusal does not fail the step, as a row with no size does not" "[ $refused_status = 0 ]"
+expect "the refused row is skipped with a line naming its workspace id" \
+  "grep -qE '^skipped workspace $(id 2): the controller refused' '${r6}/refused-out'"
+expect "the rows after it are still recreated" \
+  "grep -qF '$(w 4)' '${r6}/created' && grep -qF '$(w 5)' '${r6}/created'"
+expect "and the count includes the refused row" "grep -qx 'recreated 3 instances, skipped 2' '${r6}/refused-out'"
 
 echo ""
 echo "--- backup scope: ${pass} passed, ${fail} failed ---"

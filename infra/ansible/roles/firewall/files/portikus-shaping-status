@@ -8,7 +8,6 @@ set -euo pipefail
 # The paths can be moved for the role's test; systemd sets none of them.
 env_file=${PORTIKUS_SHAPING_ENV:-/etc/portikus/shaping.env}
 out=${PORTIKUS_SHAPING_STATUS:-/run/portikus-shaping.json}
-rebuild=${PORTIKUS_SHAPING_REBUILD:-/usr/local/sbin/portikus-traffic-shaping}
 # shellcheck source=/dev/null
 . "$env_file"
 
@@ -22,11 +21,19 @@ read_stats
 # Re-creating the uplink (a netplan apply, a link flap) wipes its qdiscs,
 # and the shaping unit, a oneshot, never runs again; without this the tree
 # would stay gone and read as off.  So a configured class with no queue
-# rebuilds the whole tree once, and the classes are read again.
+# restarts the unit, which rebuilds the whole tree, and the classes are read
+# again.  Only a unit that is active is restarted: a deliberate stop stays
+# stopped, systemd serializes the restart with any other (Ansible's handler),
+# and a restart that fails leaves the unit failed, so the next run does not
+# try again and the tree is not torn down every minute.
 if missing "$TUNNEL_MBIT" 10 || missing "$WORKSPACE_MBIT" 20; then
-  echo "a configured shaping class was missing from ${UPLINK}; rebuilding the tree" >&2
-  "$rebuild" || echo "rebuilding the shaping tree failed" >&2
-  read_stats
+  if systemctl is-active --quiet portikus-traffic-shaping; then
+    echo "a configured shaping class was missing from ${UPLINK}; restarting portikus-traffic-shaping" >&2
+    systemctl restart portikus-traffic-shaping || echo "restarting portikus-traffic-shaping failed" >&2
+    read_stats
+  else
+    echo "a configured shaping class is missing from ${UPLINK}, but portikus-traffic-shaping is not active; leaving it" >&2
+  fi
 fi
 
 # class RATE HANDLE -- the class as JSON, or null when off or not set up.
