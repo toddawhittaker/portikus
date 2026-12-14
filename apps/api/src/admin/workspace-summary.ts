@@ -18,7 +18,7 @@ export interface ImageFacts {
 }
 
 /** The host part of the newest health sample the worker wrote, or null. */
-async function loadNewestHost(
+export async function loadNewestHost(
 	db: Kysely<Database>,
 ): Promise<NonNullable<HealthSample["host"]> | null> {
 	const row = await db
@@ -33,9 +33,10 @@ async function loadNewestHost(
 	return parsed.success ? parsed.data.host : null;
 }
 
-/** Read the image facts from the newest health sample the worker wrote. */
-export async function loadImageFacts(db: Kysely<Database>): Promise<ImageFacts | null> {
-	const host = await loadNewestHost(db);
+/** The image facts of a host snapshot, or null without one. */
+export function imageFactsOf(
+	host: NonNullable<HealthSample["host"]> | null,
+): ImageFacts | null {
 	if (!host) return null;
 	return {
 		currentFingerprint: host.image.fingerprint,
@@ -47,6 +48,11 @@ export async function loadImageFacts(db: Kysely<Database>): Promise<ImageFacts |
 			]),
 		),
 	};
+}
+
+/** Read the image facts from the newest health sample the worker wrote. */
+export async function loadImageFacts(db: Kysely<Database>): Promise<ImageFacts | null> {
+	return imageFactsOf(await loadNewestHost(db));
 }
 
 /**

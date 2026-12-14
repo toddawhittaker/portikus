@@ -621,7 +621,8 @@ dbTest("the account list carries identity, markers and the workspace", async () 
 		networkUpMbit: 10,
 		networkDownMbit: 20,
 		networkThrottle: null,
-		usage: null,
+		// No samples were taken, so no window has figures and the host reports no volumes.
+		usage: { windows: { "1": null, "5": null, "15": null }, storage: null },
 	});
 	expect(
 		[...thirdByName.values()]
