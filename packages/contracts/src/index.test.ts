@@ -42,7 +42,9 @@ const sampleWorkspace = {
 	keepRunningUntil: null,
 	keepRunningMaxHours: 12,
 	stateVerified: true,
-	networkMbit: 200,
+	networkThrottle: null,
+	networkUpMbit: 10,
+	networkDownMbit: 200,
 	createdAt: "2026-01-01T00:00:00.000Z",
 	updatedAt: "2026-01-01T00:00:00.000Z",
 };
@@ -90,7 +92,9 @@ test("Workspace round-trips a complete response", () => {
 		keepRunningUntil: null,
 		keepRunningMaxHours: 12,
 		stateVerified: true,
-		networkMbit: 200,
+		networkThrottle: null,
+		networkUpMbit: 10,
+		networkDownMbit: 200,
 		createdAt: now,
 		updatedAt: now,
 	};

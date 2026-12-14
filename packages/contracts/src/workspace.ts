@@ -102,6 +102,31 @@ const CpuThrottleBase = z.object({
 	held: CpuThrottleHeld.optional(),
 });
 
+/** A bandwidth in whole Mbit/s, the form Incus NIC limits take (SPEC.md section 19.4). */
+export const LimitNetworkMbit = z.number().int().min(1).max(10000);
+
+/** One direction the network guard slowed (SPEC.md section 19.4, ADR 0089). */
+export const NetworkThrottleDirection = z.object({
+	/** The average over the guard window that tripped it, in Mbit/s. */
+	averageMbit: z.number().nonnegative(),
+	thresholdMbit: LimitNetworkMbit,
+	/** The rate this direction is held to while throttled. */
+	rateMbit: LimitNetworkMbit,
+});
+export type NetworkThrottleDirection = z.infer<typeof NetworkThrottleDirection>;
+
+/**
+ * `workspaces.network_throttle`: set while the network guard has slowed one
+ * or both directions; a direction that did not trip is null (ADR 0089).
+ */
+export const NetworkThrottle = z.object({
+	at: z.string().datetime(),
+	windowMinutes: z.number().int().positive(),
+	up: NetworkThrottleDirection.nullable(),
+	down: NetworkThrottleDirection.nullable(),
+});
+export type NetworkThrottle = z.infer<typeof NetworkThrottle>;
+
 /**
  * What the student is told about a throttle: the numbers from the row, and
  * when it lifts on its own. Both lift fields are null when lifting is off.
@@ -169,8 +194,11 @@ export const Workspace = z.object({
 	keepRunningMaxHours: KeepRunningMaxHours,
 	/** False when the worker has not reached the controller lately, so state may be stale (SPEC.md §18.3). */
 	stateVerified: z.boolean(),
-	/** The bandwidth cap each way in Mbit/s: the override, else the profile's; null when unknown (SPEC.md section 19.4). */
-	networkMbit: z.number().positive().nullable(),
+	/** Set while the network guard has slowed the workspace (ADR 0089). */
+	networkThrottle: NetworkThrottle.nullable(),
+	/** The upload and download caps in Mbit/s in effect now, the throttle included (SPEC.md section 19.4). */
+	networkUpMbit: z.number().positive().nullable(),
+	networkDownMbit: z.number().positive().nullable(),
 	createdAt: z.string().datetime(),
 	updatedAt: z.string().datetime(),
 });

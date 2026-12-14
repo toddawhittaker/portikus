@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AliasImage, MAX_QUOTA_GIB, ProfileLimits } from "./admin.js";
+import { VolumeUse } from "./usage-window.js";
 
 const bytes = z.number().int().nonnegative();
 const perSecond = z.number().nonnegative();
@@ -17,6 +18,26 @@ export const HostRates = z.object({
 	diskWriteBytesPerSecond: perSecond,
 });
 export type HostRates = z.infer<typeof HostRates>;
+
+/** One traffic-shaping class on the VM's uplink (SPEC.md section 23.6). */
+export const ShapingClass = z.object({
+	rateMbit: z.number().int().positive(),
+	/** Bytes the class has sent since its qdisc was set up. */
+	sentBytes: bytes,
+	drops: bytes,
+});
+export type ShapingClass = z.infer<typeof ShapingClass>;
+
+/** The shaping status file the host writes each minute (SPEC.md section 23.6). */
+export const ShapingStatus = z.object({
+	observedAt: z.string().datetime(),
+	classes: z.object({
+		/** Null when that class is off. */
+		tunnel: ShapingClass.nullable(),
+		workspaces: ShapingClass.nullable(),
+	}),
+});
+export type ShapingStatus = z.infer<typeof ShapingStatus>;
 
 /**
  * One look at the platform VM, taken by the controller for `GET /host`
@@ -57,6 +78,13 @@ export const HostSnapshot = z.object({
 	),
 	/** Null in older samples. */
 	rates: HostRates.nullable().default(null),
+	/**
+	 * Each workspace's thin-volume use by instance name, from the host's
+	 * status file; null when it is missing or stale, and in older samples.
+	 */
+	volumes: z.record(z.string(), VolumeUse).nullable().default(null),
+	/** The VM's upload shaping classes; null when shaping is off or unknown, and in older samples. */
+	shaping: ShapingStatus.nullable().default(null),
 });
 export type HostSnapshot = z.infer<typeof HostSnapshot>;
 

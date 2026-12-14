@@ -10,26 +10,37 @@ import {
 	siteLimits,
 } from "./LimitsDialog.js";
 
-test("a blank field sends null, so the workspace uses the profile's value", () => {
+const NONE = { cpu: null, memoryMiB: null, processes: null };
+const BLANK = {
+	cpu: "",
+	memoryMiB: "",
+	processes: "",
+	networkUpMbit: "",
+	networkDownMbit: "",
+};
+const RANGE = "Enter a whole number from 1 to 10000, or leave it blank.";
+
+test("a blank field sends null, so the workspace uses the site's value", () => {
 	const drafts = limitDrafts({ cpu: 2 });
-	expect(drafts).toEqual({ cpu: "2", memoryMiB: "", processes: "", networkMbit: "" });
+	expect(drafts).toEqual({ ...BLANK, cpu: "2" });
 	expect(limitsRequest(drafts)).toEqual({
-		body: { cpu: 2, memoryMiB: null, processes: null, networkMbit: null },
+		body: {
+			cpu: 2,
+			memoryMiB: null,
+			processes: null,
+			networkUpMbit: null,
+			networkDownMbit: null,
+		},
 	});
-	expect(limitDrafts(null)).toEqual({
-		cpu: "",
-		memoryMiB: "",
-		processes: "",
-		networkMbit: "",
-	});
-	// A stored cap comes back into its field, and blanking it clears the cap.
-	const capped = limitDrafts({ networkMbit: 20 });
-	expect(capped.networkMbit).toBe("20");
+	expect(limitDrafts(null)).toEqual(BLANK);
+	// Stored caps come back into their fields, and blanking one clears only that cap.
+	const capped = limitDrafts({ networkUpMbit: 5, networkDownMbit: 20 });
+	expect([capped.networkUpMbit, capped.networkDownMbit]).toEqual(["5", "20"]);
 	expect(limitsRequest(capped)).toEqual({
-		body: { cpu: null, memoryMiB: null, processes: null, networkMbit: 20 },
+		body: { ...NONE, networkUpMbit: 5, networkDownMbit: 20 },
 	});
-	expect(limitsRequest({ ...capped, networkMbit: "  " })).toEqual({
-		body: { cpu: null, memoryMiB: null, processes: null, networkMbit: null },
+	expect(limitsRequest({ ...capped, networkUpMbit: "  " })).toEqual({
+		body: { ...NONE, networkUpMbit: null, networkDownMbit: 20 },
 	});
 });
 
@@ -38,39 +49,44 @@ test("each limit keeps to the bounds the controller takes", () => {
 		cpu: "64",
 		memoryMiB: "262144",
 		processes: "32768",
-		networkMbit: "10000",
+		networkUpMbit: "10000",
+		networkDownMbit: "1",
 	};
 	expect(limitsRequest(ok)).toEqual({
-		body: { cpu: 64, memoryMiB: 262144, processes: 32768, networkMbit: 10000 },
+		body: {
+			cpu: 64,
+			memoryMiB: 262144,
+			processes: 32768,
+			networkUpMbit: 10000,
+			networkDownMbit: 1,
+		},
 	});
 	expect(
-		limitsRequest({ cpu: "1", memoryMiB: "512", processes: "500", networkMbit: "1" }),
-	).toEqual({
-		body: { cpu: 1, memoryMiB: 512, processes: 500, networkMbit: 1 },
-	});
-	expect(
-		limitsRequest({ cpu: "0", memoryMiB: "511", processes: "32769", networkMbit: "0" }),
+		limitsRequest({
+			cpu: "0",
+			memoryMiB: "511",
+			processes: "32769",
+			networkUpMbit: "0",
+			networkDownMbit: "10001",
+		}),
 	).toEqual({
 		errors: {
 			cpu: "Enter a whole number from 1 to 64, or leave it blank.",
 			memoryMiB: "Enter a whole number from 512 to 262144, or leave it blank.",
 			processes: "Enter a whole number from 500 to 32768, or leave it blank.",
-			networkMbit: "Enter a whole number from 1 to 10000, or leave it blank.",
+			networkUpMbit: RANGE,
+			networkDownMbit: RANGE,
 		},
 	});
 	for (const bad of ["10001", "1.5", "-5", "fast", "1e3", "20 Mbit"]) {
-		expect(limitsRequest({ ...ok, networkMbit: bad })).toEqual({
-			errors: {
-				networkMbit: "Enter a whole number from 1 to 10000, or leave it blank.",
-			},
+		expect(limitsRequest({ ...ok, networkDownMbit: bad })).toEqual({
+			errors: { networkDownMbit: RANGE },
 		});
 	}
 	expect(limitsRequest({ ...ok, cpu: "1.5" })).toEqual({
 		errors: { cpu: "Enter a whole number from 1 to 64, or leave it blank." },
 	});
-	expect(limitsRequest({ ...ok, cpu: " 4 " })).toEqual({
-		body: { cpu: 4, memoryMiB: 262144, processes: 32768, networkMbit: 10000 },
-	});
+	expect(limitsRequest({ ...ok, cpu: " 4 " })).toMatchObject({ body: { cpu: 4 } });
 });
 
 test("the dialog warns about lowering memory and the terminals' own process limit", () => {
@@ -139,32 +155,55 @@ test("the site values come from Incus's own spelling of the profile's limits", (
 		profileLimits: { cpu: "0-3", memory: "4GiB", processes: "2000" },
 		image: { fingerprint: null, serial: null },
 	};
-	// A sample written before the cap existed has no network key.
+	// A sample written before any cap existed has no network key.
 	expect(siteLimits(host)).toEqual({
 		cpu: 4,
 		memoryMiB: 4096,
 		processes: 2000,
-		networkMbit: null,
+		networkUpMbit: null,
+		networkDownMbit: null,
 	});
+	// Upload is the profile's egress and download its ingress.
+	expect(
+		siteLimits({
+			...host,
+			profileLimits: {
+				...host.profileLimits,
+				networkUp: "10Mbit",
+				networkDown: "1Gbit",
+			},
+		}),
+	).toMatchObject({ networkUpMbit: 10, networkDownMbit: 1000 });
+	// A sample from before the split has one value for both.
 	expect(
 		siteLimits({
 			...host,
 			profileLimits: { ...host.profileLimits, network: "200Mbit" },
-		})?.networkMbit,
-	).toBe(200);
+		}),
+	).toMatchObject({ networkUpMbit: 200, networkDownMbit: 200 });
 	expect(
-		siteLimits({ ...host, profileLimits: { ...host.profileLimits, network: "1Gbit" } })
-			?.networkMbit,
-	).toBe(1000);
-	expect(
-		siteLimits({ ...host, profileLimits: { ...host.profileLimits, network: "fast" } })
-			?.networkMbit,
+		siteLimits({ ...host, profileLimits: { ...host.profileLimits, networkUp: "fast" } })
+			?.networkUpMbit,
 	).toBeNull();
 	expect(
 		siteLimits({ ...host, profileLimits: { cpu: null, memory: null, processes: "x" } }),
-	).toEqual({ cpu: null, memoryMiB: null, processes: null, networkMbit: null });
+	).toEqual({
+		cpu: null,
+		memoryMiB: null,
+		processes: null,
+		networkUpMbit: null,
+		networkDownMbit: null,
+	});
 	expect(siteLimits(null)).toBeNull();
 });
+
+const SITE: SiteLimits = {
+	cpu: 2,
+	memoryMiB: 4096,
+	processes: 2000,
+	networkUpMbit: 10,
+	networkDownMbit: 200,
+};
 
 test("a blank field says what it falls back to, and the dialog names the workspace", () => {
 	render(
@@ -173,7 +212,7 @@ test("a blank field says what it falls back to, and the dialog names the workspa
 			onOpenChange={() => undefined}
 			current={null}
 			ownerName="Alice Example"
-			site={{ cpu: 2, memoryMiB: 4096, processes: 2000, networkMbit: 200 }}
+			site={SITE}
 			pending={false}
 			serverError={null}
 			onSave={() => undefined}
@@ -189,59 +228,57 @@ test("a blank field says what it falls back to, and the dialog names the workspa
 	).toBe("Site value: 2,000. Above 1,700, terminals keep their own limit of 1,700.");
 });
 
-function networkHint(
-	props: { networkNextStart?: boolean; site?: SiteLimits | null } = {},
-) {
+function networkFields(site: SiteLimits | null = null) {
 	render(
 		<LimitsDialog
 			open
 			onOpenChange={() => undefined}
 			current={null}
 			ownerName="Alice Example"
-			site={props.site ?? null}
+			site={site}
 			pending={false}
 			serverError={null}
 			onSave={() => undefined}
 		/>,
 	);
-	const network = screen.getByLabelText("Network");
-	return {
-		network,
-		hint: document.getElementById(`${network.id}-hint`)?.textContent,
-		unit: document.getElementById(`${network.id}-unit`)?.textContent,
+	const field = (label: string) => {
+		const input = screen.getByLabelText(label);
+		return {
+			input,
+			hint: document.getElementById(`${input.id}-hint`)?.textContent,
+			unit: document.getElementById(`${input.id}-unit`)?.textContent,
+		};
 	};
+	return { upload: field("Upload"), download: field("Download") };
 }
 
-test("the network field is in Mbit/s, says it applies each way and shows the site value", () => {
-	const { hint, unit, network } = networkHint({
-		site: { cpu: 2, memoryMiB: 4096, processes: 2000, networkMbit: 200 },
-	});
-	expect(unit).toBe("Mbit/s");
-	expect(network.getAttribute("aria-describedby")).toBe(
-		"limits-networkMbit-unit limits-networkMbit-hint",
+// SPEC.md 19.4: upload and download are separate caps, each falling back to the site's.
+test("the upload and download fields are in Mbit/s and show each site value", () => {
+	const { upload, download } = networkFields(SITE);
+	expect([upload.unit, download.unit]).toEqual(["Mbit/s", "Mbit/s"]);
+	expect(upload.input.getAttribute("aria-describedby")).toBe(
+		"limits-networkUpMbit-unit limits-networkUpMbit-hint",
 	);
-	expect(hint).toBe(
-		"Site value: 200 Mbit/s. Up to this much each way. Cached Docker pulls count too.",
+	expect(upload.hint).toBe(
+		"Site value: 10 Mbit/s. Previews the student shares count too.",
 	);
+	expect(download.hint).toBe("Site value: 200 Mbit/s. Cached Docker pulls count too.");
 });
 
-test("without a site value, the network hint is the two sentences alone", () => {
-	expect(networkHint().hint).toBe(
-		"Up to this much each way. Cached Docker pulls count too.",
-	);
+test("without a site value, each network hint is its sentence alone", () => {
+	const { upload, download } = networkFields();
+	expect(upload.hint).toBe("Previews the student shares count too.");
+	expect(download.hint).toBe("Cached Docker pulls count too.");
+	expect(screen.queryByLabelText("Network")).toBeNull();
 });
 
-test("a live change needs no note: the hint never mentions the next start", () => {
-	expect(networkHint().hint).not.toContain("next start");
-});
-
-test("a typed cap is sent, and a blanked one is sent as null", () => {
+test("typed caps are sent, and a blanked one is sent as null", () => {
 	const saved: unknown[] = [];
 	render(
 		<LimitsDialog
 			open
 			onOpenChange={() => undefined}
-			current={{ networkMbit: 20 }}
+			current={{ networkUpMbit: 5, networkDownMbit: 20 }}
 			ownerName="Alice Example"
 			site={null}
 			pending={false}
@@ -249,19 +286,18 @@ test("a typed cap is sent, and a blanked one is sent as null", () => {
 			onSave={(body) => saved.push(body)}
 		/>,
 	);
-	const network = screen.getByLabelText("Network") as HTMLInputElement;
-	expect(network.value).toBe("20");
-	fireEvent.change(network, { target: { value: "50" } });
+	const upload = screen.getByLabelText("Upload") as HTMLInputElement;
+	const download = screen.getByLabelText("Download") as HTMLInputElement;
+	expect([upload.value, download.value]).toEqual(["5", "20"]);
+	fireEvent.change(download, { target: { value: "50" } });
 	fireEvent.click(screen.getByTestId("limits-save"));
-	fireEvent.change(network, { target: { value: "" } });
+	fireEvent.change(upload, { target: { value: "" } });
 	fireEvent.click(screen.getByTestId("limits-save"));
-	fireEvent.change(network, { target: { value: "20000" } });
+	fireEvent.change(upload, { target: { value: "20000" } });
 	fireEvent.click(screen.getByTestId("limits-save"));
 	expect(saved).toEqual([
-		{ cpu: null, memoryMiB: null, processes: null, networkMbit: 50 },
-		{ cpu: null, memoryMiB: null, processes: null, networkMbit: null },
+		{ ...NONE, networkUpMbit: 5, networkDownMbit: 50 },
+		{ ...NONE, networkUpMbit: null, networkDownMbit: 50 },
 	]);
-	expect(screen.getByRole("alert").textContent).toBe(
-		"Enter a whole number from 1 to 10000, or leave it blank.",
-	);
+	expect(screen.getByRole("alert").textContent).toBe(RANGE);
 });

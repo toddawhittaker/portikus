@@ -46,6 +46,8 @@ function sample(
 				{ name: "ws-secret-name", imageFingerprint: "abc", imageSerial: "2026.09.9" },
 			],
 			rates: null,
+			volumes: null,
+			shaping: null,
 		},
 		runningWorkspaces: null,
 	};

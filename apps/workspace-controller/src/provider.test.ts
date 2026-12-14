@@ -1876,7 +1876,14 @@ function listed(
 	name: string,
 	status: string,
 	expanded: Record<string, string>,
-	state: { cpu: number; memory: number; total?: number; pid?: number } | null,
+	state: {
+		cpu: number;
+		memory: number;
+		total?: number;
+		pid?: number;
+		rx?: number;
+		tx?: number;
+	} | null,
 ) {
 	return {
 		name,
@@ -1888,6 +1895,15 @@ function listed(
 			pid: state.pid ?? 0,
 			cpu: { usage: state.cpu, allocated_time: 0 },
 			memory: { usage: state.memory, total: state.total ?? 0, usage_peak: 0 },
+			network:
+				state.rx === undefined
+					? undefined
+					: {
+							eth0: {
+								addresses: [],
+								counters: { bytes_received: state.rx, bytes_sent: state.tx },
+							},
+						},
 		},
 	};
 }
@@ -1912,7 +1928,7 @@ test("usage reports running instances only, with limits, working set and allowan
 						"limits.cpu.allowance": "100ms/100ms",
 						"volatile.base_image": "x",
 					},
-					{ cpu: 123_456_789, memory: 5_000, pid: 4242 },
+					{ cpu: 123_456_789, memory: 5_000, pid: 4242, rx: 9_000_000, tx: 12_345 },
 				),
 				listed("ws-b", "Stopped", { "limits.cpu": "4", "limits.memory": "6GiB" }, null),
 				listed(
@@ -1939,6 +1955,9 @@ test("usage reports running instances only, with limits, working set and allowan
 			memoryBytes: 4_000,
 			memoryLimitBytes: 6 * 2 ** 30,
 			cpuAllowance: "100ms/100ms",
+			// eth0's counters from the workspace's side: received is downloaded.
+			rxBytes: 9_000_000,
+			txBytes: 12_345,
 		},
 		{
 			name: "ws-c",
@@ -1950,6 +1969,9 @@ test("usage reports running instances only, with limits, working set and allowan
 			memoryBytes: 2_000,
 			memoryLimitBytes: 4e9,
 			cpuAllowance: null,
+			// No counters reported: zero.
+			rxBytes: 0,
+			txBytes: 0,
 		},
 	]);
 });
@@ -2019,6 +2041,8 @@ test("usage falls back to Incus's figures when limits.memory or memory.stat is m
 			memoryBytes: 3_000,
 			memoryLimitBytes: 9_000,
 			cpuAllowance: null,
+			rxBytes: 0,
+			txBytes: 0,
 		},
 	]);
 });
@@ -2635,7 +2659,8 @@ describe("admin operations", () => {
 			cpu: 4,
 			memoryMiB: 2048,
 			processes: null,
-			networkMbit: null,
+			networkUpMbit: null,
+			networkDownMbit: null,
 		});
 		expect(state.config).toEqual({
 			"image.os": "debian",
@@ -2647,7 +2672,8 @@ describe("admin operations", () => {
 			cpu: null,
 			memoryMiB: 2048,
 			processes: 1000,
-			networkMbit: null,
+			networkUpMbit: null,
+			networkDownMbit: null,
 		});
 		expect(state.config).toEqual({
 			"image.os": "debian",
@@ -2662,7 +2688,8 @@ describe("admin operations", () => {
 			cpu: null,
 			memoryMiB: 2048,
 			processes: 1000,
-			networkMbit: null,
+			networkUpMbit: null,
+			networkDownMbit: null,
 		});
 		expect(state.requests.filter((r) => r.startsWith("PUT")).length).toBe(puts);
 	});
@@ -2675,46 +2702,58 @@ describe("admin operations", () => {
 				cpu: 9,
 				memoryMiB: null,
 				processes: null,
-				networkMbit: null,
+				networkUpMbit: null,
+				networkDownMbit: null,
 			}),
 		).rejects.toMatchObject({ code: "BAD_REQUEST" });
 		expect(state.requests).toEqual([]);
 	});
 
 	// SPEC.md 19.4: a cap is the instance's own eth0, the profile's copied in full, removed on clear.
-	test("setLimits caps the network on an own eth0 copied from the profile, and clears it", async () => {
+	test("setLimits caps upload and download on an own eth0 copied from the profile, and clears it", async () => {
 		const state = opsState();
 		state.status = "Running";
 		// The shared fake host serves the profile; its eth0 is read at call time.
-		hostNet.profile.devices = { eth0: { ...PROFILE_NIC, parent: "site-bridge" } };
+		hostNet.profile.devices = {
+			eth0: {
+				...PROFILE_NIC,
+				parent: "site-bridge",
+				"limits.egress": "10Mbit",
+				"limits.ingress": "200Mbit",
+			},
+		};
 		serveOps(state);
 		const none = { cpu: null, memoryMiB: null, processes: null };
 
-		await ops.setLimits(WS, { ...none, networkMbit: 20 });
+		// Upload is egress and download ingress, from the workspace's side.
+		await ops.setLimits(WS, { ...none, networkUpMbit: 5, networkDownMbit: 40 });
 		expect(state.devices.eth0).toEqual({
 			...PROFILE_NIC,
 			parent: "site-bridge",
-			"limits.ingress": "20Mbit",
-			"limits.egress": "20Mbit",
+			"limits.egress": "5Mbit",
+			"limits.ingress": "40Mbit",
 		});
 		expect(state.devices.home?.source).toBe(`${WS}-home`);
 		expect(state.config["limits.cpu"]).toBeUndefined();
 
-		// The same cap again writes nothing.
+		// The same caps again write nothing.
 		const puts = () => state.requests.filter((r) => r.startsWith("PUT")).length;
 		const before = puts();
-		await ops.setLimits(WS, { ...none, networkMbit: 20 });
+		await ops.setLimits(WS, { ...none, networkUpMbit: 5, networkDownMbit: 40 });
 		expect(puts()).toBe(before);
 
-		await ops.setLimits(WS, { ...none, networkMbit: 50 });
-		expect(state.devices.eth0?.["limits.egress"]).toBe("50Mbit");
+		// A direction with no cap keeps the profile's value.
+		await ops.setLimits(WS, { ...none, networkUpMbit: 2, networkDownMbit: null });
+		expect(state.devices.eth0?.["limits.egress"]).toBe("2Mbit");
+		expect(state.devices.eth0?.["limits.ingress"]).toBe("200Mbit");
 		expect(state.devices.eth0?.["security.mac_filtering"]).toBe("true");
 
-		// Clearing removes the instance's eth0 so the profile's applies; the profile is never written.
-		await ops.setLimits(WS, { ...none, networkMbit: null });
+		// Clearing both removes the instance's eth0 so the profile's applies; the profile is never written.
+		await ops.setLimits(WS, { ...none, networkUpMbit: null, networkDownMbit: null });
 		expect(state.devices.eth0).toBeUndefined();
 		expect(state.devices.home?.source).toBe(`${WS}-home`);
 		expect(hostNet.profile.devices?.eth0?.parent).toBe("site-bridge");
+		expect(hostNet.profile.devices?.eth0?.["limits.egress"]).toBe("10Mbit");
 	});
 
 	test("setLimits refuses a cap when the profile has no eth0 to copy", async () => {
@@ -2725,7 +2764,8 @@ describe("admin operations", () => {
 				cpu: null,
 				memoryMiB: null,
 				processes: null,
-				networkMbit: 20,
+				networkUpMbit: 20,
+				networkDownMbit: null,
 			}),
 		).rejects.toMatchObject({ code: "OPERATION_FAILED" });
 		expect(state.requests.filter((r) => r.startsWith("PUT"))).toEqual([]);

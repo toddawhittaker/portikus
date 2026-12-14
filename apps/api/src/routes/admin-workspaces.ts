@@ -23,7 +23,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { type Kysely, sql } from "kysely";
 import {
 	iso,
-	loadHostCpu,
+	loadHostCpuCount,
 	loadImageFacts,
 	toImageVersion,
 } from "../admin/workspace-summary.js";
@@ -504,7 +504,7 @@ export function registerAdminWorkspaceRoutes(
 
 	/**
 	 * Set one workspace's CPU, memory, process and network limits; null uses
-	 * the profile, and the worker applies the change (SPEC.md sections 19.4, 20.1).
+	 * the site's value, and the worker applies the change (SPEC.md sections 19.4, 20.1).
 	 */
 	app.put("/admin/workspaces/:id/limits", adminOnly, async (request, reply) => {
 		const actor = requireUser(request);
@@ -513,20 +513,28 @@ export function registerAdminWorkspaceRoutes(
 		const body = parseOr400(UpdateLimitsRequest, request.body ?? {}, reply);
 		if (!body) return reply;
 		const id = params.id;
-		const host = await loadHostCpu(db);
-		if (body.cpu !== null && host && body.cpu > host.cpuCount) {
+		const hostCpus = await loadHostCpuCount(db);
+		if (body.cpu !== null && hostCpus !== null && body.cpu > hostCpus) {
 			return sendError(
 				reply,
 				400,
 				"VALIDATION_FAILED",
-				`This host has only ${host.cpuCount} CPUs.`,
+				`This host has only ${hostCpus} CPUs.`,
 			);
 		}
+		const site = await db
+			.selectFrom("settings")
+			.select("workspace_cpu")
+			.where("id", "=", 1)
+			.executeTakeFirst();
 		const to: WorkspaceLimits = {};
 		if (body.cpu !== null) to.cpu = body.cpu;
 		if (body.memoryMiB !== null) to.memoryMiB = body.memoryMiB;
 		if (body.processes !== null) to.processes = body.processes;
-		if (typeof body.networkMbit === "number") to.networkMbit = body.networkMbit;
+		if (typeof body.networkUpMbit === "number") to.networkUpMbit = body.networkUpMbit;
+		if (typeof body.networkDownMbit === "number") {
+			to.networkDownMbit = body.networkDownMbit;
+		}
 
 		const found = await db.transaction().execute(async (trx) => {
 			const row = await trx
@@ -537,9 +545,12 @@ export function registerAdminWorkspaceRoutes(
 				.executeTakeFirst();
 			if (!row) return false;
 			const from: WorkspaceLimits = row.limits_config ?? {};
-			// A body without the network cap keeps the stored one (SPEC.md section 19.4).
-			if (body.networkMbit === undefined && from.networkMbit !== undefined) {
-				to.networkMbit = from.networkMbit;
+			// A body without a network cap keeps the stored one (SPEC.md section 19.4).
+			if (body.networkUpMbit === undefined && from.networkUpMbit !== undefined) {
+				to.networkUpMbit = from.networkUpMbit;
+			}
+			if (body.networkDownMbit === undefined && from.networkDownMbit !== undefined) {
+				to.networkDownMbit = from.networkDownMbit;
 			}
 			if (JSON.stringify(from) === JSON.stringify(to)) return true;
 			const changes: {
@@ -552,7 +563,7 @@ export function registerAdminWorkspaceRoutes(
 			};
 			// A throttle's slice is a share of the CPU count, so it follows the new count.
 			const throttle = row.cpu_throttle;
-			const cpu = to.cpu ?? host?.profileCpu ?? null;
+			const cpu = to.cpu ?? site?.workspace_cpu ?? null;
 			if (throttle && from.cpu !== to.cpu && cpu !== null) {
 				changes.cpu_throttle = JSON.stringify({
 					...throttle,

@@ -17,7 +17,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { RightPaneContext } from "../shell/rightPane.js";
 import { json, openToggletip } from "../test-utils.js";
-import { MonitorPane } from "./MonitorPane.js";
+import { MonitorPane, type NetworkCaps } from "./MonitorPane.js";
 
 const WORKSPACE = "22222222-2222-4222-8222-222222222222";
 
@@ -50,14 +50,14 @@ const USAGE = {
 	storage: { home: null, docker: null, recovery: null },
 };
 
-function renderPane(networkMbit?: number | null) {
+function renderPane(networkCaps?: NetworkCaps | null) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
 	return render(
 		<QueryClientProvider client={client}>
 			<ToastProvider>
-				<MonitorPane workspaceId={WORKSPACE} networkMbit={networkMbit} />
+				<MonitorPane workspaceId={WORKSPACE} networkCaps={networkCaps} />
 			</ToastProvider>
 		</QueryClientProvider>,
 	);
@@ -88,15 +88,16 @@ test("shows CPU, memory, disk, network rates and the process list", async () => 
 	expect(screen.getByTestId("monitor").textContent).not.toContain("btop");
 });
 
-test("a workspace with a bandwidth cap says so, beside the network rates", async () => {
+// SPEC.md 19.4: upload and download have their own caps.
+test("a workspace's upload and download caps show beside the network rates", async () => {
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async () => json(200, USAGE)),
 	);
-	renderPane(2500);
+	renderPane({ upMbit: 10, downMbit: 2500 });
 	const line = await screen.findByTestId("monitor-network-limit");
-	expect(line.textContent).toBe("up to 2,500 Mbit/s each way");
-	// Read as "Network, up to 2,500 Mbit/s each way", ahead of the live rates.
+	expect(line.textContent).toBe("up to 10 Mbit/s up, 2,500 Mbit/s down");
+	// Read as "Network, up to 10 Mbit/s up, 2,500 Mbit/s down", ahead of the live rates.
 	expect(line.previousElementSibling?.textContent).toBe("Network");
 	expect(line.nextElementSibling?.nextElementSibling).toBe(
 		screen.getByTestId("monitor-receive"),

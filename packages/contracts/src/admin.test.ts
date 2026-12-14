@@ -49,7 +49,9 @@ const workspace: Workspace = {
 	keepRunningUntil: null,
 	keepRunningMaxHours: 12,
 	stateVerified: true,
-	networkMbit: 200,
+	networkThrottle: null,
+	networkUpMbit: 10,
+	networkDownMbit: 200,
 	createdAt: now,
 	updatedAt: now,
 };
@@ -177,7 +179,10 @@ describe("admin contracts", () => {
 				pendingOperation: null,
 				cpuThrottle: null,
 				memoryFlag: null,
-				networkMbit: 200,
+				networkThrottle: null,
+				networkUpMbit: 10,
+				networkDownMbit: 200,
+				usage: null,
 			},
 		};
 		expect(AdminUser.parse(user)).toEqual(user);
@@ -378,9 +383,40 @@ describe("admin contracts", () => {
 			pendingOperation: "rebuild",
 			cpuThrottle: throttle,
 			memoryFlag: flag,
-			networkMbit: 20,
+			networkThrottle: null,
+			networkUpMbit: 20,
+			networkDownMbit: 20,
+			usage: null,
 		};
 		expect(AdminWorkspaceSummary.parse(row)).toEqual(row);
+		const window = {
+			seconds: 300,
+			short: false,
+			cpuPercent: 25,
+			downMbit: 8,
+			upMbit: null,
+		};
+		const usage = {
+			windows: { "1": null, "5": window, "15": { ...window, short: true } },
+			storage: {
+				rootBytes: 1,
+				homeBytes: 2,
+				dockerBytes: 3,
+				recoveryBytes: 0,
+				totalBytes: 6,
+				observedAt: now,
+			},
+		};
+		expect(AdminWorkspaceSummary.parse({ ...row, usage })).toEqual({ ...row, usage });
+		expect(
+			AdminWorkspaceSummary.safeParse({
+				...row,
+				usage: {
+					...usage,
+					windows: { ...usage.windows, "5": { ...window, cpuPercent: 101 } },
+				},
+			}).success,
+		).toBe(false);
 		expect(
 			AdminWorkspaceSummary.safeParse({
 				...row,
@@ -423,25 +459,32 @@ describe("admin contracts", () => {
 	test("stored limits hold only the four keys, each optional", () => {
 		expect(WorkspaceLimits.parse({})).toEqual({});
 		expect(WorkspaceLimits.parse({ processes: 500 })).toEqual({ processes: 500 });
-		expect(WorkspaceLimits.parse({ networkMbit: 20 })).toEqual({ networkMbit: 20 });
+		expect(WorkspaceLimits.parse({ networkUpMbit: 2, networkDownMbit: 20 })).toEqual({
+			networkUpMbit: 2,
+			networkDownMbit: 20,
+		});
+		expect(WorkspaceLimits.safeParse({ networkMbit: 20 }).success).toBe(false);
 		expect(WorkspaceLimits.safeParse({ cpu: null }).success).toBe(false);
 		expect(WorkspaceLimits.safeParse({ gpu: 1 }).success).toBe(false);
 	});
 
-	// SPEC.md 19.4: one value for both directions, 1 to 10,000 Mbit/s; absent keeps the stored cap.
-	test("a network cap is whole Mbit/s from 1 to 10,000, null for the profile, or absent", () => {
+	// SPEC.md 19.4: upload and download each 1 to 10,000 Mbit/s; absent keeps the stored cap.
+	test("each network cap is whole Mbit/s from 1 to 10,000, null for the site's, or absent", () => {
 		const none = { cpu: null, memoryMiB: null, processes: null };
-		for (const networkMbit of [1, 10000, null]) {
-			expect(UpdateLimitsRequest.parse({ ...none, networkMbit }).networkMbit).toBe(
-				networkMbit,
-			);
+		for (const key of ["networkUpMbit", "networkDownMbit"] as const) {
+			for (const value of [1, 10000, null]) {
+				expect(UpdateLimitsRequest.parse({ ...none, [key]: value })[key]).toBe(value);
+			}
+			expect(UpdateLimitsRequest.parse(none)[key]).toBeUndefined();
+			for (const value of [0, 10001, 2.5, "20"]) {
+				expect(UpdateLimitsRequest.safeParse({ ...none, [key]: value }).success).toBe(
+					false,
+				);
+			}
 		}
-		expect(UpdateLimitsRequest.parse(none).networkMbit).toBeUndefined();
-		for (const networkMbit of [0, 10001, 2.5, "20"]) {
-			expect(UpdateLimitsRequest.safeParse({ ...none, networkMbit }).success).toBe(
-				false,
-			);
-		}
+		expect(UpdateLimitsRequest.safeParse({ ...none, networkMbit: 20 }).success).toBe(
+			false,
+		);
 	});
 
 	test("an Incus NIC limit reads as Mbit/s only in the forms the profile uses", () => {

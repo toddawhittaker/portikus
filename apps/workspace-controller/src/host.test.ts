@@ -92,7 +92,7 @@ beforeEach(() => {
 						nictype: "bridged",
 						parent: "portikus-ws",
 						"limits.ingress": "200Mbit",
-						"limits.egress": "200Mbit",
+						"limits.egress": "10Mbit",
 					},
 				},
 			}),
@@ -182,7 +182,14 @@ test("the snapshot reads the host, pool, profile, image and instances", async ()
 			totalBytes: 96439631872,
 			metadataPercent: 12.5,
 		},
-		profileLimits: { cpu: "2", memory: "4GB", processes: "2000", network: "200Mbit" },
+		// Upload is the profile eth0's egress, download its ingress.
+		profileLimits: {
+			cpu: "2",
+			memory: "4GB",
+			processes: "2000",
+			networkUp: "10Mbit",
+			networkDown: "200Mbit",
+		},
 		image: { fingerprint: FP, serial: "2026.09.9" },
 		instances: [
 			{ name: "ws-aaaaaaaaaaaa", imageFingerprint: FP, imageSerial: "2026.09.9" },
@@ -190,6 +197,8 @@ test("the snapshot reads the host, pool, profile, image and instances", async ()
 			{ name: "ws-bbbbbbbbbbbb", imageFingerprint: OLD_FP, imageSerial: null },
 		],
 		rates,
+		volumes: null,
+		shaping: null,
 	});
 	expect(requests.every((r) => r.method === "GET")).toBe(true);
 });
@@ -215,7 +224,8 @@ test("missing profile limits and resource figures fall back safely", async () =>
 		cpu: null,
 		memory: null,
 		processes: null,
-		network: null,
+		networkUp: null,
+		networkDown: null,
 	});
 	expect(snap.cpuCount).toBe(1);
 	expect(snap.memory).toEqual({ usedBytes: 0, totalBytes: 0 });

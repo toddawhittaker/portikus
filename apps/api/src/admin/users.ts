@@ -17,7 +17,7 @@ import { endSessions } from "../sessions/end-sessions.js";
 import { REMOVED_NAMESPACE } from "../site/removed-namespace.js";
 import {
 	countActiveByWorkspace,
-	loadSiteNetworkMbit,
+	loadWorkspaceSettings,
 } from "../workspaces/workspace-view.js";
 import { accountFlags, groupByEmail } from "./markers.js";
 import { loadImageFacts, toWorkspaceSummary } from "./workspace-summary.js";
@@ -148,7 +148,7 @@ export async function listAdminUsers({
 	const active = await countActiveByWorkspace(db, config);
 	const byOwner = new Map(workspaces.map((row) => [row.owner_user_id, row]));
 	const facts = await loadImageFacts(db);
-	const siteNetworkMbit = await loadSiteNetworkMbit(db);
+	const settings = await loadWorkspaceSettings(db);
 	const defaults = {
 		homeGiB: config.WORKSPACE_HOME_SIZE_GIB,
 		dockerGiB: config.WORKSPACE_DOCKER_SIZE_GIB,
@@ -186,7 +186,7 @@ export async function listAdminUsers({
 						active.get(workspace.id) ?? 0,
 						facts,
 						defaults,
-						siteNetworkMbit,
+						settings,
 					)
 				: null,
 		};

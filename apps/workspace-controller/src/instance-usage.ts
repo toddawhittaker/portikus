@@ -118,9 +118,16 @@ export async function instanceUsage(
 			),
 			memoryLimitBytes: Math.trunc(memoryLimitBytes),
 			cpuAllowance: expanded[CPU_ALLOWANCE_KEY] ?? null,
+			rxBytes: counter(inst.state?.network?.eth0?.counters?.bytes_received),
+			txBytes: counter(inst.state?.network?.eth0?.counters?.bytes_sent),
 		});
 	}
 	return result;
+}
+
+/** A byte counter as a whole non-negative number; 0 when Incus has none. */
+function counter(value: number | undefined): number {
+	return Math.max(0, Math.trunc(value ?? 0));
 }
 
 /**
@@ -228,9 +235,9 @@ export async function setInstanceLimits(
 		"limits.processes": limits.processes === null ? null : String(limits.processes),
 	};
 	const nic =
-		limits.networkMbit === null
+		limits.networkUpMbit === null && limits.networkDownMbit === null
 			? null
-			: await cappedNic(host, limits.networkMbit, signal);
+			: await cappedNic(host, limits.networkUpMbit, limits.networkDownMbit, signal);
 	const path = `/1.0/instances/${enc(name)}`;
 	const { metadata: inst, etag } = await host.client.getWithEtag(
 		path,
@@ -265,13 +272,16 @@ export async function setInstanceLimits(
 /**
  * The instance's own eth0 for a bandwidth cap (SPEC.md section 19.4): the profile's eth0
  * copied in full, read now so its parent and filters are never hard-coded or
- * stale, with one value for both directions. With no cap the instance has no
- * eth0 of its own and the profile's applies. Only `limits.*` differ from the
- * profile's device, which Incus updates on a running NIC in place.
+ * stale. Upload is `limits.egress` and download `limits.ingress`, from the
+ * workspace's side; a direction with no cap keeps the profile's value. With
+ * neither the instance has no eth0 of its own and the profile's applies.
+ * Only `limits.*` differ from the profile's device, which Incus updates on a
+ * running NIC in place.
  */
 async function cappedNic(
 	host: ProviderHost,
-	mbit: number,
+	upMbit: number | null,
+	downMbit: number | null,
 	signal?: AbortSignal,
 ): Promise<Record<string, string>> {
 	const profile = await host.client.get(
@@ -286,7 +296,10 @@ async function cappedNic(
 			`profile ${host.profile} has no eth0 to copy for a bandwidth cap`,
 		);
 	}
-	return { ...eth0, "limits.ingress": `${mbit}Mbit`, "limits.egress": `${mbit}Mbit` };
+	const nic = { ...eth0 };
+	if (upMbit !== null) nic["limits.egress"] = `${upMbit}Mbit`;
+	if (downMbit !== null) nic["limits.ingress"] = `${downMbit}Mbit`;
+	return nic;
 }
 
 /**

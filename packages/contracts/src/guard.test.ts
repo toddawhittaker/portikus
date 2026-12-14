@@ -4,9 +4,11 @@ import {
 	countIncusCpus,
 	effectiveGuard,
 	idleLift,
+	instanceLimits,
 	keepRunningMaxHours,
 	keepRunningRefusal,
 	restartedBetween,
+	sameInstanceLimits,
 	throttleHold,
 } from "./guard.js";
 
@@ -154,5 +156,76 @@ describe("restartedBetween", () => {
 	test("a rising counter is not a restart, with or without both markers", () => {
 		expect(restartedBetween(at(null, 1n), at("b", 5n))).toBe(false);
 		expect(restartedBetween(at("a", 1n), at("a", 5n))).toBe(false);
+	});
+});
+
+describe("instanceLimits", () => {
+	const site = {
+		workspace_cpu: 2,
+		workspace_memory_mib: 4096,
+		workspace_processes: 2000,
+		workspace_network_up_mbit: 10,
+		workspace_network_down_mbit: 200,
+	};
+	const throttle = (up: number | null, down: number | null) => ({
+		at: "2026-12-13T10:00:00.000Z",
+		windowMinutes: 15,
+		up: up === null ? null : { averageMbit: 9, thresholdMbit: 5, rateMbit: up },
+		down:
+			down === null ? null : { averageMbit: 150, thresholdMbit: 100, rateMbit: down },
+	});
+
+	test("with no override every value is the site's", () => {
+		expect(instanceLimits(null, site, null)).toEqual({
+			cpu: 2,
+			memoryMiB: 4096,
+			processes: 2000,
+			networkUpMbit: 10,
+			networkDownMbit: 200,
+		});
+	});
+
+	test("each override wins over the site's value", () => {
+		expect(instanceLimits({ cpu: 4, networkDownMbit: 40 }, site, null)).toMatchObject({
+			cpu: 4,
+			memoryMiB: 4096,
+			networkUpMbit: 10,
+			networkDownMbit: 40,
+		});
+	});
+
+	test("a throttle lowers only the direction that tripped", () => {
+		expect(instanceLimits(null, site, throttle(2, null))).toMatchObject({
+			networkUpMbit: 2,
+			networkDownMbit: 200,
+		});
+	});
+
+	test("a throttle never raises a lower cap", () => {
+		expect(
+			instanceLimits({ networkDownMbit: 5 }, site, throttle(null, 10)),
+		).toMatchObject({ networkDownMbit: 5 });
+	});
+});
+
+describe("sameInstanceLimits", () => {
+	const wanted = {
+		cpu: 2,
+		memoryMiB: 4096,
+		processes: 2000,
+		networkUpMbit: 10,
+		networkDownMbit: 200,
+	};
+	test("nothing applied yet differs", () => {
+		expect(sameInstanceLimits(null, wanted)).toBe(false);
+	});
+	test("equal values match whatever the key order", () => {
+		const { cpu, ...rest } = wanted;
+		expect(sameInstanceLimits({ ...rest, cpu }, wanted)).toBe(true);
+	});
+	test("a missing or changed key differs", () => {
+		expect(sameInstanceLimits({ ...wanted, networkUpMbit: 2 }, wanted)).toBe(false);
+		const { processes: _, ...partial } = wanted;
+		expect(sameInstanceLimits(partial, wanted)).toBe(false);
 	});
 });

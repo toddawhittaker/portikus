@@ -118,8 +118,8 @@ export function AccountRow({
 				className="py-2 whitespace-nowrap text-sm text-ink-muted"
 				data-testid={`account-network-${user.id}`}
 			>
-				{workspace?.networkMbit ? (
-					`${workspace.networkMbit.toLocaleString("en-US")} Mbit/s`
+				{workspace?.networkUpMbit && workspace.networkDownMbit ? (
+					`${workspace.networkUpMbit.toLocaleString("en-US")} up, ${workspace.networkDownMbit.toLocaleString("en-US")} down Mbit/s`
 				) : (
 					<Dash meaning={workspace ? "Not known" : "No workspace"} />
 				)}

@@ -113,10 +113,18 @@ export class FakeControllerClient implements ControllerClient {
 			totalBytes: 90 * 2 ** 30,
 			metadataPercent: null,
 		},
-		profileLimits: { cpu: "2", memory: "4GB", processes: "2000", network: "200Mbit" },
+		profileLimits: {
+			cpu: "2",
+			memory: "4GB",
+			processes: "2000",
+			networkUp: "10Mbit",
+			networkDown: "200Mbit",
+		},
 		image: { fingerprint: "abc123", serial: "2026.09.9" },
 		instances: [],
 		rates: null,
+		volumes: null,
+		shaping: null,
 	};
 
 	async hostSnapshot(budgetMs?: number): Promise<HostSnapshot> {

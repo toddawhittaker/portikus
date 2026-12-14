@@ -26,6 +26,8 @@ describe("the resource guard's controller contracts (ADR 0032)", () => {
 		memoryBytes: 512 * 1024 ** 2,
 		memoryLimitBytes: 6 * 1024 ** 3,
 		cpuAllowance: null,
+		rxBytes: 0,
+		txBytes: 2 ** 40,
 	};
 
 	test("a usage listing round-trips, with or without an allowance", () => {
@@ -109,7 +111,8 @@ describe("the admin-operations controller contracts (SPEC.md §19.3, §20.1)", (
 				cpu: 64,
 				memoryMiB: 512,
 				processes: 32768,
-				networkMbit: 10000,
+				networkUpMbit: 10000,
+				networkDownMbit: 1,
 			}).success,
 		).toBe(true);
 		expect(
@@ -117,18 +120,62 @@ describe("the admin-operations controller contracts (SPEC.md §19.3, §20.1)", (
 				cpu: null,
 				memoryMiB: null,
 				processes: null,
-				networkMbit: null,
+				networkUpMbit: null,
+				networkDownMbit: null,
 			}).success,
 		).toBe(true);
 		for (const bad of [
-			{ cpu: 65, memoryMiB: null, processes: null, networkMbit: null },
-			{ cpu: 1.5, memoryMiB: null, processes: null, networkMbit: null },
-			{ cpu: null, memoryMiB: 262145, processes: null, networkMbit: null },
-			{ cpu: null, memoryMiB: null, processes: 499, networkMbit: null },
-			{ cpu: null, memoryMiB: null, processes: null, networkMbit: 0 },
-			{ cpu: null, memoryMiB: null, processes: null, networkMbit: 10001 },
-			{ cpu: null, memoryMiB: null, processes: null },
-			{ cpu: null, memoryMiB: null, processes: null, networkMbit: null, profile: "x" },
+			{
+				cpu: 65,
+				memoryMiB: null,
+				processes: null,
+				networkUpMbit: null,
+				networkDownMbit: null,
+			},
+			{
+				cpu: 1.5,
+				memoryMiB: null,
+				processes: null,
+				networkUpMbit: null,
+				networkDownMbit: null,
+			},
+			{
+				cpu: null,
+				memoryMiB: 262145,
+				processes: null,
+				networkUpMbit: null,
+				networkDownMbit: null,
+			},
+			{
+				cpu: null,
+				memoryMiB: null,
+				processes: 499,
+				networkUpMbit: null,
+				networkDownMbit: null,
+			},
+			{
+				cpu: null,
+				memoryMiB: null,
+				processes: null,
+				networkUpMbit: 0,
+				networkDownMbit: null,
+			},
+			{
+				cpu: null,
+				memoryMiB: null,
+				processes: null,
+				networkUpMbit: null,
+				networkDownMbit: 10001,
+			},
+			{ cpu: null, memoryMiB: null, processes: null, networkUpMbit: null },
+			{
+				cpu: null,
+				memoryMiB: null,
+				processes: null,
+				networkUpMbit: null,
+				networkDownMbit: null,
+				profile: "x",
+			},
 		]) {
 			expect(SetInstanceLimitsRequest.safeParse(bad).success, JSON.stringify(bad)).toBe(
 				false,
