@@ -1,14 +1,15 @@
 import type { Database } from "@portikus/db";
-import { createTestDb, dbDescribe, dbTest, type TestDb } from "@portikus/db/testing";
+import { dbDescribe, dbTest } from "@portikus/db/testing";
 import type { Logger } from "@portikus/observability";
 import Fastify from "fastify";
 import type { Kysely } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
 	API_LATENCY_BOUNDS_MS,
 	latencyBucket,
 	registerRequestMetrics,
 } from "./request-metrics.js";
+import { useApiWorld } from "./testing/test-support.js";
 
 /** Per-minute API totals (SPEC.md section 25.6). */
 
@@ -49,22 +50,10 @@ function testApp(
 }
 
 dbDescribe("registerRequestMetrics", () => {
-	let t: TestDb;
-
-	beforeAll(async () => {
-		t = await createTestDb();
-	});
-
-	afterAll(async () => {
-		await t?.close();
-	});
-
-	beforeEach(async () => {
-		await t.truncate();
-	});
+	const world = useApiWorld({ mock: false, server: false });
 
 	async function rows() {
-		return t.db
+		return world.db
 			.selectFrom("api_request_samples")
 			.selectAll()
 			.orderBy("minute")
@@ -76,7 +65,7 @@ dbDescribe("registerRequestMetrics", () => {
 		async () => {
 			const clock = { at: new Date("2026-09-26T10:00:10Z") };
 			const { logger } = fakeLogger();
-			const app = testApp(t.db, logger, clock);
+			const app = testApp(world.db, logger, clock);
 			await app.inject("/ok");
 			await app.inject("/ok");
 			await app.inject("/missing");
@@ -100,7 +89,7 @@ dbDescribe("registerRequestMetrics", () => {
 	dbTest("a new minute starts a new row", async () => {
 		const clock = { at: new Date("2026-09-26T10:00:59Z") };
 		const { logger } = fakeLogger();
-		const app = testApp(t.db, logger, clock);
+		const app = testApp(world.db, logger, clock);
 		await app.inject("/ok");
 		clock.at = new Date("2026-09-26T10:01:00Z");
 		await app.inject("/ok");
@@ -118,10 +107,10 @@ dbDescribe("registerRequestMetrics", () => {
 	dbTest("adds to a minute a previous process already wrote", async () => {
 		const clock = { at: new Date("2026-09-26T10:00:10Z") };
 		const { logger } = fakeLogger();
-		const first = testApp(t.db, logger, clock);
+		const first = testApp(world.db, logger, clock);
 		await first.inject("/ok");
 		await first.close();
-		const second = testApp(t.db, logger, clock);
+		const second = testApp(world.db, logger, clock);
 		await second.inject("/ok");
 		await second.inject("/missing");
 		await second.close();
@@ -145,11 +134,11 @@ dbDescribe("registerRequestMetrics", () => {
 				websocket_upgrades: 0,
 				latency_buckets: [1],
 			};
-			await t.db
+			await world.db
 				.insertInto("api_request_samples")
 				.values({ ...old, minute: new Date("2026-09-19T09:00:00Z") })
 				.execute();
-			const app = testApp(t.db, logger, clock, 10);
+			const app = testApp(world.db, logger, clock, 10);
 			await app.ready();
 			await app.inject("/ok");
 			clock.at = new Date("2026-09-26T10:01:00Z");
@@ -160,7 +149,7 @@ dbDescribe("registerRequestMetrics", () => {
 			});
 
 			// Another stale row inside the hour survives until an hour has passed.
-			await t.db
+			await world.db
 				.insertInto("api_request_samples")
 				.values({ ...old, minute: new Date("2026-09-19T09:30:00Z") })
 				.execute();

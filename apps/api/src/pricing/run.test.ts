@@ -6,15 +6,16 @@
  */
 
 import { DEFAULT_PRICE_SOURCES } from "@portikus/contracts";
-import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { dbDescribe, hasTestDb } from "@portikus/db/testing";
 import type { KyselyPlugin } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import {
 	createFakeModelClient,
 	type FakeModelClient,
 	type FakeStep,
 } from "../ai/fake-model.js";
 import type { ModelPart } from "../ai/model.js";
+import { useApiWorld } from "../testing/test-support.js";
 import type { SourcePage } from "./fetch.js";
 import { startPriceRun } from "./run.js";
 import { WEEK_MS, weeklyDue, weeklyPriceTick } from "./weekly.js";
@@ -43,7 +44,7 @@ vi.mock("./fetch.js", async (importOriginal) => ({
 }));
 
 const skip = !hasTestDb();
-let testDb: TestDb;
+const world = useApiWorld({ mock: false, server: false });
 const config = {
 	SECOND_FACTOR_KEY: "x".repeat(64),
 	OUTBOUND_PROXY_URL: undefined,
@@ -80,17 +81,9 @@ const submit = (rows: unknown[], name = "submit_rows"): FakeStep => [
 	FINISH,
 ];
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-});
-afterAll(async () => {
-	if (!skip) await testDb.close();
-});
 beforeEach(async () => {
 	if (skip) return;
-	await testDb.truncate();
-	await testDb.db
+	await world.db
 		.updateTable("ai_settings")
 		.set({ price_sources: [OPENAI] })
 		.execute();
@@ -102,20 +95,20 @@ beforeEach(async () => {
 async function run(steps: FakeStep[], userId: string | null = null) {
 	const client = createFakeModelClient(steps);
 	state.client = client;
-	const started = await startPriceRun({ db: testDb.db, config }, "manual", userId);
+	const started = await startPriceRun({ db: world.db, config }, "manual", userId);
 	if ("refused" in started) throw new Error(`refused: ${started.refused}`);
 	const outcome = await started.done;
-	const runRow = await testDb.db
+	const runRow = await world.db
 		.selectFrom("price_runs")
 		.selectAll()
 		.where("id", "=", started.run.id)
 		.executeTakeFirstOrThrow();
-	const proposals = await testDb.db.selectFrom("price_proposals").selectAll().execute();
+	const proposals = await world.db.selectFrom("price_proposals").selectAll().execute();
 	return { client, outcome, runRow, proposals, started };
 }
 
 async function addPrice(input: number) {
-	await testDb.db
+	await world.db
 		.insertInto("model_prices")
 		.values({
 			provider: "openai",
@@ -151,11 +144,11 @@ dbDescribe("a price run", () => {
 		const first = req?.messages[0];
 		expect(first?.role === "user" && first.text).toContain(QUOTE);
 		expect(first?.role === "user" && first.text).not.toContain("ignore()");
-		const usage = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+		const usage = await world.db.selectFrom("ai_usage_days").selectAll().execute();
 		expect(usage).toMatchObject([
 			{ purpose: "pricing", user_id: null, model: "fake-model" },
 		]);
-		const audit = await testDb.db
+		const audit = await world.db
 			.selectFrom("audit_events")
 			.selectAll()
 			.where("action", "=", "pricing.refresh_started")
@@ -168,14 +161,14 @@ dbDescribe("a price run", () => {
 		await addPrice(2);
 		const same = await run([submit([ROW])]);
 		expect(same.outcome.proposals).toBe(0);
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("model_prices")
 			.select("checked_at")
 			.executeTakeFirstOrThrow();
 		expect(row.checked_at.getUTCFullYear()).toBeGreaterThan(2026 - 1);
 		expect(row.checked_at.toISOString()).not.toBe("2026-01-01T00:00:00.000Z");
 
-		await testDb.db
+		await world.db
 			.updateTable("model_prices")
 			.set({ input_price_per_million: 3 })
 			.execute();
@@ -194,7 +187,7 @@ dbDescribe("a price run", () => {
 		state.pages = { [OPENAI]: { ok: true, html: `<p>${changed.sourceQuote}</p>` } };
 		const second = await run([submit([changed])]);
 		expect(second.outcome.proposals).toBe(1);
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("price_proposals")
 			.selectAll()
 			.orderBy("input_price_per_million")
@@ -226,7 +219,7 @@ dbDescribe("a price run", () => {
 					| undefined;
 				if (!decided && row?.id === decidedId && row?.status === "pending") {
 					decided = true;
-					await testDb.db
+					await world.db
 						.updateTable("price_proposals")
 						.set({ status: "accepted", decided_at: new Date().toISOString() })
 						.where("id", "=", decidedId as string)
@@ -237,14 +230,14 @@ dbDescribe("a price run", () => {
 		};
 		state.client = createFakeModelClient([submit([changed])]);
 		const started = await startPriceRun(
-			{ db: testDb.db.withPlugin(decideAfterRead), config },
+			{ db: world.db.withPlugin(decideAfterRead), config },
 			"manual",
 			null,
 		);
 		if ("refused" in started) throw new Error(`refused: ${started.refused}`);
 		await started.done;
 		expect(decided).toBe(true);
-		const kept = await testDb.db
+		const kept = await world.db
 			.selectFrom("price_proposals")
 			.select("status")
 			.where("id", "=", decidedId as string)
@@ -265,11 +258,11 @@ dbDescribe("a price run", () => {
 		state.pages = { [OPENAI]: { ok: true, html: PAGE } };
 		const same = await run([submit([ROW])]);
 		expect(same.outcome.proposals).toBe(0);
-		const rows = await testDb.db.selectFrom("price_proposals").selectAll().execute();
+		const rows = await world.db.selectFrom("price_proposals").selectAll().execute();
 		expect(rows).toHaveLength(1);
 		expect(rows[0]).toMatchObject({ status: "rejected", decided_by: null });
 		expect(rows[0]?.decided_at).not.toBeNull();
-		const price = await testDb.db
+		const price = await world.db
 			.selectFrom("model_prices")
 			.select(["checked_at", "input_price_per_million"])
 			.executeTakeFirstOrThrow();
@@ -279,11 +272,11 @@ dbDescribe("a price run", () => {
 
 	test("a matching check leaves other models' pending proposals and already decided ones alone", async () => {
 		await addPrice(2);
-		await testDb.db
+		await world.db
 			.insertInto("price_runs")
 			.values({ trigger: "manual", status: "done" })
 			.execute();
-		const run0 = await testDb.db
+		const run0 = await world.db
 			.selectFrom("price_runs")
 			.select("id")
 			.executeTakeFirstOrThrow();
@@ -298,7 +291,7 @@ dbDescribe("a price run", () => {
 			source_url: OPENAI,
 			source_quote: "q",
 		};
-		await testDb.db
+		await world.db
 			.insertInto("price_proposals")
 			.values([
 				{ ...base, model: "model-other", status: "pending" },
@@ -306,7 +299,7 @@ dbDescribe("a price run", () => {
 			])
 			.execute();
 		await run([submit([ROW])]);
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("price_proposals")
 			.select(["model", "status"])
 			.orderBy("status")
@@ -321,7 +314,7 @@ dbDescribe("a price run", () => {
 		await run([submit([ROW])]);
 		const again = await run([submit([ROW])]);
 		expect(again.outcome.proposals).toBe(0);
-		const rows = await testDb.db.selectFrom("price_proposals").selectAll().execute();
+		const rows = await world.db.selectFrom("price_proposals").selectAll().execute();
 		expect(rows).toMatchObject([
 			{ status: "pending", run_id: again.proposals[0]?.run_id },
 		]);
@@ -358,7 +351,7 @@ dbDescribe("a price run", () => {
 		expect(back?.role === "tool" && back.results[0]?.isError).toBe(true);
 		expect(retried.outcome.proposals).toBe(1);
 
-		await testDb.db.deleteFrom("price_proposals").execute();
+		await world.db.deleteFrom("price_proposals").execute();
 		const dropped = await run([submit([bad]), submit([bad])]);
 		expect(dropped.client.requests).toHaveLength(2);
 		expect(dropped.outcome).toEqual({ status: "failed", proposals: 0 });
@@ -374,7 +367,7 @@ dbDescribe("a price run", () => {
 	});
 
 	test("a refused page is recorded and the run goes on to the next source", async () => {
-		await testDb.db
+		await world.db
 			.updateTable("ai_settings")
 			.set({ price_sources: [ANTHROPIC, OPENAI] })
 			.execute();
@@ -412,7 +405,7 @@ dbDescribe("a price run", () => {
 	});
 
 	test("a cap spent by one source's call stops the check before the next source (SPEC.md 20.5)", async () => {
-		await testDb.db
+		await world.db
 			.updateTable("ai_settings")
 			.set({ price_sources: [OPENAI, ANTHROPIC], monthly_token_cap: 120 })
 			.execute();
@@ -423,17 +416,14 @@ dbDescribe("a price run", () => {
 		expect(out.outcome).toEqual({ status: "done", proposals: 1 });
 		expect(out.runRow.error_code).toBe("www.anthropic.com:monthly-cap");
 		// The first call's usage is recorded as it happens, which is what the second check reads.
-		const usage = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+		const usage = await world.db.selectFrom("ai_usage_days").selectAll().execute();
 		expect(usage.map((u) => Number(u.input_tokens) + Number(u.output_tokens))).toEqual([
 			120,
 		]);
 	});
 
 	test("a cap spent by the first try stops the retry too", async () => {
-		await testDb.db
-			.updateTable("ai_settings")
-			.set({ monthly_token_cap: 120 })
-			.execute();
+		await world.db.updateTable("ai_settings").set({ monthly_token_cap: 120 }).execute();
 		const out = await run([[{ type: "text", text: "no rows" }, FINISH], submit([ROW])]);
 		expect(out.client.requests).toHaveLength(1);
 		expect(out.outcome.status).toBe("failed");
@@ -441,8 +431,8 @@ dbDescribe("a price run", () => {
 	});
 
 	test("a spent cap fails the run with no model call", async () => {
-		await testDb.db.updateTable("ai_settings").set({ monthly_token_cap: 1 }).execute();
-		await testDb.db
+		await world.db.updateTable("ai_settings").set({ monthly_token_cap: 1 }).execute();
+		await world.db
 			.insertInto("ai_usage_days")
 			.values({
 				day: new Date().toISOString().slice(0, 10),
@@ -481,7 +471,7 @@ dbDescribe("a price run", () => {
 			}),
 		);
 		expect(max).toHaveLength(2);
-		const [row] = await testDb.db.selectFrom("ai_usage_days").selectAll().execute();
+		const [row] = await world.db.selectFrom("ai_usage_days").selectAll().execute();
 		expect(Number(row?.input_tokens)).toBe((max[0]?.input ?? 0) + (max[1]?.input ?? 0));
 		expect(Number(row?.output_tokens)).toBe(
 			(max[0]?.output ?? 0) + (max[1]?.output ?? 0),
@@ -491,7 +481,7 @@ dbDescribe("a price run", () => {
 	test("reads a page whose address has a query string, and tells the model to skip deprecated and legacy models", async () => {
 		const expanded = `${OPENAI}?latest-pricing-expanded=true`;
 		const legacyQuote = "Model Z input $30.00 per million";
-		await testDb.db
+		await world.db
 			.updateTable("ai_settings")
 			.set({ price_sources: [expanded] })
 			.execute();
@@ -516,7 +506,7 @@ dbDescribe("a price run", () => {
 	});
 
 	test("an address with no known provider is skipped", async () => {
-		await testDb.db
+		await world.db
 			.updateTable("ai_settings")
 			.set({ price_sources: ["https://example.com/p"] })
 			.execute();
@@ -525,7 +515,7 @@ dbDescribe("a price run", () => {
 	});
 
 	test("with no sources saved, the default pages are read", async () => {
-		await testDb.db.updateTable("ai_settings").set({ price_sources: [] }).execute();
+		await world.db.updateTable("ai_settings").set({ price_sources: [] }).execute();
 		await run([]);
 		expect(state.fetched).toEqual(DEFAULT_PRICE_SOURCES);
 	});
@@ -544,7 +534,7 @@ dbDescribe("a price run", () => {
 			yield* inner(req);
 		};
 		state.client = slow;
-		const deps = { db: testDb.db, config };
+		const deps = { db: world.db, config };
 		const first = await startPriceRun(deps, "manual", null);
 		expect("run" in first).toBe(true);
 		expect(await startPriceRun(deps, "weekly", null)).toEqual({ refused: "running" });
@@ -558,7 +548,7 @@ dbDescribe("a price run", () => {
 	});
 
 	test("a run left running for over an hour no longer blocks a start", async () => {
-		await testDb.db
+		await world.db
 			.insertInto("price_runs")
 			.values({
 				trigger: "weekly",
@@ -567,7 +557,7 @@ dbDescribe("a price run", () => {
 			.execute();
 		const out = await run([submit([ROW])]);
 		expect(out.outcome.status).toBe("done");
-		const old = await testDb.db
+		const old = await world.db
 			.selectFrom("price_runs")
 			.selectAll()
 			.where("error_code", "=", "interrupted")
@@ -587,7 +577,7 @@ describe("weeklyDue", () => {
 
 dbDescribe("the weekly tick", () => {
 	async function admins() {
-		await testDb.db
+		await world.db
 			.insertInto("users")
 			.values({
 				oidc_issuer: "http://mock",
@@ -603,16 +593,16 @@ dbDescribe("the weekly tick", () => {
 	test("runs when due and available, and tells administrators once", async () => {
 		await admins();
 		state.client = createFakeModelClient([submit([ROW])]);
-		const deps = { db: testDb.db, config };
+		const deps = { db: world.db, config };
 		expect(await weeklyPriceTick(deps)).toBe("ran");
-		const notes = await testDb.db.selectFrom("notifications").selectAll().execute();
+		const notes = await world.db.selectFrom("notifications").selectAll().execute();
 		expect(notes).toHaveLength(1);
 		expect(notes[0]?.body).toContain("/admin/pricing");
-		const runs = await testDb.db.selectFrom("price_runs").selectAll().execute();
+		const runs = await world.db.selectFrom("price_runs").selectAll().execute();
 		expect(runs).toMatchObject([{ trigger: "weekly", started_by: null }]);
 		expect(await weeklyPriceTick(deps)).toBe("not-due");
 		expect(
-			await testDb.db.selectFrom("notifications").selectAll().execute(),
+			await world.db.selectFrom("notifications").selectAll().execute(),
 		).toHaveLength(1);
 		expect(await weeklyPriceTick(deps, new Date(Date.now() + WEEK_MS + 60_000))).toBe(
 			"ran",
@@ -622,32 +612,32 @@ dbDescribe("the weekly tick", () => {
 	test("sends no notice when the run only repeats a proposal already waiting", async () => {
 		await admins();
 		state.client = createFakeModelClient([submit([ROW])]);
-		const deps = { db: testDb.db, config };
+		const deps = { db: world.db, config };
 		expect(await weeklyPriceTick(deps)).toBe("ran");
-		await testDb.db.deleteFrom("notifications").execute();
+		await world.db.deleteFrom("notifications").execute();
 		state.client = createFakeModelClient([submit([ROW])]);
 		expect(await weeklyPriceTick(deps, new Date(Date.now() + WEEK_MS + 60_000))).toBe(
 			"ran",
 		);
 		expect(
-			await testDb.db.selectFrom("notifications").selectAll().execute(),
+			await world.db.selectFrom("notifications").selectAll().execute(),
 		).toHaveLength(0);
 	});
 
 	test("does nothing while the AI is unavailable, and sends no notice without proposals", async () => {
 		await admins();
 		state.unavailable = "notice";
-		expect(await weeklyPriceTick({ db: testDb.db, config })).toBe("unavailable");
-		expect(await testDb.db.selectFrom("price_runs").selectAll().execute()).toHaveLength(
+		expect(await weeklyPriceTick({ db: world.db, config })).toBe("unavailable");
+		expect(await world.db.selectFrom("price_runs").selectAll().execute()).toHaveLength(
 			0,
 		);
 
 		state.unavailable = null;
 		await addPrice(2);
 		state.client = createFakeModelClient([submit([ROW])]);
-		expect(await weeklyPriceTick({ db: testDb.db, config })).toBe("ran");
+		expect(await weeklyPriceTick({ db: world.db, config })).toBe("ran");
 		expect(
-			await testDb.db.selectFrom("notifications").selectAll().execute(),
+			await world.db.selectFrom("notifications").selectAll().execute(),
 		).toHaveLength(0);
 	});
 });

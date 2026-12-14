@@ -1,5 +1,6 @@
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { dbDescribe } from "@portikus/db/testing";
+import { beforeEach, expect, test } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import {
 	consumeAccountEmailToken,
 	hashAccountEmailToken,
@@ -22,19 +23,12 @@ test("a reset link lasts 30 minutes and an invitation 7 days", () => {
 });
 
 dbDescribe("account email tokens", () => {
-	let t: TestDb;
+	const world = useApiWorld({ mock: false, server: false });
 	let userId: string;
 	const now = new Date("2026-10-12T12:00:00Z");
 
-	beforeAll(async () => {
-		t = await createTestDb();
-	});
-	afterAll(async () => {
-		await t?.close();
-	});
 	beforeEach(async () => {
-		await t.truncate();
-		const row = await t.db
+		const row = await world.db
 			.insertInto("users")
 			.values({
 				oidc_issuer: "urn:portikus:dex",
@@ -49,7 +43,7 @@ dbDescribe("account email tokens", () => {
 	});
 
 	const issue = (purpose: "reset" | "invite" = "reset", at = now) =>
-		issueAccountEmailToken(t.db, { userId, purpose, createdBy: null, now: at });
+		issueAccountEmailToken(world.db, { userId, purpose, createdBy: null, now: at });
 	const later = (seconds: number) => new Date(now.getTime() + seconds * 1000);
 
 	test("a token is 32 random bytes in base64url and only its SHA-256 is stored", async () => {
@@ -57,7 +51,10 @@ dbDescribe("account email tokens", () => {
 		expect(issued.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
 		expect(Buffer.from(issued.token, "base64url")).toHaveLength(32);
 		expect(issued.expiresAt).toEqual(new Date(now.getTime() + TOKEN_LIFETIME_MS.reset));
-		const rows = await t.db.selectFrom("account_email_tokens").selectAll().execute();
+		const rows = await world.db
+			.selectFrom("account_email_tokens")
+			.selectAll()
+			.execute();
 		expect(rows).toHaveLength(1);
 		expect(rows[0]?.token_hash).toBe(hashAccountEmailToken(issued.token));
 		expect(JSON.stringify(rows)).not.toContain(issued.token);
@@ -65,29 +62,33 @@ dbDescribe("account email tokens", () => {
 
 	test("a token works once", async () => {
 		const { id, token } = await issue();
-		expect(await consumeAccountEmailToken(t.db, token, "reset", now)).toEqual({
+		expect(await consumeAccountEmailToken(world.db, token, "reset", now)).toEqual({
 			id,
 			userId,
 		});
-		expect(await consumeAccountEmailToken(t.db, token, "reset", now)).toBeNull();
+		expect(await consumeAccountEmailToken(world.db, token, "reset", now)).toBeNull();
 	});
 
 	test("a token stops working when it expires", async () => {
 		const { token } = await issue();
 		const end = new Date(now.getTime() + TOKEN_LIFETIME_MS.reset);
-		expect(await consumeAccountEmailToken(t.db, token, "reset", end)).toBeNull();
+		expect(await consumeAccountEmailToken(world.db, token, "reset", end)).toBeNull();
 		const before = new Date(end.getTime() - 1000);
-		expect(await consumeAccountEmailToken(t.db, token, "reset", before)).not.toBeNull();
+		expect(
+			await consumeAccountEmailToken(world.db, token, "reset", before),
+		).not.toBeNull();
 	});
 
 	test("an invitation token is no reset token, and a malformed or unknown token is refused", async () => {
 		const { token } = await issue("invite");
-		expect(await consumeAccountEmailToken(t.db, token, "reset", now)).toBeNull();
-		expect(await consumeAccountEmailToken(t.db, "short", "invite", now)).toBeNull();
+		expect(await consumeAccountEmailToken(world.db, token, "reset", now)).toBeNull();
+		expect(await consumeAccountEmailToken(world.db, "short", "invite", now)).toBeNull();
 		expect(
-			await consumeAccountEmailToken(t.db, "A".repeat(43), "invite", now),
+			await consumeAccountEmailToken(world.db, "A".repeat(43), "invite", now),
 		).toBeNull();
-		expect(await consumeAccountEmailToken(t.db, token, "invite", now)).not.toBeNull();
+		expect(
+			await consumeAccountEmailToken(world.db, token, "invite", now),
+		).not.toBeNull();
 	});
 
 	test("issuing alone revokes nothing; superseding a reset ends older resets and keeps invitations", async () => {
@@ -95,28 +96,28 @@ dbDescribe("account email tokens", () => {
 		const invite = await issue("invite", later(1));
 		const secondReset = await issue("reset", later(2));
 		const check = async (token: string, purpose: "reset" | "invite") =>
-			t.db
+			world.db
 				.selectFrom("account_email_tokens")
 				.select("revoked_at")
 				.where("token_hash", "=", hashAccountEmailToken(token))
 				.where("purpose", "=", purpose)
 				.executeTakeFirstOrThrow();
 		expect((await check(firstReset.token, "reset")).revoked_at).toBeNull();
-		await supersedeAccountEmailTokens(t.db, {
+		await supersedeAccountEmailTokens(world.db, {
 			userId,
 			purpose: "reset",
 			keepId: secondReset.id,
 			now,
 		});
 		expect(
-			await consumeAccountEmailToken(t.db, firstReset.token, "reset", now),
+			await consumeAccountEmailToken(world.db, firstReset.token, "reset", now),
 		).toBeNull();
 		// A reset request never cancels a pending invitation (SPEC.md section 5.3).
 		expect(
-			await consumeAccountEmailToken(t.db, invite.token, "invite", now),
+			await consumeAccountEmailToken(world.db, invite.token, "invite", now),
 		).not.toBeNull();
 		expect(
-			await consumeAccountEmailToken(t.db, secondReset.token, "reset", now),
+			await consumeAccountEmailToken(world.db, secondReset.token, "reset", now),
 		).not.toBeNull();
 	});
 
@@ -124,7 +125,7 @@ dbDescribe("account email tokens", () => {
 		const issued = await issue("reset");
 		const results = await Promise.all(
 			Array.from({ length: 5 }, () =>
-				consumeAccountEmailToken(t.db, issued.token, "reset", now),
+				consumeAccountEmailToken(world.db, issued.token, "reset", now),
 			),
 		);
 		expect(results.filter((r) => r !== null)).toHaveLength(1);
@@ -134,15 +135,17 @@ dbDescribe("account email tokens", () => {
 		const older = await issue("reset");
 		const used = await issue("reset", later(1));
 		expect(
-			await consumeAccountEmailToken(t.db, used.token, "reset", now),
+			await consumeAccountEmailToken(world.db, used.token, "reset", now),
 		).not.toBeNull();
 		const failed = await issue("reset", later(2));
-		await revokeAccountEmailToken(t.db, failed.id, later(3));
-		expect(await consumeAccountEmailToken(t.db, failed.token, "reset", now)).toBeNull();
+		await revokeAccountEmailToken(world.db, failed.id, later(3));
 		expect(
-			await consumeAccountEmailToken(t.db, older.token, "reset", now),
+			await consumeAccountEmailToken(world.db, failed.token, "reset", now),
+		).toBeNull();
+		expect(
+			await consumeAccountEmailToken(world.db, older.token, "reset", now),
 		).not.toBeNull();
-		const rows = await t.db
+		const rows = await world.db
 			.selectFrom("account_email_tokens")
 			.select(["id", "revoked_at", "used_at"])
 			.execute();
@@ -155,20 +158,20 @@ dbDescribe("account email tokens", () => {
 		const older = await issue("reset");
 		const newer = await issue("reset", later(1));
 		// The newer send finishes first, then the older one supersedes.
-		await supersedeAccountEmailTokens(t.db, {
+		await supersedeAccountEmailTokens(world.db, {
 			userId,
 			purpose: "reset",
 			keepId: newer.id,
 			now,
 		});
-		await supersedeAccountEmailTokens(t.db, {
+		await supersedeAccountEmailTokens(world.db, {
 			userId,
 			purpose: "reset",
 			keepId: older.id,
 			now,
 		});
 		expect(
-			await consumeAccountEmailToken(t.db, newer.token, "reset", now),
+			await consumeAccountEmailToken(world.db, newer.token, "reset", now),
 		).not.toBeNull();
 	});
 
@@ -183,7 +186,7 @@ dbDescribe("account email tokens", () => {
 			const [low, high] = a.id < b.id ? [a, b] : [b, a];
 			const order = highFirst ? [high, low] : [low, high];
 			for (const kept of order) {
-				await supersedeAccountEmailTokens(t.db, {
+				await supersedeAccountEmailTokens(world.db, {
 					userId,
 					purpose: "reset",
 					keepId: kept.id,
@@ -191,9 +194,11 @@ dbDescribe("account email tokens", () => {
 				});
 			}
 			// The highest id is the one that stays, whichever supersede ran first.
-			expect(await consumeAccountEmailToken(t.db, low.token, "reset", now)).toBeNull();
 			expect(
-				await consumeAccountEmailToken(t.db, high.token, "reset", now),
+				await consumeAccountEmailToken(world.db, low.token, "reset", now),
+			).toBeNull();
+			expect(
+				await consumeAccountEmailToken(world.db, high.token, "reset", now),
 			).not.toBeNull();
 		},
 	);
@@ -202,30 +207,34 @@ dbDescribe("account email tokens", () => {
 		const reset = await issue("reset");
 		const first = await issue("invite", later(1));
 		const second = await issue("invite", later(2));
-		await supersedeAccountEmailTokens(t.db, {
+		await supersedeAccountEmailTokens(world.db, {
 			userId,
 			purpose: "invite",
 			keepId: second.id,
 			now,
 		});
-		expect(await consumeAccountEmailToken(t.db, first.token, "invite", now)).toBeNull();
 		expect(
-			await consumeAccountEmailToken(t.db, reset.token, "reset", now),
+			await consumeAccountEmailToken(world.db, first.token, "invite", now),
+		).toBeNull();
+		expect(
+			await consumeAccountEmailToken(world.db, reset.token, "reset", now),
 		).not.toBeNull();
 	});
 
 	test("revoking an account's links ends every live one", async () => {
 		const reset = await issue("reset");
 		const invite = await issue("invite");
-		await revokeAccountEmailTokens(t.db, userId, now);
-		expect(await consumeAccountEmailToken(t.db, reset.token, "reset", now)).toBeNull();
+		await revokeAccountEmailTokens(world.db, userId, now);
 		expect(
-			await consumeAccountEmailToken(t.db, invite.token, "invite", now),
+			await consumeAccountEmailToken(world.db, reset.token, "reset", now),
+		).toBeNull();
+		expect(
+			await consumeAccountEmailToken(world.db, invite.token, "invite", now),
 		).toBeNull();
 	});
 
 	test("only a link whose mail was sent counts as live for reuse", async () => {
-		const issued = await issueAccountEmailToken(t.db, {
+		const issued = await issueAccountEmailToken(world.db, {
 			userId,
 			purpose: "reset",
 			createdBy: null,
@@ -234,17 +243,17 @@ dbDescribe("account email tokens", () => {
 		});
 		// Issued for a send still under way: usable, but not live for reuse.
 		expect(issued.expiresAt).toEqual(new Date(now.getTime() + TOKEN_LIFETIME_MS.reset));
-		expect(await unendedAccountEmailToken(t.db, userId, "reset", now)).toEqual({
+		expect(await unendedAccountEmailToken(world.db, userId, "reset", now)).toEqual({
 			id: issued.id,
 			sent: false,
 		});
-		await markAccountEmailTokenSent(t.db, issued);
-		expect(await unendedAccountEmailToken(t.db, userId, "reset", now)).toEqual({
+		await markAccountEmailTokenSent(world.db, issued);
+		expect(await unendedAccountEmailToken(world.db, userId, "reset", now)).toEqual({
 			id: issued.id,
 			sent: true,
 		});
 		// A sent link records when, and lasts its full lifetime.
-		const row = await t.db
+		const row = await world.db
 			.selectFrom("account_email_tokens")
 			.select(["expires_at", "sent_at"])
 			.where("id", "=", issued.id)
@@ -254,7 +263,7 @@ dbDescribe("account email tokens", () => {
 	});
 
 	test("an unsent link ends with the send window; a link issued without the flag counts as sent", async () => {
-		const unsent = await issueAccountEmailToken(t.db, {
+		const unsent = await issueAccountEmailToken(world.db, {
 			userId,
 			purpose: "reset",
 			createdBy: null,
@@ -262,45 +271,49 @@ dbDescribe("account email tokens", () => {
 			now,
 		});
 		const atEnd = new Date(now.getTime() + SEND_WINDOW_MS);
-		expect(await unendedAccountEmailToken(t.db, userId, "reset", atEnd)).toBeNull();
+		expect(await unendedAccountEmailToken(world.db, userId, "reset", atEnd)).toBeNull();
 		expect(
-			await consumeAccountEmailToken(t.db, unsent.token, "reset", atEnd),
+			await consumeAccountEmailToken(world.db, unsent.token, "reset", atEnd),
 		).toBeNull();
 		const sent = await issue("reset", later(1));
-		expect(await unendedAccountEmailToken(t.db, userId, "reset", later(2))).toEqual({
-			id: sent.id,
-			sent: true,
-		});
+		expect(await unendedAccountEmailToken(world.db, userId, "reset", later(2))).toEqual(
+			{
+				id: sent.id,
+				sent: true,
+			},
+		);
 	});
 
 	test("a sent link is reported ahead of one still being sent", async () => {
 		const sent = await issue("reset", now);
-		await issueAccountEmailToken(t.db, {
+		await issueAccountEmailToken(world.db, {
 			userId,
 			purpose: "reset",
 			createdBy: null,
 			unsent: true,
 			now: later(1),
 		});
-		expect(await unendedAccountEmailToken(t.db, userId, "reset", later(2))).toEqual({
-			id: sent.id,
-			sent: true,
-		});
+		expect(await unendedAccountEmailToken(world.db, userId, "reset", later(2))).toEqual(
+			{
+				id: sent.id,
+				sent: true,
+			},
+		);
 	});
 
 	test("a revoked or used unsent link is not reported, and cannot be marked sent", async () => {
-		const revoked = await issueAccountEmailToken(t.db, {
+		const revoked = await issueAccountEmailToken(world.db, {
 			userId,
 			purpose: "reset",
 			createdBy: null,
 			unsent: true,
 			now,
 		});
-		await revokeAccountEmailToken(t.db, revoked.id, now);
-		await markAccountEmailTokenSent(t.db, revoked);
-		expect(await unendedAccountEmailToken(t.db, userId, "reset", now)).toBeNull();
+		await revokeAccountEmailToken(world.db, revoked.id, now);
+		await markAccountEmailTokenSent(world.db, revoked);
+		expect(await unendedAccountEmailToken(world.db, userId, "reset", now)).toBeNull();
 		expect(
-			await consumeAccountEmailToken(t.db, revoked.token, "reset", now),
+			await consumeAccountEmailToken(world.db, revoked.token, "reset", now),
 		).toBeNull();
 	});
 
@@ -312,7 +325,7 @@ dbDescribe("account email tokens", () => {
 			expires_at: new Date(now.getTime() + 60_000),
 			...ended,
 		});
-		await t.db
+		await world.db
 			.insertInto("account_email_tokens")
 			.values([
 				row("used", { used_at: now }),
@@ -321,8 +334,8 @@ dbDescribe("account email tokens", () => {
 				row("live", {}),
 			])
 			.execute();
-		expect(await pruneEndedAccountEmailTokens(t.db, now)).toBe(3);
-		const left = await t.db
+		expect(await pruneEndedAccountEmailTokens(world.db, now)).toBe(3);
+		const left = await world.db
 			.selectFrom("account_email_tokens")
 			.select("token_hash")
 			.execute();

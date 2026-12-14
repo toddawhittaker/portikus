@@ -1,10 +1,11 @@
 import { revokeAdministrator } from "@portikus/auth";
 import type { Database } from "@portikus/db";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import type { FastifyReply } from "fastify";
 import type { Kysely } from "kysely";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeAll, expect, test } from "vitest";
 import { inLockOrder } from "../testing/lock-order.js";
+import { useApiWorld } from "../testing/test-support.js";
 import { disableUser, sendDisableRefusal } from "./users.js";
 
 /**
@@ -18,18 +19,11 @@ const B = "00000000-0000-4000-8000-00000000000b";
 const C = "00000000-0000-4000-8000-00000000000c";
 
 dbDescribe("locking the account and every enabled administrator", () => {
-	let t: TestDb;
+	const world = useApiWorld({ mock: false, server: false });
 	let db: Kysely<Database>;
 
 	beforeAll(async () => {
-		t = await createTestDb();
-		db = t.db;
-	});
-	afterAll(async () => {
-		await t?.close();
-	});
-	beforeEach(async () => {
-		await t.truncate();
+		db = world.db;
 	});
 
 	/** Rows are inserted out of id order, so a scan that ignores the sort would lock C first. */

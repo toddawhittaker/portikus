@@ -1,30 +1,14 @@
 import type { AgentCodingAgentStatus } from "@portikus/contracts";
-import {
-	createTestDb,
-	dbTest,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { dbTest, insertTestUser } from "@portikus/db/testing";
+import { expect } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import { withProjects } from "./coding-agents.js";
 
-let tdb: TestDb;
-
-beforeAll(async () => {
-	tdb = await createTestDb();
-});
-
-afterAll(async () => {
-	await tdb.close();
-});
-
-beforeEach(async () => {
-	await tdb.truncate();
-});
+const world = useApiWorld({ mock: false, server: false });
 
 async function workspace(label: string): Promise<string> {
-	const owner = await insertTestUser(tdb.db);
-	const row = await tdb.db
+	const owner = await insertTestUser(world.db);
+	const row = await world.db
 		.insertInto("workspaces")
 		.values({
 			label,
@@ -39,7 +23,7 @@ async function workspace(label: string): Promise<string> {
 }
 
 async function project(workspaceId: string, slug: string): Promise<string> {
-	const row = await tdb.db
+	const row = await world.db
 		.insertInto("projects")
 		.values({
 			workspace_id: workspaceId,
@@ -58,7 +42,7 @@ async function terminal(
 	projectId: string | null,
 	kind: "terminal" | "chat" = "terminal",
 ): Promise<string> {
-	const row = await tdb.db
+	const row = await world.db
 		.insertInto("terminals")
 		.values({
 			workspace_id: workspaceId,
@@ -89,7 +73,7 @@ dbTest("each terminal gets the project the database holds for it", async () => {
 	const ta = await terminal(ws, a);
 	const tb = await terminal(ws, b, "chat");
 
-	const joined = await withProjects(tdb.db, ws, [state(ta), state(tb)]);
+	const joined = await withProjects(world.db, ws, [state(ta), state(tb)]);
 	expect(joined).toEqual([
 		{ ...state(ta), projectId: a, name: "Terminal", kind: "terminal" },
 		{ ...state(tb), projectId: b, name: "Terminal", kind: "chat" },
@@ -107,7 +91,7 @@ dbTest(
 		const foreign = await terminal(theirs, theirProject);
 		const unknown = crypto.randomUUID();
 
-		const joined = await withProjects(tdb.db, mine, [
+		const joined = await withProjects(world.db, mine, [
 			state(foreign),
 			state(unknown),
 			state(own),
@@ -119,11 +103,11 @@ dbTest(
 dbTest("a terminal outside any project is dropped", async () => {
 	const ws = await workspace("loose");
 	const loose = await terminal(ws, null);
-	expect(await withProjects(tdb.db, ws, [state(loose)])).toEqual([]);
+	expect(await withProjects(world.db, ws, [state(loose)])).toEqual([]);
 });
 
 dbTest("an empty list needs no query", async () => {
-	expect(await withProjects(tdb.db, crypto.randomUUID(), [])).toEqual([]);
+	expect(await withProjects(world.db, crypto.randomUUID(), [])).toEqual([]);
 });
 
 dbTest("a terminal's subagent rows reach the browser unchanged", async () => {
@@ -139,7 +123,7 @@ dbTest("a terminal's subagent rows reach the browser unchanged", async () => {
 			since: "2026-11-01T12:00:01.000Z",
 		},
 	];
-	const joined = await withProjects(tdb.db, ws, [{ ...state(t), subagents }]);
+	const joined = await withProjects(world.db, ws, [{ ...state(t), subagents }]);
 	expect(joined[0]?.subagents).toEqual(subagents);
 });
 
@@ -161,14 +145,14 @@ const question = {
 dbTest("a terminal tab's question reaches its owner", async () => {
 	const ws = await workspace("question-owner");
 	const t = await terminal(ws, await project(ws, "alpha"));
-	const joined = await withProjects(tdb.db, ws, [{ ...state(t), question }]);
+	const joined = await withProjects(world.db, ws, [{ ...state(t), question }]);
 	expect(joined[0]?.question).toEqual(question);
 });
 
 dbTest("a question is dropped for a chat tab, even for the owner", async () => {
 	const ws = await workspace("question-chat");
 	const chat = await terminal(ws, await project(ws, "alpha"), "chat");
-	const joined = await withProjects(tdb.db, ws, [{ ...state(chat), question }]);
+	const joined = await withProjects(world.db, ws, [{ ...state(chat), question }]);
 	expect(joined).toHaveLength(1);
 	expect(joined[0]).not.toHaveProperty("question");
 });

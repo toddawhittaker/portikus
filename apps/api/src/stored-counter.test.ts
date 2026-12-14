@@ -1,9 +1,9 @@
 import type { Database } from "@portikus/db";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import Fastify from "fastify";
 import { Kysely, PostgresDialect } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import {
 	CounterUnavailable,
 	createStoredCounter,
@@ -11,6 +11,7 @@ import {
 	pruneEndedCounters,
 	registerCounterPrune,
 } from "./stored-counter.js";
+import { useApiWorld } from "./testing/test-support.js";
 
 /**
  * Sign-in guess counts kept in PostgreSQL (SPEC.md section 24.13, ADR 0053):
@@ -102,25 +103,16 @@ describe("the hourly prune", () => {
 });
 
 dbDescribe("the stored counter", () => {
-	let t: TestDb;
+	const world = useApiWorld({ mock: false, server: false });
 	let clock: number;
 
-	beforeAll(async () => {
-		t = await createTestDb();
-	});
-
-	afterAll(async () => {
-		await t.close();
-	});
-
 	beforeEach(async () => {
-		await t.truncate();
 		clock = Date.parse("2026-10-06T12:00:00Z");
 	});
 
 	function counter(limit = 10, scope = "password") {
 		return createStoredCounter({
-			db: t.db,
+			db: world.db,
 			logger: collectingLogger("debug").logger,
 			scope,
 			limit,
@@ -130,7 +122,7 @@ dbDescribe("the stored counter", () => {
 	}
 
 	async function stored(scope: string, key: string) {
-		return t.db
+		return world.db
 			.selectFrom("signin_counters")
 			.select(["count", "reported"])
 			.where("scope", "=", scope)
@@ -243,19 +235,19 @@ dbDescribe("the stored counter", () => {
 			expires_at: new Date(clock + endsInMinutes * 60_000),
 			count: 3,
 		});
-		await t.db
+		await world.db
 			.insertInto("signin_counters")
 			.values([row("ended", -1), row("ends-now", 0), row("live", 1)])
 			.execute();
-		expect(await pruneEndedCounters(t.db, now)).toBe(2);
-		const left = await t.db.selectFrom("signin_counters").select("key").execute();
+		expect(await pruneEndedCounters(world.db, now)).toBe(2);
+		const left = await world.db.selectFrom("signin_counters").select("key").execute();
 		expect(left.map((r) => r.key)).toEqual(["live"]);
 	});
 
 	test("a row expires when its window ends", async () => {
 		const c = counter(5);
 		await c.attempt("k");
-		const row = await t.db
+		const row = await world.db
 			.selectFrom("signin_counters")
 			.select(["window_started_at", "expires_at"])
 			.executeTakeFirstOrThrow();

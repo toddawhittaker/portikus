@@ -11,11 +11,12 @@ import {
 	SiteJobRequest,
 	type SiteJobView,
 } from "@portikus/contracts";
-import { createTestDb, dbDescribe, hasTestDb, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import type { FastifyReply } from "fastify";
 import { sql } from "kysely";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { failAuditFor } from "../testing/fail-audit.js";
+import { useApiWorld } from "../testing/test-support.js";
 import { allSiteJobs } from "./jobs.js";
 import { submitSiteJob } from "./submit.js";
 
@@ -48,19 +49,8 @@ function fakeReply(
 	};
 }
 
-const skip = !hasTestDb();
-let testDb: TestDb;
+const world = useApiWorld({ mock: false, server: false });
 let dir: string;
-
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-});
 
 beforeEach(async () => {
 	dir = await mkdtemp(join(tmpdir(), "site-submit-"));
@@ -75,14 +65,10 @@ function request(
 	log: { error: (...args: unknown[]) => void },
 	body: SiteJobBody,
 ): Promise<SiteJobView | null> {
-	return submitSiteJob(fakeReply(log), testDb.db, dir, "user:admin", body);
+	return submitSiteJob(fakeReply(log), world.db, dir, "user:admin", body);
 }
 
 dbDescribe("submitting a site job", () => {
-	beforeEach(async () => {
-		await testDb.truncate();
-	});
-
 	test("writes one 0600 request the job's schema accepts, and a secret-free audit row", async () => {
 		const queued = await request(silent, {
 			kind: "signin",
@@ -100,7 +86,7 @@ dbDescribe("submitting a site job", () => {
 		const parsed = SiteJobRequest.parse(JSON.parse(await readFile(path, "utf8")));
 		expect(parsed).toMatchObject({ version: 1, id: queued.id, kind: "signin" });
 
-		const rows = await testDb.db
+		const rows = await world.db
 			.selectFrom("audit_events")
 			.selectAll()
 			.where("action", "=", "site.job_requested")
@@ -112,7 +98,7 @@ dbDescribe("submitting a site job", () => {
 	});
 
 	test("a sign-in, trust or address request whose audit row fails publishes no file", async () => {
-		const restore = await failAuditFor(testDb.db, "site.job_requested");
+		const restore = await failAuditFor(world.db, "site.job_requested");
 		try {
 			await expect(
 				request(silent, {
@@ -142,7 +128,7 @@ dbDescribe("submitting a site job", () => {
 			} finally {
 				await chmod(dir, 0o700);
 			}
-			const rows = await testDb.db
+			const rows = await world.db
 				.selectFrom("audit_events")
 				.select(["target", "result"])
 				.where("action", "=", "site.job_requested")
@@ -158,10 +144,10 @@ dbDescribe("submitting a site job", () => {
 		"a failed row that cannot be written either is logged, never thrown",
 		async () => {
 			await sql`create function refuse_failed() returns trigger language plpgsql as $$
-				begin raise exception 'audit refused'; end $$`.execute(testDb.db);
+				begin raise exception 'audit refused'; end $$`.execute(world.db);
 			await sql`create trigger refuse_failed before insert on audit_events
 				for each row when (new.result = 'failed')
-				execute function refuse_failed()`.execute(testDb.db);
+				execute function refuse_failed()`.execute(world.db);
 			await chmod(dir, 0o500);
 			const log = { error: vi.fn() };
 			try {
@@ -173,8 +159,8 @@ dbDescribe("submitting a site job", () => {
 				).rejects.toThrow(/EACCES/);
 			} finally {
 				await chmod(dir, 0o700);
-				await sql`drop trigger refuse_failed on audit_events`.execute(testDb.db);
-				await sql`drop function refuse_failed()`.execute(testDb.db);
+				await sql`drop trigger refuse_failed on audit_events`.execute(world.db);
+				await sql`drop function refuse_failed()`.execute(world.db);
 			}
 			expect(log.error).toHaveBeenCalledOnce();
 			expect(log.error.mock.calls[0]?.[1]).toBe(
@@ -186,21 +172,21 @@ dbDescribe("submitting a site job", () => {
 	test("a second request while one is being written is refused, and nothing more is queued", async () => {
 		// Hold the first request inside its audit insert for a moment.
 		await sql`create or replace function slow_audit() returns trigger language plpgsql as $$
-			begin perform pg_sleep(0.6); return new; end $$`.execute(testDb.db);
+			begin perform pg_sleep(0.6); return new; end $$`.execute(world.db);
 		await sql`create trigger slow_audit before insert on audit_events
 			for each row when (new.action = 'site.job_requested')
-			execute function slow_audit()`.execute(testDb.db);
+			execute function slow_audit()`.execute(world.db);
 		const first = fakeReply();
 		const second = fakeReply();
 		try {
 			const results = await Promise.all([
-				submitSiteJob(first, testDb.db, dir, "user:admin", {
+				submitSiteJob(first, world.db, dir, "user:admin", {
 					kind: "rollback",
 					trialId: ID,
 				}),
 				(async () => {
 					await new Promise((r) => setTimeout(r, 200));
-					return submitSiteJob(second, testDb.db, dir, "user:admin", {
+					return submitSiteJob(second, world.db, dir, "user:admin", {
 						kind: "keep",
 						trialId: ID,
 					});
@@ -209,8 +195,8 @@ dbDescribe("submitting a site job", () => {
 			expect(results[0]?.state).toBe("queued");
 			expect(results[1]).toBeNull();
 		} finally {
-			await sql`drop trigger if exists slow_audit on audit_events`.execute(testDb.db);
-			await sql`drop function if exists slow_audit()`.execute(testDb.db);
+			await sql`drop trigger if exists slow_audit on audit_events`.execute(world.db);
+			await sql`drop function if exists slow_audit()`.execute(world.db);
 		}
 		expect(first.sent).toBeNull();
 		expect(second.sent).toEqual({
@@ -229,7 +215,7 @@ dbDescribe("submitting a site job", () => {
 		await expect(
 			submitSiteJob(
 				fakeReply(),
-				testDb.db,
+				world.db,
 				dir,
 				"user:admin",
 				{ kind: "rollback", trialId: ID },
@@ -239,10 +225,8 @@ dbDescribe("submitting a site job", () => {
 			),
 		).rejects.toThrow(/alert refused/);
 		expect(await readdir(dir)).toEqual(["status"]);
-		expect(await testDb.db.selectFrom("audit_events").selectAll().execute()).toEqual(
-			[],
-		);
-		const again = await submitSiteJob(fakeReply(), testDb.db, dir, "user:admin", {
+		expect(await world.db.selectFrom("audit_events").selectAll().execute()).toEqual([]);
+		const again = await submitSiteJob(fakeReply(), world.db, dir, "user:admin", {
 			kind: "rollback",
 			trialId: ID,
 		});

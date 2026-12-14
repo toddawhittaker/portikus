@@ -1,9 +1,4 @@
-import {
-	createTestDb,
-	dbTest,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbTest, insertTestUser } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import {
@@ -16,6 +11,7 @@ import {
 	startRosterLms,
 	toolKeyPem,
 } from "../testing/fake-roster-lms.js";
+import { useApiWorld } from "../testing/test-support.js";
 import {
 	dailyRosterTick,
 	latestFourAm,
@@ -28,30 +24,27 @@ import { type RosterDeps, syncCourseRoster } from "./roster.js";
  * ADR 0058): what it syncs, what a failure changes, and when it alerts.
  */
 
-let testDb: TestDb;
+const world = useApiWorld({ mock: false, server: false });
 let lms: RosterLms;
 let lines: Record<string, unknown>[];
 
 beforeAll(async () => {
 	lms = await startRosterLms();
-	testDb = await createTestDb();
 });
 
 afterAll(async () => {
 	await lms.close();
-	await testDb.close();
 });
 
 beforeEach(async () => {
 	lms.reset();
-	await testDb.truncate();
 });
 
 function deps(): RosterDeps {
 	const collected = collectingLogger("debug");
 	lines = collected.lines;
 	return {
-		db: testDb.db,
+		db: world.db,
 		lti: { platforms: [lms.platform()], toolKeyPem },
 		proxyUrl: null,
 		log: collected.logger,
@@ -71,7 +64,7 @@ function tickOnDay(days: number) {
 }
 
 async function course(courseId: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("lti_contexts")
 		.select([
 			"roster_sync_result",
@@ -84,7 +77,7 @@ async function course(courseId: string) {
 }
 
 async function adminNotices() {
-	return testDb.db
+	return world.db
 		.selectFrom("notifications")
 		.select(["user_id", "title", "body"])
 		.orderBy("id")
@@ -93,9 +86,9 @@ async function adminNotices() {
 
 /** A course the daily job last tried in yesterday's window, so today's failure is a consecutive day. */
 async function seed() {
-	const admin = await insertTestUser(testDb.db, { role: "administrator" });
-	const seeded = await seedRosterCourse(testDb.db, lms);
-	await testDb.db
+	const admin = await insertTestUser(world.db, { role: "administrator" });
+	const seeded = await seedRosterCourse(world.db, lms);
+	await world.db
 		.updateTable("lti_contexts")
 		.set({ roster_daily_at: daysLater(latestFourAm(new Date()), -1).toISOString() })
 		.where("id", "=", seeded.courseId)
@@ -125,10 +118,10 @@ dbTest(
 			roster_sync_result: "ok",
 			roster_failed_days: 0,
 		});
-		expect(await courseMemberships(testDb.db, courseId)).toEqual({
+		expect(await courseMemberships(world.db, courseId)).toEqual({
 			[ivy]: "instructor",
 		});
-		const audit = await testDb.db
+		const audit = await world.db
 			.selectFrom("audit_events")
 			.select(["actor", "target"])
 			.where("action", "=", "course.member_removed")
@@ -148,7 +141,7 @@ dbTest("the due time is the latest 04:00 server local time", async () => {
 	const today4 = latestFourAm(new Date());
 	const next4 = daysLater(today4, 1);
 	const triedAt = (at: Date) =>
-		testDb.db
+		world.db
 			.updateTable("lti_contexts")
 			.set({ roster_daily_at: at.toISOString() })
 			.where("id", "=", courseId)
@@ -172,7 +165,7 @@ dbTest(
 	"a closed course is skipped; its instructors may still sync by hand",
 	async () => {
 		const { courseId } = await seed();
-		await testDb.db
+		await world.db
 			.updateTable("lti_contexts")
 			.set({ closed_at: new Date().toISOString() })
 			.where("id", "=", courseId)
@@ -189,7 +182,7 @@ dbTest(
 
 dbTest("a course with no roster URL is never picked", async () => {
 	const { courseId } = await seed();
-	await testDb.db
+	await world.db
 		.updateTable("lti_contexts")
 		.set({ nrps_url: null })
 		.where("id", "=", courseId)
@@ -210,7 +203,7 @@ dbTest(
 			roster_sync_result: "fetch_failed",
 			roster_failed_days: 1,
 		});
-		expect(await courseMemberships(testDb.db, courseId)).toEqual({
+		expect(await courseMemberships(world.db, courseId)).toEqual({
 			[ivy]: "instructor",
 			[sam]: "student",
 		});
@@ -237,7 +230,7 @@ dbTest(
 	"a first failure at 03:55 and another at 04:05 are one failed day, not two",
 	async () => {
 		const { courseId } = await seed();
-		await testDb.db
+		await world.db
 			.updateTable("lti_contexts")
 			.set({ roster_daily_at: null })
 			.where("id", "=", courseId)
@@ -262,7 +255,7 @@ dbTest(
 
 dbTest("a failure after a missed day does not count as a consecutive day", async () => {
 	const { courseId } = await seed();
-	await testDb.db
+	await world.db
 		.updateTable("lti_contexts")
 		.set({ roster_failed_days: 1 })
 		.where("id", "=", courseId)
@@ -303,7 +296,7 @@ dbTest(
 			roster_sync_result: "invalid",
 			roster_failed_days: 1,
 		});
-		expect(await courseMemberships(testDb.db, courseId)).toEqual({
+		expect(await courseMemberships(world.db, courseId)).toEqual({
 			[ivy]: "instructor",
 			[sam]: "student",
 		});
@@ -320,7 +313,7 @@ dbTest(
 			roster_sync_result: "no_instructor",
 			roster_failed_days: 1,
 		});
-		expect(await courseMemberships(testDb.db, courseId)).toEqual({
+		expect(await courseMemberships(world.db, courseId)).toEqual({
 			[ivy]: "instructor",
 			[sam]: "student",
 		});
@@ -336,7 +329,7 @@ dbTest(
 
 dbTest("a failed sync by hand does not count toward the two-day alert", async () => {
 	const { courseId } = await seed();
-	await testDb.db
+	await world.db
 		.updateTable("lti_contexts")
 		.set({ roster_failed_days: 1, roster_sync_result: "fetch_failed" })
 		.where("id", "=", courseId)
@@ -371,7 +364,7 @@ dbTest(
 		const { sam, courseId } = await seed();
 		lms.members = [ivyOnRoster, samOnRoster];
 		const touch = () =>
-			testDb.db.transaction().execute(async (trx) => {
+			world.db.transaction().execute(async (trx) => {
 				await trx
 					.updateTable("lti_contexts")
 					.set({ updated_at: new Date().toISOString() })
@@ -411,7 +404,7 @@ dbTest(
 	async () => {
 		const { courseId } = await seed();
 		// A second course whose platform this API does not know: the sync is unavailable.
-		const other = await testDb.db
+		const other = await world.db
 			.insertInto("lti_contexts")
 			.values({
 				platform_issuer: "https://unknown.test.invalid",

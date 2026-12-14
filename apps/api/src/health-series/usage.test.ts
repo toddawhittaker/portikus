@@ -1,12 +1,13 @@
-import { createTestDb, dbTest, hasTestDb, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { dbTest, hasTestDb } from "@portikus/db/testing";
+import { beforeEach, describe, expect, test } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import { seriesWindow } from "./range.js";
 import { pairCpuPercent, USAGE_MAX_ROWS, usageFrom, usageSeries } from "./usage.js";
 
 const skip = !hasTestDb();
 const NOW = new Date("2026-09-26T14:07:30.000Z");
 const GiB = 1024 ** 3;
-let testDb: TestDb;
+const world = useApiWorld({ mock: false, server: false });
 
 function sample(
 	at: string,
@@ -93,20 +94,9 @@ describe("usageFrom", () => {
 	});
 });
 
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-});
-
 beforeEach(async () => {
 	if (skip) return;
-	await testDb.truncate();
-	await testDb.db
+	await world.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 900 })
 		.onConflict((oc) => oc.doNothing())
@@ -117,7 +107,7 @@ async function workspace(
 	name: string,
 	guardConfig: Record<string, number> | null = null,
 ): Promise<{ id: string; ownerId: string }> {
-	const user = await testDb.db
+	const user = await world.db
 		.insertInto("users")
 		.values({
 			oidc_issuer: "http://mock",
@@ -129,7 +119,7 @@ async function workspace(
 		})
 		.returning("id")
 		.executeTakeFirstOrThrow();
-	const ws = await testDb.db
+	const ws = await world.db
 		.insertInto("workspaces")
 		.values({
 			owner_user_id: user.id,
@@ -149,7 +139,7 @@ async function usage(
 	cpuSeconds: number,
 	memoryGiB: number,
 ): Promise<void> {
-	await testDb.db
+	await world.db
 		.insertInto("workspace_usage_samples")
 		.values({
 			workspace_id: id,
@@ -175,7 +165,7 @@ dbTest(
 		await usage(ann.id, "2026-09-26T14:06:00Z", 120, 3);
 		await usage(bob.id, "2026-09-26T14:06:00Z", 5, 4);
 
-		const body = await usageSeries(testDb.db, seriesWindow("6h", NOW));
+		const body = await usageSeries(world.db, seriesWindow("6h", NOW));
 
 		expect(body.retentionMinutes).toBe(245);
 		expect(body.workspaces).toEqual([
@@ -210,7 +200,7 @@ dbTest("samples older than the retention window are not shown", async () => {
 	await usage(ann.id, "2026-09-26T09:59:00Z", 0, 1);
 	await usage(ann.id, "2026-09-26T14:00:00Z", 0, 1);
 
-	const body = await usageSeries(testDb.db, seriesWindow("1d", NOW));
+	const body = await usageSeries(world.db, seriesWindow("1d", NOW));
 
 	expect(body.from).toBe("2026-09-26T10:00:00.000Z");
 	expect(body.workspaces[0]?.cells.map((cell) => cell.at)).toEqual([
@@ -227,7 +217,7 @@ dbTest("keeps the 50 highest peaks, sorted by owner name", async () => {
 		await usage(ws.id, "2026-09-26T14:00:00Z", 0, (i + 1) / 16);
 	}
 
-	const body = await usageSeries(testDb.db, seriesWindow("1h", NOW));
+	const body = await usageSeries(world.db, seriesWindow("1h", NOW));
 
 	expect(body.workspaces).toHaveLength(USAGE_MAX_ROWS);
 	// The two lowest peaks (i = 0 and 1) are dropped.
@@ -238,6 +228,6 @@ dbTest("keeps the 50 highest peaks, sorted by owner name", async () => {
 });
 
 dbTest("no samples gives no rows", async () => {
-	const body = await usageSeries(testDb.db, seriesWindow("1h", NOW));
+	const body = await usageSeries(world.db, seriesWindow("1h", NOW));
 	expect(body.workspaces).toEqual([]);
 });
