@@ -159,15 +159,19 @@ ui_done() {
 # At medium priority the upload budget follows the Docker cache; the tunnel
 # rate only behind a tunnel, which no screen run here answers Yes.
 # ui_shaping_screens [reconfigure] [tunnel] -- leave the upload budget blank,
-# and the tunnel's rate too when the tunnel is on.  They are medium-priority
-# questions, which dpkg-reconfigure also shows.
+# and the tunnel's rate too when the tunnel is on, then keep the backup
+# sets' default.  They are medium-priority questions, which
+# dpkg-reconfigure also shows.
 ui_shaping_screens() {
 	local flags=" $* "
 	[ "$UI_PRIORITY" = medium ] || [[ "$flags" == *" reconfigure "* ]] || return 0
 	wait_for "Upload budget all workspaces share"
 	keys Enter
-	[[ "$flags" == *" tunnel "* ]] || return 0
-	wait_for "Upload rate for the tunnel"
+	if [[ "$flags" == *" tunnel "* ]]; then
+		wait_for "Upload rate for the tunnel"
+		keys Enter
+	fi
+	wait_for "Number of backup sets to keep"
 	keys Enter
 }
 ui_first_screens() {
@@ -234,6 +238,7 @@ EOF
 	# Traffic shaping is off unless asked for.
 	expect "$CONFIG" portikus_shaping_workspace_upload_mbit null
 	expect "$CONFIG" portikus_shaping_tunnel_mbit null
+	expect "$CONFIG" portikus_backup_keep 14
 	expect "$CONFIG" portikus_dex_upstream_client_id null
 	[ "$(python3 -c 'import yaml; print(yaml.safe_load(open("/etc/portikus/secrets.yaml")))')" = "{}" ] ||
 		fail "secrets.yaml is not empty for a local-accounts site"
@@ -257,9 +262,11 @@ portikus portikus/client_id string entra-client-id
 portikus portikus/client_secret password ENTRA-SECRET-0123456789abcdef
 portikus portikus/storage select data-vg
 portikus portikus/registry_cache_gib string 12
+portikus portikus/backup_keep string 30
 EOF
 	check_modes
 	expect "$CONFIG" portikus_registry_cache_gib 12
+	expect "$CONFIG" portikus_backup_keep 30
 	expect "$CONFIG" portikus_admin_email '"admin@portikus.example.edu"'
 	expect "$CONFIG" portikus_tls '"letsencrypt"'
 	expect "$CONFIG" portikus_acme_email '"certs@example.edu"'
@@ -1081,10 +1088,12 @@ portikus portikus/tls select internal
 portikus portikus/provider select dex
 portikus portikus/storage select file
 portikus portikus/storage_size string 1
+portikus portikus/backup_keep string 30
 EOF
 	expect "$CONFIG" portikus_preview_suffix null
 	expect "$CONFIG" portikus_trusted_proxies null
 	expect "$CONFIG" portikus_tunnel null
+	expect "$CONFIG" portikus_backup_keep 30
 	debconf-set-selections <<'EOF'
 portikus portikus/preview_suffix string kitestringlabs.dev
 portikus portikus/trusted_proxies string 10.20.20.10/32
@@ -1095,6 +1104,8 @@ EOF
 	}
 	expect "$CONFIG" portikus_preview_suffix '"kitestringlabs.dev"'
 	expect "$CONFIG" portikus_trusted_proxies '["10.20.20.10/32"]'
+	# The number of backup sets kept survives the upgrade.
+	expect "$CONFIG" portikus_backup_keep 30
 	# Applied to the file, the preseed stops counting: the questions are no
 	# longer marked seen.
 	for question in preview_suffix trusted_proxies; do

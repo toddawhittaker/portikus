@@ -229,11 +229,14 @@ export const HostBackupStatus = z
 		 * The host unit's retention floor, the newest `keepComplete` nightly
 		 * sets, so the page can mark sets a delete
 		 * would be refused for. Advisory: the host enforces it (ADR 0039).
-		 * Absent from older hosts. The bound matches backup-channel.sh's check.
+		 * `keep` is how many complete sets the nightly run keeps, which the
+		 * page shows; older hosts send neither. The bounds match
+		 * portikus-backup-lib.sh's checks.
 		 */
 		floor: z
 			.object({
 				keepComplete: z.number().int().min(0).max(999),
+				keep: z.number().int().min(0).max(999).optional(),
 			})
 			.strict()
 			.optional(),

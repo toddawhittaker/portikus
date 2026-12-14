@@ -119,6 +119,51 @@ test.each([
 	},
 );
 
+test("the sets kept read as the host reports them, with where to change them", async () => {
+	const host = backups().host;
+	if (!host) throw new Error("no host");
+	stubBackups(backups({ host: { ...host, floor: { keepComplete: 3, keep: 30 } } }));
+	renderApp("/admin/backups");
+	const row = await screen.findByTestId("backups-keep");
+	expect(row.textContent).toBe(
+		"The newest 30 complete sets, as set on the backup host.",
+	);
+	expect(within(row).queryAllByRole("button")).toEqual([]);
+});
+
+test("on a server that backs itself up, the sets kept say to change them with portikus setup", async () => {
+	const host = backups().host;
+	if (!host) throw new Error("no host");
+	const data = backups({ host: { ...host, floor: { keepComplete: 3, keep: 1 } } });
+	stubFetch((url) => {
+		if (url === "/auth/me") return json(200, { ...USER, role: "administrator" });
+		if (url === "/admin/backups") return json(200, data);
+		if (url === "/admin/backups/key") {
+			return json(200, {
+				installed: true,
+				recipient: null,
+				downloaded: true,
+				downloadedAt: null,
+			});
+		}
+		return json(200, {});
+	});
+	renderApp("/admin/backups");
+	const row = await screen.findByTestId("backups-keep");
+	await waitFor(() =>
+		expect(row.textContent).toBe(
+			"The newest complete set. To change it, run sudo portikus setup on this server.",
+		),
+	);
+});
+
+test("a host that reports no number of sets kept shows no such row", async () => {
+	stubBackups(backups());
+	renderApp("/admin/backups");
+	await screen.findByTestId("backups-key");
+	expect(screen.queryByTestId("backups-keep")).toBeNull();
+});
+
 test("a host that reports no off-site part shows no off-site row", async () => {
 	stubBackups(backups());
 	renderApp("/admin/backups");

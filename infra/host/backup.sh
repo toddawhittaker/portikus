@@ -10,6 +10,10 @@
 # on a "failed" line of the MANIFEST and in a plain FAILED file; the other
 # volumes are still saved, and the run exits non-zero.
 #
+# A run short of space, refused at the start or stopped at its byte budget,
+# first removes sets retention could remove anyway (make_room in
+# portikus-backup-lib.sh), then tries once more (ADR 0039).
+#
 # Usage: backup.sh --vm-name <name> <vm-ip>
 #        backup.sh --local
 #   --vm-name      the VM's name in the OpenTofu state, such as portikus
@@ -23,7 +27,8 @@
 #   PORTIKUS_BACKUP_MAC_KEY     signs the set (portikus-backup-mac): the MAC key file make backup-setup
 #                               derives (default ~/.config/portikus/backup-mac-key.txt), or the age
 #                               identity itself with --local (default /etc/portikus-backup/age-key.txt)
-#   PORTIKUS_BACKUP_KEEP        complete sets, and incomplete ones, kept per VM (default 14)
+#   PORTIKUS_BACKUP_KEEP        complete sets, and incomplete ones, kept per VM (default
+#                               PORTIKUS_SETUP_BACKUP_KEEP, portikus setup's answer, or 14)
 #   PORTIKUS_BACKUP_MIN_AGE_DAYS   retention never removes a set younger than this (default 14)
 #   PORTIKUS_BACKUP_MIN_FREE_MB    a run needs this much free space at least (default 1024)
 #   PORTIKUS_BACKUP_KEEP_COMPLETE  retention always keeps this many newest complete sets (default 3)
@@ -34,7 +39,6 @@ set -euo pipefail
 umask 077
 
 BACKUP_DIR="${PORTIKUS_BACKUP_DIR:-/var/backups/portikus}"
-KEEP="${PORTIKUS_BACKUP_KEEP:-14}"
 LOCK_WAIT="${PORTIKUS_BACKUP_LOCK_WAIT_SECONDS:-3600}"
 [[ "$LOCK_WAIT" =~ ^[0-9]{1,6}$ ]] || LOCK_WAIT=3600
 # Counted against the run's byte budget for every file it writes (ADR 0039).
@@ -48,7 +52,7 @@ MAX_VOLUMES=8000
 EXPORT_SCRIPT="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/portikus-backup-export"
 MAC_SCRIPT="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/portikus-backup-mac"
 # Also the limits: MIN_AGE_DAYS, retention's own floor, so repeated requested
-# backups cannot prune recent sets, and KEEP_COMPLETE, MIN_FREE_MB, MAX_INDEX_ENTRIES.
+# backups cannot prune recent sets, and KEEP, KEEP_COMPLETE, MIN_FREE_MB, MAX_INDEX_ENTRIES.
 # shellcheck source=/dev/null
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/portikus-backup-lib.sh"
 SET_PATTERN='^[0-9]{8}T[0-9]{6}Z$'
@@ -257,220 +261,247 @@ flock -n "$lock" || die "another backup of ${vm_name} is running"
 exec {host_lock}>"${BACKUP_DIR}/.lock"
 flock -w "$LOCK_WAIT" "$host_lock" || die "another backup on this host ran for over ${LOCK_WAIT} seconds; nothing was kept"
 
-started=$(date +%s)
-stamp=$(date -u +%Y%m%dT%H%M%SZ)
-work="${HOST_DIR}/.partial-${stamp}"
-# Scratch lives beside the set, inside the budget, never in /tmp.
-scratch="${HOST_DIR}/.partial-scratch-${stamp}"
-# A set is renamed into place only when complete; anything else is removed.
-trap 'rm -rf "$scratch" "$work"' EXIT
 # Leftovers of a run that was killed; the lock proves none is live.
 find "$HOST_DIR" -maxdepth 1 -name '.partial-*' -exec rm -rf {} +
-enough_free_space || die "refused by the host: not enough free space"
-# The run's byte budget: what is free now, less the floor it must leave.
-budget=$(( $(df -B1 --output=avail "$BACKUP_DIR" | tail -1 | tr -d ' ') - MIN_FREE_MB * 1048576 ))
-# The MANIFEST, its encrypted copy, its MAC, FAILED and SKIPPED.
-used=$((5 * FILE_OVERHEAD))
-install -d -m 0700 "$work" "$scratch"
-manifest="${scratch}/MANIFEST"
-# On a server the key helper lists only the installed key in the recipients
-# file, and the replaced one too only while it swaps them; a swap stopped
-# between its last two renames leaves both listed.  So each set here is
-# encrypted to the installed key alone, or every later one would still open
-# with the replaced key (SPEC.md section 24.9).  The unit cannot write /etc,
-# so the file itself is put right by the helper's next upload.
-if [ "$local_mode" = yes ]; then
-  python3 "$MAC_SCRIPT" recipient "$MAC_KEY" >"${scratch}/recipients" || die "cannot read the signing key ${MAC_KEY}"
-  RECIPIENTS="${scratch}/recipients"
+pruned_sets=0
+room_note() { [ "$pruned_sets" = 0 ] || printf '; made room by removing %s old set(s)' "$pruned_sets"; }
+if ! enough_free_space; then
+  make_room "$(free_space_need)" "$MAC_KEY" || die "refused by the host: not enough free space"
 fi
 
-# Each listing is read with $(...), not through a pipe, so a failed listing
-# stops the run instead of reading as an empty one.
-version=$(bounded "package version" 256 1 vm "dpkg-query -W -f='\${Version}' portikus")
-must "package version" "$VERSION_PATTERN" "$version"
-counts=$(bounded "row count" 256 1 remote_export counts)
-must "row count" "$COUNTS_PATTERN" "$counts"
-workspace_list=$(bounded "workspace listing" $((MAX_INSTANCES * 64)) "$MAX_INSTANCES" remote_export workspaces)
-volume_list=$(bounded "volume listing" $((MAX_VOLUMES * 40)) "$MAX_VOLUMES" remote_export volumes)
-instance_list=$(bounded "instance listing" $((MAX_INSTANCES * 28)) "$MAX_INSTANCES" remote_export instances)
-mapfile -t workspaces < <(lines "$workspace_list")
-mapfile -t volumes < <(lines "$volume_list")
-mapfile -t instances < <(lines "$instance_list")
-for ws in "${workspaces[@]}"; do
-  must "workspace line" "$WORKSPACE_PATTERN" "$ws"
-done
-declare -A listed_instance=() listed_volume=() workspace_instance=()
-for inst in "${instances[@]}"; do
-  [[ "$inst" =~ $INSTANCE_PATTERN ]] && listed_instance[$inst]=1
-done
-for ws in "${workspaces[@]}"; do
-  workspace_instance[${ws#* }]=1
-done
-# Only the volumes of a listed instance are exported, so made-up names
-# cannot pad the run; an orphaned volume is skipped, not fatal.
-kept_volumes=()
-skipped=()
-for vol in "${volumes[@]}"; do
-  must "volume name" "$VOLUME_PATTERN" "$vol"
-  listed_volume[$vol]=1
-  if [ -n "${listed_instance[${vol%-*}]:-}" ]; then
-    kept_volumes+=("$vol")
-  else
-    skipped+=("$vol")
+# attempt -- make one set.  Run in a subshell: it exits 3, keeping nothing,
+# when it passes its byte budget.
+attempt() {
+  started=$(date +%s)
+  stamp=$(date -u +%Y%m%dT%H%M%SZ)
+  work="${HOST_DIR}/.partial-${stamp}"
+  # Scratch lives beside the set, inside the budget, never in /tmp.
+  scratch="${HOST_DIR}/.partial-scratch-${stamp}"
+  # A set is renamed into place only when complete; anything else is removed.
+  trap 'rm -rf "$scratch" "$work"' EXIT
+  # The run's byte budget: what is free now, less the floor it must leave.
+  budget=$(( $(free_bytes) - MIN_FREE_MB * 1048576 ))
+  # The MANIFEST, its encrypted copy, its MAC, FAILED and SKIPPED.
+  used=$((5 * FILE_OVERHEAD))
+  install -d -m 0700 "$work" "$scratch"
+  manifest="${scratch}/MANIFEST"
+  # On a server the key helper lists only the installed key in the recipients
+  # file, and the replaced one too only while it swaps them; a swap stopped
+  # between its last two renames leaves both listed.  So each set here is
+  # encrypted to the installed key alone, or every later one would still open
+  # with the replaced key (SPEC.md section 24.9).  The unit cannot write /etc,
+  # so the file itself is put right by the helper's next upload.
+  if [ "$local_mode" = yes ]; then
+    python3 "$MAC_SCRIPT" recipient "$MAC_KEY" >"${scratch}/recipients" || die "cannot read the signing key ${MAC_KEY}"
+    RECIPIENTS="${scratch}/recipients"
   fi
-done
-volumes=("${kept_volumes[@]}")
-if [ "${#skipped[@]}" -gt 0 ]; then
-  printf '[backup] WARNING: skipped %s volumes of no listed instance, such as %s\n' \
-    "${#skipped[@]}" "$(printf '%s ' "${skipped[@]:0:3}")" >&2
-fi
-if [ "${#workspaces[@]}" != "$(awk '{ print $4 }' <<<"$counts")" ]; then
-  die "the VM listed ${#workspaces[@]} workspaces but counted $(awk '{ print $4 }' <<<"$counts"); nothing was kept"
-fi
-# A workspace row gets its instance name before the instance exists, so only
-# a workspace whose instance is there must have a home volume in the listing.
-for inst in "${!listed_instance[@]}"; do
-  if [ -n "${workspace_instance[$inst]:-}" ] && [ -z "${listed_volume[${inst}-home]:-}" ]; then
-    die "workspace instance ${inst} exists but the volume listing has no ${inst}-home; nothing was kept"
-  fi
-done
-{
-  echo "portikus-backup 1"
-  echo "created ${stamp}"
-  echo "vm ${VM}"
-  echo "package ${version}"
-  echo "counts ${counts}"
+
+  # Each listing is read with $(...), not through a pipe, so a failed listing
+  # stops the run instead of reading as an empty one.
+  version=$(bounded "package version" 256 1 vm "dpkg-query -W -f='\${Version}' portikus")
+  must "package version" "$VERSION_PATTERN" "$version"
+  counts=$(bounded "row count" 256 1 remote_export counts)
+  must "row count" "$COUNTS_PATTERN" "$counts"
+  workspace_list=$(bounded "workspace listing" $((MAX_INSTANCES * 64)) "$MAX_INSTANCES" remote_export workspaces)
+  volume_list=$(bounded "volume listing" $((MAX_VOLUMES * 40)) "$MAX_VOLUMES" remote_export volumes)
+  instance_list=$(bounded "instance listing" $((MAX_INSTANCES * 28)) "$MAX_INSTANCES" remote_export instances)
+  mapfile -t workspaces < <(lines "$workspace_list")
+  mapfile -t volumes < <(lines "$volume_list")
+  mapfile -t instances < <(lines "$instance_list")
   for ws in "${workspaces[@]}"; do
-    echo "workspace ${ws}"
+    must "workspace line" "$WORKSPACE_PATTERN" "$ws"
   done
-  [ "${#skipped[@]}" -eq 0 ] || echo "skipped ${#skipped[@]}"
-} >"$manifest"
-# In plain text too, so the admin page can show it without the key.
-[ "${#skipped[@]}" -eq 0 ] || echo "${#skipped[@]}" >"${work}/SKIPPED"
-
-# pull NAME MODE COMMAND... -- stream COMMAND's output from the VM into NAME.age.
-pull() {
-  local name=$1 mode=$2
-  shift 2
-  pull_error="the export failed"
-  # .sum, .index, .age and .index.age.
-  used=$((used + 4 * FILE_OVERHEAD))
-  if ! remote_export "$@" \
-    | python3 -c "$INDEXER" "$mode" "${scratch}/${name}.sum" "${scratch}/${name}.index" \
-      "$((budget - used))" "${scratch}/over" "$MAX_PATH_BYTES" "$MAX_INDEX_ENTRIES" \
-    | age -R "$RECIPIENTS" -o "${work}/${name}.age"; then
-    local reason=""
-    if [ -e "${scratch}/over" ]; then
-      reason=$(head -c 200 "${scratch}/over")
-      rm -f "${scratch}/over"
-      # The byte budget stops the whole run; the trap removes the partial set.
-      [[ "$reason" != run:* ]] || die "${name}: ${reason#run: }; nothing was kept"
-      pull_error=${reason#volume: }
+  declare -A listed_instance=() listed_volume=() workspace_instance=()
+  for inst in "${instances[@]}"; do
+    [[ "$inst" =~ $INSTANCE_PATTERN ]] && listed_instance[$inst]=1
+  done
+  for ws in "${workspaces[@]}"; do
+    workspace_instance[${ws#* }]=1
+  done
+  # Only the volumes of a listed instance are exported, so made-up names
+  # cannot pad the run; an orphaned volume is skipped, not fatal.
+  kept_volumes=()
+  skipped=()
+  for vol in "${volumes[@]}"; do
+    must "volume name" "$VOLUME_PATTERN" "$vol"
+    listed_volume[$vol]=1
+    if [ -n "${listed_instance[${vol%-*}]:-}" ]; then
+      kept_volumes+=("$vol")
+    else
+      skipped+=("$vol")
     fi
-    # A failed export still spent its index against the budget.
-    [ ! -e "${scratch}/${name}.index" ] || used=$((used + 2 * $(stat -c %s "${scratch}/${name}.index")))
-    rm -f "${work}/${name}.age" "${scratch}/${name}.index" "${scratch}/${name}.sum"
-    return 1
+  done
+  volumes=("${kept_volumes[@]}")
+  if [ "${#skipped[@]}" -gt 0 ]; then
+    printf '[backup] WARNING: skipped %s volumes of no listed instance, such as %s\n' \
+      "${#skipped[@]}" "$(printf '%s ' "${skipped[@]:0:3}")" >&2
   fi
-  local index_bytes=0
-  [ ! -e "${scratch}/${name}.index" ] || index_bytes=$(stat -c %s "${scratch}/${name}.index")
-  used=$((used + $(cut -d' ' -f1 "${scratch}/${name}.sum") + 2 * index_bytes))
+  if [ "${#workspaces[@]}" != "$(awk '{ print $4 }' <<<"$counts")" ]; then
+    die "the VM listed ${#workspaces[@]} workspaces but counted $(awk '{ print $4 }' <<<"$counts"); nothing was kept"
+  fi
+  # A workspace row gets its instance name before the instance exists, so only
+  # a workspace whose instance is there must have a home volume in the listing.
+  for inst in "${!listed_instance[@]}"; do
+    if [ -n "${workspace_instance[$inst]:-}" ] && [ -z "${listed_volume[${inst}-home]:-}" ]; then
+      die "workspace instance ${inst} exists but the volume listing has no ${inst}-home; nothing was kept"
+    fi
+  done
+  {
+    echo "portikus-backup 1"
+    echo "created ${stamp}"
+    echo "vm ${VM}"
+    echo "package ${version}"
+    echo "counts ${counts}"
+    for ws in "${workspaces[@]}"; do
+      echo "workspace ${ws}"
+    done
+    [ "${#skipped[@]}" -eq 0 ] || echo "skipped ${#skipped[@]}"
+  } >"$manifest"
+  # In plain text too, so the admin page can show it without the key.
+  [ "${#skipped[@]}" -eq 0 ] || echo "${#skipped[@]}" >"${work}/SKIPPED"
+
+  # pull NAME MODE COMMAND... -- stream COMMAND's output from the VM into NAME.age.
+  pull() {
+    local name=$1 mode=$2
+    shift 2
+    pull_error="the export failed"
+    # .sum, .index, .age and .index.age.
+    used=$((used + 4 * FILE_OVERHEAD))
+    if ! remote_export "$@" \
+      | python3 -c "$INDEXER" "$mode" "${scratch}/${name}.sum" "${scratch}/${name}.index" \
+        "$((budget - used))" "${scratch}/over" "$MAX_PATH_BYTES" "$MAX_INDEX_ENTRIES" \
+      | age -R "$RECIPIENTS" -o "${work}/${name}.age"; then
+      local reason=""
+      if [ -e "${scratch}/over" ]; then
+        reason=$(head -c 200 "${scratch}/over")
+        rm -f "${scratch}/over"
+        # The byte budget stops the whole attempt; the trap removes the partial set.
+        if [[ "$reason" == run:* ]]; then info "${name}: ${reason#run: }"; exit 3; fi
+        pull_error=${reason#volume: }
+      fi
+      # A failed export still spent its index against the budget.
+      [ ! -e "${scratch}/${name}.index" ] || used=$((used + 2 * $(stat -c %s "${scratch}/${name}.index")))
+      rm -f "${work}/${name}.age" "${scratch}/${name}.index" "${scratch}/${name}.sum"
+      return 1
+    fi
+    local index_bytes=0
+    [ ! -e "${scratch}/${name}.index" ] || index_bytes=$(stat -c %s "${scratch}/${name}.index")
+    used=$((used + $(cut -d' ' -f1 "${scratch}/${name}.sum") + 2 * index_bytes))
+  }
+
+  info "database"
+  pull db.dump plain db || die "db.dump: the pipeline failed (ssh, index or age)"
+  echo "file db.dump $(cat "${scratch}/db.dump.sum")" >>"$manifest"
+  # Dex's accounts replace the users file's encrypted copy (ADR 0028).
+  has_dex=$(bounded "Dex database check" 8 1 remote_export has-dex)
+  must "Dex database check" '^[01]$' "$has_dex"
+  if [ "$has_dex" = 1 ]; then
+    info "Dex database"
+    pull dex.dump plain dex-db || die "dex.dump: the pipeline failed (ssh, index or age)"
+    echo "file dex.dump $(cat "${scratch}/dex.dump.sum")" >>"$manifest"
+  fi
+  # Without it a restored server cannot check any TOTP or recovery code.
+  has_sfk=$(bounded "second-factor key check" 8 1 remote_export has-second-factor-key)
+  must "second-factor key check" '^[01]$' "$has_sfk"
+  if [ "$has_sfk" = 1 ]; then
+    info "second-factor key"
+    pull second-factor.key plain second-factor-key || die "second-factor.key: the pipeline failed (ssh, index or age)"
+    echo "file second-factor.key $(cat "${scratch}/second-factor.key.sum")" >>"$manifest"
+  fi
+  # The alert channels the admin page set, with their secrets (ADR 0052).
+  has_notify=$(bounded "notification settings check" 8 1 remote_export has-notify)
+  must "notification settings check" '^[01]$' "$has_notify"
+  if [ "$has_notify" = 1 ]; then
+    info "notification settings"
+    pull notify.json plain notify || die "notify.json: the pipeline failed (ssh, index or age)"
+    echo "file notify.json $(cat "${scratch}/notify.json.sum")" >>"$manifest"
+  fi
+
+  failed=()
+  failed_why=()
+  for vol in "${volumes[@]}"; do
+    info "volume ${vol}"
+    if ! pull "$vol" tar volume "$vol"; then
+      printf '[backup] FAIL: %s: %s; carrying on with the other volumes\n' "$vol" "$pull_error" >&2
+      failed+=("$vol")
+      failed_why+=("${vol}: ${pull_error}")
+      echo "failed ${vol}" >>"$manifest"
+      continue
+    fi
+    idmap=$(bounded "volume ID map" 4200 1 remote_export idmap "$vol")
+    [ -z "$idmap" ] || must "volume ID map" "$IDMAP_PATTERN" "$idmap"
+    age -R "$RECIPIENTS" -o "${work}/${vol}.index.age" "${scratch}/${vol}.index"
+    # The index's own size and checksum, so the MAC covers it too.
+    index_sum="$(stat -c %s "${scratch}/${vol}.index") $(sha256sum "${scratch}/${vol}.index" | cut -d' ' -f1)"
+    rm -f "${scratch}/${vol}.index"
+    echo "volume ${vol} $(cat "${scratch}/${vol}.sum") ${idmap:--}" >>"$manifest"
+    echo "index ${vol} ${index_sum}" >>"$manifest"
+  done
+
+  echo "seconds $(($(date +%s) - started))" >>"$manifest"
+  age -R "$RECIPIENTS" -o "${work}/MANIFEST.age" "$manifest"
+  [ "$(stat -c %s "$manifest")" -le 4194304 ] || die "the MANIFEST passed 4 MiB, which restores refuse; nothing was kept"
+  python3 "$MAC_SCRIPT" sign "$MAC_KEY" "$work" || die "could not sign the set; nothing was kept"
+  # Also in plain text, so retention can tell an incomplete set without the key.
+  if [ "${#failed[@]}" -gt 0 ]; then printf '%s\n' "${failed[@]}" >"${work}/FAILED"; fi
+  # Marked before the rename, so a killed channel never leaves a requested set
+  # counting as nightly toward the delete floor (ADR 0039).
+  if [ "${PORTIKUS_BACKUP_REQUESTED:-}" = 1 ]; then : >"${work}/REQUESTED"; fi
+  # -T: a set of the same second is never nested inside another.
+  mv -T "$work" "${HOST_DIR}/${stamp}"
+
+  # Retention, in this VM's directory only: the newest KEEP complete sets
+  # stay, and the newest KEEP incomplete sets newer than the oldest of those.
+  # Complete sets are counted apart, so nights of failed exports never push
+  # out the last good copy of a volume, and cannot fill the disk either.
+  # The floor wins over KEEP: a set younger than MIN_AGE_DAYS, or among the
+  # newest KEEP_COMPLETE complete sets, is never removed.  Complete means the
+  # set earns credit (portikus-backup-lib.sh): a newer set that does not verify
+  # never pushes an older verified one out (SPEC.md section 24.9).
+  now=$(date +%s)
+  mapfile -t sets < <(find "$HOST_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | grep -E "$SET_PATTERN" | sort -r)
+  complete=0
+  incomplete=0
+  for set in "${sets[@]}"; do
+    if { [ "$complete" -lt "$KEEP" ] || [ "$complete" -lt "$KEEP_COMPLETE" ]; } \
+      && [ ! -e "${HOST_DIR}/${set}/FAILED" ] && earns_credit "$MAC_KEY" "${HOST_DIR}/${set}"; then
+      complete=$((complete + 1))
+      continue
+    fi
+    if [ "$complete" -lt "$KEEP" ] && [ "$incomplete" -lt "$KEEP" ]; then
+      incomplete=$((incomplete + 1))
+      continue
+    fi
+    set_epoch=$(date -u -d "${set:0:4}-${set:4:2}-${set:6:2}T${set:9:2}:${set:11:2}:${set:13:2}Z" +%s)
+    if [ $((now - set_epoch)) -lt $((MIN_AGE_DAYS * 86400)) ]; then
+      continue
+    fi
+    info "removing old set ${set}"
+    rm -rf "${HOST_DIR:?}/${set}"
+  done
+
+  info "set ${HOST_DIR}/${stamp}: ${#volumes[@]} volumes, $(du -sh "${HOST_DIR}/${stamp}" | cut -f1), $(($(date +%s) - started)) s$(room_note)"
+  if [ "${#failed[@]}" -gt 0 ]; then
+    # The first three reasons, so the status report says why.
+    why=$(printf '%s; ' "${failed_why[@]:0:3}")
+    die "${#failed[@]} of ${#volumes[@]} volumes failed to export (${why%; }); the set is kept and marked incomplete$(room_note)"
+  fi
 }
 
-info "database"
-pull db.dump plain db || die "db.dump: the pipeline failed (ssh, index or age)"
-echo "file db.dump $(cat "${scratch}/db.dump.sum")" >>"$manifest"
-# Dex's accounts replace the users file's encrypted copy (ADR 0028).
-has_dex=$(bounded "Dex database check" 8 1 remote_export has-dex)
-must "Dex database check" '^[01]$' "$has_dex"
-if [ "$has_dex" = 1 ]; then
-  info "Dex database"
-  pull dex.dump plain dex-db || die "dex.dump: the pipeline failed (ssh, index or age)"
-  echo "file dex.dump $(cat "${scratch}/dex.dump.sum")" >>"$manifest"
-fi
-# Without it a restored server cannot check any TOTP or recovery code.
-has_sfk=$(bounded "second-factor key check" 8 1 remote_export has-second-factor-key)
-must "second-factor key check" '^[01]$' "$has_sfk"
-if [ "$has_sfk" = 1 ]; then
-  info "second-factor key"
-  pull second-factor.key plain second-factor-key || die "second-factor.key: the pipeline failed (ssh, index or age)"
-  echo "file second-factor.key $(cat "${scratch}/second-factor.key.sum")" >>"$manifest"
-fi
-# The alert channels the admin page set, with their secrets (ADR 0052).
-has_notify=$(bounded "notification settings check" 8 1 remote_export has-notify)
-must "notification settings check" '^[01]$' "$has_notify"
-if [ "$has_notify" = 1 ]; then
-  info "notification settings"
-  pull notify.json plain notify || die "notify.json: the pipeline failed (ssh, index or age)"
-  echo "file notify.json $(cat "${scratch}/notify.json.sum")" >>"$manifest"
-fi
-
-failed=()
-failed_why=()
-for vol in "${volumes[@]}"; do
-  info "volume ${vol}"
-  if ! pull "$vol" tar volume "$vol"; then
-    printf '[backup] FAIL: %s: %s; carrying on with the other volumes\n' "$vol" "$pull_error" >&2
-    failed+=("$vol")
-    failed_why+=("${vol}: ${pull_error}")
-    echo "failed ${vol}" >>"$manifest"
-    continue
+set +e
+( set -e; attempt )
+rc=$?
+set -e
+# Stopped at the budget: room for twice the budget it had, then once more.
+if [ "$rc" = 3 ] && [ "$pruned_sets" = 0 ]; then
+  floor=$((MIN_FREE_MB * 1048576))
+  if make_room $((floor + 2 * ($(free_bytes) - floor))) "$MAC_KEY"; then
+    info "trying once more"
+    set +e
+    ( set -e; attempt )
+    rc=$?
+    set -e
   fi
-  idmap=$(bounded "volume ID map" 4200 1 remote_export idmap "$vol")
-  [ -z "$idmap" ] || must "volume ID map" "$IDMAP_PATTERN" "$idmap"
-  age -R "$RECIPIENTS" -o "${work}/${vol}.index.age" "${scratch}/${vol}.index"
-  # The index's own size and checksum, so the MAC covers it too.
-  index_sum="$(stat -c %s "${scratch}/${vol}.index") $(sha256sum "${scratch}/${vol}.index" | cut -d' ' -f1)"
-  rm -f "${scratch}/${vol}.index"
-  echo "volume ${vol} $(cat "${scratch}/${vol}.sum") ${idmap:--}" >>"$manifest"
-  echo "index ${vol} ${index_sum}" >>"$manifest"
-done
-
-echo "seconds $(($(date +%s) - started))" >>"$manifest"
-age -R "$RECIPIENTS" -o "${work}/MANIFEST.age" "$manifest"
-[ "$(stat -c %s "$manifest")" -le 4194304 ] || die "the MANIFEST passed 4 MiB, which restores refuse; nothing was kept"
-python3 "$MAC_SCRIPT" sign "$MAC_KEY" "$work" || die "could not sign the set; nothing was kept"
-# Also in plain text, so retention can tell an incomplete set without the key.
-if [ "${#failed[@]}" -gt 0 ]; then printf '%s\n' "${failed[@]}" >"${work}/FAILED"; fi
-# Marked before the rename, so a killed channel never leaves a requested set
-# counting as nightly toward the delete floor (ADR 0039).
-if [ "${PORTIKUS_BACKUP_REQUESTED:-}" = 1 ]; then : >"${work}/REQUESTED"; fi
-# -T: a set of the same second is never nested inside another.
-mv -T "$work" "${HOST_DIR}/${stamp}"
-
-# Retention, in this VM's directory only: the newest KEEP complete sets
-# stay, and the newest KEEP incomplete sets newer than the oldest of those.
-# Complete sets are counted apart, so nights of failed exports never push
-# out the last good copy of a volume, and cannot fill the disk either.
-# The floor wins over KEEP: a set younger than MIN_AGE_DAYS, or among the
-# newest KEEP_COMPLETE complete sets, is never removed.  Complete means the
-# set earns credit (portikus-backup-lib.sh): a newer set that does not verify
-# never pushes an older verified one out (SPEC.md section 24.9).
-now=$(date +%s)
-mapfile -t sets < <(find "$HOST_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | grep -E "$SET_PATTERN" | sort -r)
-complete=0
-incomplete=0
-for set in "${sets[@]}"; do
-  if { [ "$complete" -lt "$KEEP" ] || [ "$complete" -lt "$KEEP_COMPLETE" ]; } \
-    && [ ! -e "${HOST_DIR}/${set}/FAILED" ] && earns_credit "$MAC_KEY" "${HOST_DIR}/${set}"; then
-    complete=$((complete + 1))
-    continue
-  fi
-  if [ "$complete" -lt "$KEEP" ] && [ "$incomplete" -lt "$KEEP" ]; then
-    incomplete=$((incomplete + 1))
-    continue
-  fi
-  set_epoch=$(date -u -d "${set:0:4}-${set:4:2}-${set:6:2}T${set:9:2}:${set:11:2}:${set:13:2}Z" +%s)
-  if [ $((now - set_epoch)) -lt $((MIN_AGE_DAYS * 86400)) ]; then
-    continue
-  fi
-  info "removing old set ${set}"
-  rm -rf "${HOST_DIR:?}/${set}"
-done
-
-info "set ${HOST_DIR}/${stamp}: ${#volumes[@]} volumes, $(du -sh "${HOST_DIR}/${stamp}" | cut -f1), $(($(date +%s) - started)) s"
-if [ "${#failed[@]}" -gt 0 ]; then
-  # The first three reasons, so the status report says why.
-  why=$(printf '%s; ' "${failed_why[@]:0:3}")
-  die "${#failed[@]} of ${#volumes[@]} volumes failed to export (${why%; }); the set is kept and marked incomplete"
 fi
+[ "$rc" != 3 ] || die "the run passed its byte budget; nothing was kept$(room_note)"
+exit "$rc"

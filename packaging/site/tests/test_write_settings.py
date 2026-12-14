@@ -168,6 +168,22 @@ class WriteSettings(unittest.TestCase):
         self.write({**self.BASE, "trusted_proxies": "10.20.20.10/32", "tunnel": "true", "tunnel_upload_rate": "20"})
         self.assertIn("portikus_shaping_tunnel_mbit: 20\n", self.config())
 
+    def test_the_backup_sets_kept_are_written_and_read_back(self):
+        done = self.run_writer({**self.BASE, "backup_keep": "30"})
+        self.assertEqual(done.stderr, "")
+        self.assertIn("portikus_backup_keep: 30\n", self.config())
+        self.assertEqual(self.read()["answers"]["backup_keep"], "30")
+        # Blank leaves the play's default of 14.
+        self.write(self.BASE)
+        self.assertNotIn("backup_keep", self.config())
+
+    def test_backup_sets_kept_out_of_range_are_left_out_and_said(self):
+        for bad in ("0", "1000", "014", "fourteen", "-3", "1.5"):
+            with self.subTest(value=bad):
+                done = self.run_writer({**self.BASE, "backup_keep": bad})
+                self.assertNotIn("backup_keep", self.config())
+                self.assertIn("backup_keep is not a whole number from 1 to 999", done.stderr)
+
     def test_the_preview_token_is_optional_and_kept_like_the_first(self):
         answers = {**self.BASE, "tls": "letsencrypt", "acme_email": "admin@example.edu",
                    "cloudflare_api_token": "fake-cloudflare-token-one"}

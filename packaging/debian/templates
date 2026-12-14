@@ -377,6 +377,18 @@ Description: Upload rate for the tunnel, in Mbit/s:
  Give a whole number of Mbit/s from 1 to 10000, or leave it blank to send
  at full speed. Below 5 Mbit/s the site itself becomes slow.
 
+Template: portikus/backup_keep
+Type: string
+Default: 14
+Description: Number of backup sets to keep:
+ This server backs itself up every night. The nightly run keeps this many
+ of the newest complete sets and removes older ones. It never removes a
+ set younger than 14 days, nor any of the newest 3 complete sets, and when
+ the backup folder runs short of space it removes older sets first.
+ .
+ Give a whole number from 1 to 999, such as 14 for about two weeks or 30
+ for about a month. The Backups tab on the admin page shows it.
+
 Template: portikus/summary
 Type: boolean
 Default: true

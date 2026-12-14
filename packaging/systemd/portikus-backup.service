@@ -12,6 +12,8 @@ ConditionPathExists=/etc/portikus-backup/recipients.txt
 [Service]
 Type=oneshot
 Environment=PORTIKUS_BACKUP_DIR=/var/backups/portikus
+# The number of sets kept, from portikus setup (SPEC.md section 24.9).
+EnvironmentFile=-/etc/portikus/backup.env
 ExecStart=/usr/lib/portikus/backup/portikus-backup --local
 # The incus command keeps its client settings here, since the home directories are hidden.
 StateDirectory=portikus-backup

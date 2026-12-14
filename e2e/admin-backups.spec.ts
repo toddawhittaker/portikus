@@ -297,6 +297,31 @@ test("sets the host's retention floor keeps cannot be ticked or deleted, and say
 	await expect(page.getByTestId("backup-selected-count")).toHaveText("3 selected");
 });
 
+test("the status card shows the sets the server keeps, read-only, and where to change them", async ({
+	page,
+}) => {
+	hostReport(
+		hostStatus({
+			sets: [backupSet(NEW, []), backupSet(OLD, [])],
+			floor: { keepComplete: 3, keep: 30 },
+		}),
+	);
+	await openTab(page);
+	const row = page.getByTestId("backups-keep");
+	await expect(row).toHaveText(
+		/^The newest 30 complete sets(\. To change it, run sudo portikus setup on this server\.|, as set on the backup host\.)$/,
+	);
+	await expect(row.getByRole("button")).toHaveCount(0);
+	await expect(row.getByRole("textbox")).toHaveCount(0);
+	await expect(page.getByTestId("backups-status")).toContainText("Sets kept");
+	const results = await (await settledAxe(page)).withTags(WCAG_TAGS).analyze();
+	expect(results.violations).toEqual([]);
+
+	// An older host reports no such number, so the card has no such row.
+	hostReport(hostStatus({ sets: [backupSet(NEW, [])], floor: { keepComplete: 3 } }));
+	await expect(row).toHaveCount(0, SOON);
+});
+
 test("an older host that reports no floor keeps only the newest complete set marked", async ({
 	page,
 }) => {
