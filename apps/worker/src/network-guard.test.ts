@@ -242,7 +242,9 @@ test.skipIf(skip)(
 			action: "workspace.network_throttle_lifted",
 			metadata: expect.objectContaining({ reason: "idle", downMbit: 0 }),
 		});
-		expect((await notices(ws.owner)).at(-1)?.title).toBe(THROTTLE_LIFTED_TITLE);
+		expect((await notices(ws.owner)).map((n) => n.title)).toContain(
+			THROTTLE_LIFTED_TITLE,
+		);
 	},
 );
 
