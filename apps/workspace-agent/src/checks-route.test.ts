@@ -715,8 +715,7 @@ sys.exit(code)'`,
 
 test("the finished runs of a project are served for the control plane", async () => {
 	await writeChecks(JSON.stringify(CHECKS));
-	// Earlier tests share this agent and may still finish runs of their own,
-	// so the run is found by its id rather than by its place in the list.
+	// The run is found by its id rather than by its place in the list.
 	const started = (await call("POST", `/projects/${SLUG}/checks/lint/runs`)).json();
 	await vi.waitFor(
 		async () => {

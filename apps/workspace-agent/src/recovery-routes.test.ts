@@ -360,8 +360,8 @@ test("aside folders are listed and deleted by point id, and only those", async (
 });
 
 test("logs carry ids and sizes, never file names", async () => {
-	// This test makes its own log lines, so it passes in any test order.
-	logs.lines.length = 0;
+	// This test makes its own log lines, so it passes in any test order; the
+	// lines earlier tests left are kept, so their routes are checked too.
 	const projectId = randomUUID();
 	const pointId = randomUUID();
 	const made = AgentCreateRecoveryPointResponse.parse(
