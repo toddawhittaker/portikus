@@ -1,7 +1,6 @@
 import {
 	type InstanceLimits,
 	instanceLimits,
-	NetworkThrottle,
 	SITE_LIMIT_COLUMNS,
 	sameInstanceLimits,
 	WorkspaceLimits,

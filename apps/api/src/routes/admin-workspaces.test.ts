@@ -1389,6 +1389,28 @@ describe("per-workspace limits", () => {
 		},
 	);
 
+	// SPEC.md section 19.4: Incus refuses the whole request when one limit is too large.
+	dbTest(
+		"more memory than the host has is refused; an unknown host is not checked",
+		async () => {
+			expect((await putLimits({ ...NO_LIMITS, memoryMiB: 262144 })).statusCode).toBe(
+				204,
+			);
+			await world.db
+				.insertInto("health_samples")
+				.values({
+					sample: JSON.stringify(
+						sample({ memory: { usedBytes: 1, totalBytes: 8 * 2 ** 30 } }),
+					),
+				})
+				.execute();
+			const res = await putLimits({ ...NO_LIMITS, memoryMiB: 8193 });
+			expect(res.statusCode).toBe(400);
+			expect(res.json().message).toBe("This host has only 8192 MiB of memory.");
+			expect((await putLimits({ ...NO_LIMITS, memoryMiB: 8192 })).statusCode).toBe(204);
+		},
+	);
+
 	dbTest("more CPUs than the host has are refused", async () => {
 		await world.db
 			.insertInto("health_samples")

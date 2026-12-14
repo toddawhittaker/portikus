@@ -216,7 +216,7 @@ async function judgeNetworkTrip(
 			.where("id", "=", id)
 			.forUpdate()
 			.executeTakeFirst();
-		if (!current || current.state !== "running") return false;
+		if (current?.state !== "running") return false;
 		// An unreadable row is replaced, as the guard treats it as no throttle.
 		const before = NetworkThrottle.safeParse(current.network_throttle);
 		const base: NetworkThrottle = before.success

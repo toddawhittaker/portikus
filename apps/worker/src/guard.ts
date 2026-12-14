@@ -12,7 +12,6 @@ import {
 	THROTTLE_LIFTED_TITLE,
 	type ThrottleHoldPlatform,
 	throttleHold,
-	type UsageSample,
 } from "@portikus/contracts";
 import {
 	type Database,
