@@ -35,10 +35,9 @@ describe("nextClaudeSettings", () => {
 		});
 	});
 
-	test("a new model at Auto re-sends the mode its start would take", () => {
+	test("a new model at Auto sends the mode only when its start mode differs", () => {
 		expect(nextClaudeSettings(START, { model: "sonnet" }, MODELS)).toEqual({
 			model: "sonnet",
-			mode: "auto",
 		});
 		expect(nextClaudeSettings(START, { model: "haiku" }, MODELS)).toEqual({
 			model: "haiku",
@@ -58,7 +57,6 @@ describe("nextClaudeSettings", () => {
 		expect(nextClaudeSettings(max, { model: "sonnet" }, MODELS)).toEqual({
 			model: "sonnet",
 			effort: "medium",
-			mode: "auto",
 		});
 	});
 
@@ -72,7 +70,6 @@ describe("nextClaudeSettings", () => {
 	test("without a model list, a model change keeps the effort", () => {
 		expect(nextClaudeSettings(START, { model: "sonnet" }, null)).toEqual({
 			model: "sonnet",
-			mode: "auto",
 		});
 		expect(nextClaudeSettings(START, { effort: "max" }, null)).toEqual({
 			effort: "max",
@@ -91,7 +88,7 @@ describe("nextClaudeSettings", () => {
 		);
 		expect(
 			nextClaudeSettings(START, { model: "sonnet", effort: "high" }, MODELS),
-		).toEqual({ model: "sonnet", effort: "high", mode: "auto" });
+		).toEqual({ model: "sonnet", effort: "high" });
 	});
 
 	test("an effort the SDK has no level for is refused even when listed", () => {

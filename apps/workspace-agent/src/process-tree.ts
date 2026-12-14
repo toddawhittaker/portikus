@@ -13,6 +13,7 @@ import {
 	readStat,
 	STOP_GRACE_MS,
 	type StatLine,
+	signalIfSame,
 } from "./processes.js";
 
 /** One process, identified by pid and start time so a reused pid is never hit. */
@@ -134,9 +135,16 @@ export function processesWithEnv(entry: string, procRoot = "/proc"): TreeProcess
 	return found;
 }
 
-function signal(pid: number, name: NodeJS.Signals): void {
+/** Signal a target only while its start time still matches, read just before the kill. */
+async function signal(target: TreeProcess, name: NodeJS.Signals): Promise<void> {
 	try {
-		process.kill(pid, name);
+		await signalIfSame(
+			"/proc",
+			target.pid,
+			Number(target.startTime),
+			name,
+			(pid, sig) => process.kill(pid, sig),
+		);
 	} catch {
 		// Already gone, or not ours to signal.
 	}
@@ -153,9 +161,7 @@ export async function stopProcesses(
 	graceMs: number = STOP_GRACE_MS,
 	rootPid?: number,
 ): Promise<void> {
-	for (const target of targets) {
-		if (await alive(target)) signal(target.pid, "SIGTERM");
-	}
+	for (const target of targets) await signal(target, "SIGTERM");
 	const left = await survivors(targets, graceMs);
 	if (rootPid !== undefined && targets.length > 0) {
 		const known = new Set(left.map((target) => target.pid));
@@ -163,9 +169,7 @@ export async function stopProcesses(
 			if (!known.has(member.pid)) left.push(member);
 		}
 	}
-	for (const target of left) {
-		if (await alive(target)) signal(target.pid, "SIGKILL");
-	}
+	for (const target of left) await signal(target, "SIGKILL");
 }
 
 /** Poll until every target has exited or `graceMs` passes; returns those still alive. */

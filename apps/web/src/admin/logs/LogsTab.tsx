@@ -17,7 +17,7 @@ import {
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { type FormEvent, useRef, useState } from "react";
 import { focusField } from "../../second-factor/focusField.js";
-import { SortAnnouncement, useAnnouncedSort } from "../../table/announce.js";
+import { TableAnnouncement, useAnnouncedSort } from "../../table/announce.js";
 import { AdminSection } from "../AdminSection.js";
 import {
 	personLabel,
@@ -418,7 +418,7 @@ export function LogsTab() {
 				// A setting, not a filter: it sits with the results' own controls, clear of the filter bar.
 				settings={<ServiceLogLevel />}
 			/>
-			<SortAnnouncement text={announcement} testId="logs-sort-announce" />
+			<TableAnnouncement text={announcement} testId="logs-sort-announce" />
 		</AdminSection>
 	);
 }

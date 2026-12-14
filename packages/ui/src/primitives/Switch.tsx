@@ -24,7 +24,8 @@ export interface SwitchProps {
  * thumb is a sibling that follows its checked state. In forced-colors mode
  * the author backgrounds become Canvas, so the system colours below keep the
  * state visible: a Highlight track under a HighlightText thumb when on, an
- * outlined track with a ButtonText thumb when off.
+ * outlined track with a ButtonText thumb when off. An unavailable switch
+ * drops to GrayText throughout, so it still reads as unavailable.
  */
 export function Switch({
 	label,
@@ -44,7 +45,9 @@ export function Switch({
 		<label
 			className={cx(
 				"inline-flex w-fit items-center gap-2",
-				ariaDisabled ? "cursor-not-allowed text-ink-muted" : "cursor-pointer",
+				ariaDisabled
+					? "cursor-not-allowed text-ink-muted forced-colors:text-[GrayText]"
+					: "cursor-pointer",
 				className,
 			)}
 		>
@@ -54,7 +57,12 @@ export function Switch({
 					type="checkbox"
 					// biome-ignore lint/a11y/useAriaPropsForRole: a native checkbox exposes its checked state itself, so aria-checked would only repeat it.
 					role="switch"
-					className="pk-focus-ring peer m-0 h-5 w-9 cursor-[inherit] appearance-none rounded-full border border-line-strong bg-surface-sunken checked:border-accent checked:bg-accent forced-colors:border-[ButtonText] forced-colors:checked:border-[ButtonText] forced-colors:checked:bg-[Highlight]"
+					className={cx(
+						"pk-focus-ring peer m-0 h-5 w-9 cursor-[inherit] appearance-none rounded-full border border-line-strong bg-surface-sunken checked:border-accent checked:bg-accent",
+						ariaDisabled
+							? "forced-colors:border-[GrayText] forced-colors:checked:border-[GrayText] forced-colors:checked:bg-[GrayText]"
+							: "forced-colors:border-[ButtonText] forced-colors:checked:border-[ButtonText] forced-colors:checked:bg-[Highlight]",
+					)}
 					checked={checked}
 					aria-labelledby={labelId}
 					aria-describedby={describedBy}
@@ -74,7 +82,12 @@ export function Switch({
 					}}
 				/>
 				<span
-					className="pointer-events-none absolute start-1 top-1 size-3 rounded-full bg-ink-muted transition-transform duration-[var(--duration-fast)] ease-[var(--ease-standard)] peer-checked:translate-x-4 peer-checked:bg-on-accent forced-colors:bg-[ButtonText] forced-colors:peer-checked:bg-[HighlightText]"
+					className={cx(
+						"pointer-events-none absolute start-1 top-1 size-3 rounded-full bg-ink-muted transition-transform duration-[var(--duration-fast)] ease-[var(--ease-standard)] peer-checked:translate-x-4 peer-checked:bg-on-accent",
+						ariaDisabled
+							? "forced-colors:bg-[GrayText] forced-colors:peer-checked:bg-[Canvas]"
+							: "forced-colors:bg-[ButtonText] forced-colors:peer-checked:bg-[HighlightText]",
+					)}
 					aria-hidden={true}
 				/>
 			</span>

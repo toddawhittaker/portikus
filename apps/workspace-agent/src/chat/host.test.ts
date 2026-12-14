@@ -24,7 +24,7 @@ import type { ChatEventBody } from "./agent.js";
 import type { ClaudeLimitWindows } from "./claude-adapter.js";
 import { HANDOFF_COMMAND_INFO } from "./fresh-start.js";
 import type { HandoffSegment } from "./handoff.js";
-import { ChatHost, type ChatSdk } from "./host.js";
+import { ChatHost, type ChatSdk, SETTINGS_CHANGE_TIMEOUT_MS } from "./host.js";
 import {
 	type ChatSwapState,
 	chatSessionsDir,
@@ -98,13 +98,19 @@ class FakeQuery {
 		return undefined;
 	}
 	modelFailure: Error | null = null;
+	/** When set, each model change waits on it, so a test can overlap two changes. */
+	modelGate: Promise<void> | null = null;
 	async setModel(model?: string) {
 		this.calls.push(`model:${model}`);
+		await this.modelGate;
 		if (this.modelFailure) throw this.modelFailure;
 	}
 	modeFailure: Error | null = null;
+	/** When set, each mode change waits on it, so a test can hold one open. */
+	modeGate: Promise<void> | null = null;
 	async setPermissionMode(mode: string) {
 		this.calls.push(`mode:${mode}`);
+		await this.modeGate;
 		if (this.modeFailure) throw this.modeFailure;
 	}
 	/** The flag layer as the SDK documents it: top-level keys shallow-merge. */
@@ -2215,7 +2221,10 @@ describe("models", () => {
 			};
 		};
 
-		/** Sends a change that fails; returns the SDK calls it made. Nothing is broadcast. */
+		/**
+		 * Sends a change that fails; returns the SDK calls it made and the
+		 * settings broadcast before its error, if any.
+		 */
 		const failing = async (
 			fake: FakeQuery,
 			a: Client,
@@ -2228,8 +2237,10 @@ describe("models", () => {
 			a.send({ type: "set", ...set });
 			await vi.waitFor(() => expect(ofType(a, "error")).toHaveLength(errors + 1));
 			expect(ofType(a, "error").at(-1)?.message).toBe(message);
-			expect(ofType(a, "settings")).toHaveLength(count);
-			return fake.calls.slice(before);
+			return {
+				calls: fake.calls.slice(before),
+				broadcast: ofType(a, "settings").slice(count),
+			};
 		};
 
 		/** What the agent holds now, as the next successful change broadcasts it. */
@@ -2240,10 +2251,10 @@ describe("models", () => {
 			return (await change(fake, a, {})).settings;
 		};
 
-		test("the model alone keeps an effort it offers, and an Auto chat re-sends Auto", async () => {
+		test("the model alone keeps an effort it offers, and an Auto chat stays at Auto unsent", async () => {
 			const { fake, a } = await ready();
 			const result = await change(fake, a, { model: "sonnet" });
-			expect(result.calls).toEqual(["model:sonnet", "mode:auto"]);
+			expect(result.calls).toEqual(["model:sonnet"]);
 			expect(result.settings).toMatchObject({
 				agent: "claude",
 				model: "sonnet",
@@ -2256,7 +2267,7 @@ describe("models", () => {
 			const { fake, a } = await ready();
 			await change(fake, a, { effort: "max" });
 			const result = await change(fake, a, { model: "sonnet" });
-			expect(result.calls).toEqual(["model:sonnet", "effort:medium", "mode:auto"]);
+			expect(result.calls).toEqual(["model:sonnet", "effort:medium"]);
 			expect(result.settings).toMatchObject({ model: "sonnet", effort: "medium" });
 		});
 
@@ -2343,13 +2354,13 @@ describe("models", () => {
 
 		test("an invalid value calls nothing, stores nothing and broadcasts nothing", async () => {
 			const { fake, a } = await ready();
-			const calls = await failing(
+			const result = await failing(
 				fake,
 				a,
 				{ model: "haiku", effort: "max" },
 				"This model does not offer that effort.",
 			);
-			expect(calls).toEqual([]);
+			expect(result).toEqual({ calls: [], broadcast: [] });
 			expect(await stored(fake, a)).toMatchObject({
 				model: "opus",
 				effort: "medium",
@@ -2360,13 +2371,13 @@ describe("models", () => {
 		test("setModel failing stores nothing and broadcasts nothing", async () => {
 			const { fake, a } = await ready();
 			fake.modelFailure = new Error("model_refused");
-			const calls = await failing(
+			const result = await failing(
 				fake,
 				a,
 				{ model: "sonnet", effort: "high", mode: "plan" },
 				"model_refused",
 			);
-			expect(calls).toEqual(["model:sonnet"]);
+			expect(result).toEqual({ calls: ["model:sonnet"], broadcast: [] });
 			expect(await stored(fake, a)).toMatchObject({
 				model: "opus",
 				effort: "medium",
@@ -2374,52 +2385,255 @@ describe("models", () => {
 			});
 		});
 
-		test("applyFlagSettings failing after setModel keeps the model, unbroadcast", async () => {
+		test("an effort alone failing stores nothing and broadcasts nothing", async () => {
 			const { fake, a } = await ready();
 			fake.flagFailure = new Error("settings_not_applied");
-			const calls = await failing(
-				fake,
-				a,
-				{ model: "sonnet", effort: "high", mode: "plan" },
-				"settings_not_applied",
-			);
-			expect(calls).toEqual(["model:sonnet", "effort:high"]);
+			const result = await failing(fake, a, { effort: "low" }, "settings_not_applied");
+			expect(result).toEqual({ calls: ["effort:low"], broadcast: [] });
 			expect(await stored(fake, a)).toMatchObject({
-				model: "sonnet",
+				model: "opus",
 				effort: "medium",
 				mode: "auto",
 			});
 		});
 
-		test("an implied effort move failing keeps the model and the old effort", async () => {
+		test("an effort failing in a change with a mode and no model still sets the mode", async () => {
+			const { fake, a } = await ready();
+			fake.flagFailure = new Error("settings_not_applied");
+			const result = await failing(
+				fake,
+				a,
+				{ effort: "low", mode: "plan" },
+				"settings_not_applied",
+			);
+			expect(result.calls).toEqual(["effort:low", "mode:plan"]);
+			expect(result.broadcast).toMatchObject([
+				{
+					type: "settings",
+					agent: "claude",
+					model: "opus",
+					effort: "medium",
+					mode: "plan",
+				},
+			]);
+		});
+
+		test("applyFlagSettings failing after setModel still sets the mode and broadcasts both", async () => {
+			const { fake, a } = await ready();
+			fake.flagFailure = new Error("settings_not_applied");
+			const result = await failing(
+				fake,
+				a,
+				{ model: "sonnet", effort: "high", mode: "plan" },
+				"settings_not_applied",
+			);
+			expect(result.calls).toEqual(["model:sonnet", "effort:high", "mode:plan"]);
+			expect(result.broadcast).toMatchObject([
+				{
+					type: "settings",
+					agent: "claude",
+					model: "sonnet",
+					effort: "medium",
+					mode: "plan",
+				},
+			]);
+		});
+
+		test("an implied effort move failing on a model without Auto still takes the chat to Ask", async () => {
 			const { fake, a } = await ready();
 			await change(fake, a, { effort: "max" });
 			fake.flagFailure = new Error("settings_not_applied");
-			const calls = await failing(fake, a, { model: "haiku" }, "settings_not_applied");
-			// The mode step is never reached, so the chat stays at Auto on a model without it.
-			expect(calls).toEqual(["model:haiku", "effort:medium"]);
-			expect(await stored(fake, a)).toMatchObject({
-				model: "haiku",
-				effort: "max",
-				mode: "auto",
+			const result = await failing(fake, a, { model: "haiku" }, "settings_not_applied");
+			expect(result.calls).toEqual(["model:haiku", "effort:medium", "mode:default"]);
+			expect(result.broadcast).toMatchObject([
+				{
+					type: "settings",
+					agent: "claude",
+					model: "haiku",
+					effort: "max",
+					mode: "default",
+				},
+			]);
+		});
+
+		test("a change made while another is in flight is worked out after it, so it is not undone", async () => {
+			const { fake, a } = await ready();
+			let release = () => {};
+			fake.modelGate = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			// Moving off Auto sends Ask after the model; the mode change that
+			// follows must not be overridden by that Ask.
+			a.send({ type: "set", model: "haiku" });
+			await vi.waitFor(() => expect(fake.calls).toEqual(["model:haiku"]));
+			a.send({ type: "set", mode: "plan" });
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(fake.calls).toEqual(["model:haiku"]);
+			release();
+			await vi.waitFor(() =>
+				expect(ofType(a, "settings").at(-1)).toMatchObject({
+					model: "haiku",
+					mode: "plan",
+				}),
+			);
+			expect(fake.calls).toEqual(["model:haiku", "mode:default", "mode:plan"]);
+		});
+
+		test("a change that fails does not stop the one queued behind it", async () => {
+			const { fake, a } = await ready();
+			let release = () => {};
+			fake.modelGate = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			fake.modelFailure = new Error("model_refused");
+			a.send({ type: "set", model: "sonnet" });
+			await vi.waitFor(() => expect(fake.calls).toEqual(["model:sonnet"]));
+			a.send({ type: "set", mode: "plan" });
+			release();
+			await vi.waitFor(() =>
+				expect(ofType(a, "error").map((e) => e.message)).toEqual(["model_refused"]),
+			);
+			await vi.waitFor(() =>
+				expect(ofType(a, "settings").at(-1)).toMatchObject({
+					model: "opus",
+					mode: "plan",
+				}),
+			);
+			expect(fake.calls).toEqual(["model:sonnet", "mode:plan"]);
+		});
+
+		describe("a change that Claude never answers", () => {
+			afterEach(() => {
+				vi.useRealTimers();
+			});
+
+			/**
+			 * Like vi.waitFor, but on the real clock: waitFor ticks the fake one
+			 * while the socket is still delivering, which would run the limit out.
+			 */
+			const settle = async (check: () => void) => {
+				for (let tries = 0; tries < 200; tries++) {
+					try {
+						return check();
+					} catch {
+						await new Promise((resolve) => setImmediate(resolve));
+					}
+				}
+				check();
+			};
+
+			/** A model change that never settles until the test releases it. */
+			const stall = (fake: FakeQuery) => {
+				let release = () => {};
+				fake.modelGate = new Promise<void>((resolve) => {
+					release = resolve;
+				});
+				return () => release();
+			};
+
+			test("rejects its caller after the limit and lets the next change through", async () => {
+				const { fake, a } = await ready();
+				vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+				stall(fake);
+				a.send({ type: "set", model: "sonnet" });
+				await settle(() => expect(fake.calls).toEqual(["model:sonnet"]));
+				a.send({ type: "set", mode: "plan" });
+				await vi.advanceTimersByTimeAsync(SETTINGS_CHANGE_TIMEOUT_MS - 1);
+				expect(ofType(a, "error")).toEqual([]);
+				expect(fake.calls).toEqual(["model:sonnet"]);
+				await vi.advanceTimersByTimeAsync(1);
+				await settle(() =>
+					expect(ofType(a, "error").map((e) => e.message)).toEqual([
+						"Claude did not answer the settings change in time. Try again.",
+					]),
+				);
+				await settle(() =>
+					expect(ofType(a, "settings").at(-1)).toMatchObject({
+						model: "opus",
+						mode: "plan",
+					}),
+				);
+				expect(fake.calls).toEqual(["model:sonnet", "mode:plan"]);
+			});
+
+			test("writes and broadcasts nothing when it settles late", async () => {
+				const { fake, a } = await ready();
+				vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+				const release = stall(fake);
+				const broadcasts = ofType(a, "settings").length;
+				a.send({ type: "set", model: "sonnet", effort: "high", mode: "plan" });
+				await settle(() => expect(fake.calls).toEqual(["model:sonnet"]));
+				await vi.advanceTimersByTimeAsync(SETTINGS_CHANGE_TIMEOUT_MS);
+				await settle(() => expect(ofType(a, "error")).toHaveLength(1));
+				release();
+				await vi.advanceTimersByTimeAsync(0);
+				await new Promise((resolve) => setImmediate(resolve));
+				// Its remaining steps never ran, and nothing was stored or sent.
+				expect(fake.calls).toEqual(["model:sonnet"]);
+				expect(ofType(a, "settings")).toHaveLength(broadcasts);
+				expect(await stored(fake, a)).toMatchObject({
+					model: "opus",
+					effort: "medium",
+					mode: "auto",
+				});
+			});
+
+			test("a new session's changes still wait behind the old session's, so none run at once", async () => {
+				const { fake, a } = await ready();
+				vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+				// X is stuck on the first session, and A is queued behind it.
+				stall(fake);
+				a.send({ type: "set", model: "sonnet" });
+				await settle(() => expect(fake.calls).toEqual(["model:sonnet"]));
+				a.send({ type: "set", mode: "plan" });
+				// The first session ends and a second starts; B queues on it.
+				fake.close();
+				await settle(() => expect(ofType(a, "error")).toHaveLength(1));
+				a.send({ type: "send", text: "again", attachments: [] });
+				await settle(() => expect(queries).toHaveLength(2));
+				const next = queries[1] as FakeQuery;
+				let releaseA = () => {};
+				next.modeGate = new Promise<void>((resolve) => {
+					releaseA = resolve;
+				});
+				a.send({ type: "set", mode: "default" });
+				await new Promise((resolve) => setImmediate(resolve));
+				expect(next.calls).toEqual([]);
+				// X times out: A starts on the second session and B still waits.
+				await vi.advanceTimersByTimeAsync(SETTINGS_CHANGE_TIMEOUT_MS);
+				await settle(() => expect(next.calls).toEqual(["mode:plan"]));
+				await new Promise((resolve) => setImmediate(resolve));
+				expect(next.calls).toEqual(["mode:plan"]);
+				releaseA();
+				await settle(() => expect(next.calls).toEqual(["mode:plan", "mode:default"]));
+				await settle(() =>
+					expect(ofType(a, "settings").at(-1)).toMatchObject({
+						model: "opus",
+						mode: "default",
+					}),
+				);
 			});
 		});
 
-		test("setPermissionMode failing keeps the model and effort, unbroadcast", async () => {
+		test("setPermissionMode failing broadcasts the model and effort it took", async () => {
 			const { fake, a } = await ready();
 			fake.modeFailure = new Error("mode_refused");
-			const calls = await failing(
+			const result = await failing(
 				fake,
 				a,
 				{ model: "sonnet", effort: "high", mode: "plan" },
 				"mode_refused",
 			);
-			expect(calls).toEqual(["model:sonnet", "effort:high", "mode:plan"]);
-			expect(await stored(fake, a)).toMatchObject({
-				model: "sonnet",
-				effort: "high",
-				mode: "auto",
-			});
+			expect(result.calls).toEqual(["model:sonnet", "effort:high", "mode:plan"]);
+			expect(result.broadcast).toMatchObject([
+				{
+					type: "settings",
+					agent: "claude",
+					model: "sonnet",
+					effort: "high",
+					mode: "auto",
+				},
+			]);
 		});
 	});
 

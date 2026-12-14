@@ -257,8 +257,9 @@ export interface StopOptions extends SignalOptions {
 
 /**
  * The one way a stop path signals a process (SPEC.md §18.3). It re-reads the
- * process so a reused PID or a protected process is never hit. False when the
- * process exited between the read and the signal.
+ * process so a reused PID or a protected process is never hit, then checks
+ * the start time once more just before the signal. False when the process
+ * exited or its PID was reused between the read and the signal.
  */
 export async function signalProcess(
 	pid: number,
@@ -276,8 +277,7 @@ export async function signalProcess(
 		throw new AgentFailure("PROCESS_PROTECTED", "this process is protected");
 	}
 	try {
-		options.kill(pid, signal);
-		return true;
+		return await signalIfSame(options.procRoot, pid, startTicks, signal, options.kill);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
 		if ((error as NodeJS.ErrnoException).code === "EPERM") {
@@ -285,6 +285,25 @@ export async function signalProcess(
 		}
 		throw error;
 	}
+}
+
+/**
+ * Send `signal` only while `pid` is still the process that started at
+ * `startTicks`, read from /proc again just before the kill, so a PID reused
+ * since an earlier check is skipped (SPEC.md §24). The microseconds between
+ * this read and the kill remain open; that gap is accepted. False when the
+ * process is gone or its PID now names another process.
+ */
+export async function signalIfSame(
+	procRoot: string,
+	pid: number,
+	startTicks: number,
+	signal: NodeJS.Signals,
+	kill: (pid: number, signal: NodeJS.Signals) => void,
+): Promise<boolean> {
+	if (await gone(procRoot, pid, startTicks)) return false;
+	kill(pid, signal);
+	return true;
 }
 
 /**

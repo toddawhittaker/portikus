@@ -68,7 +68,8 @@ export function nextClaudeSettings(
 	if (change.mode !== undefined) {
 		steps.mode = change.mode;
 	} else if (change.model !== undefined && settings.mode === "auto") {
-		steps.mode = chatStartMode(models ?? [], change.model);
+		const mode = chatStartMode(models ?? [], change.model);
+		if (mode !== settings.mode) steps.mode = mode;
 	}
 	return steps;
 }

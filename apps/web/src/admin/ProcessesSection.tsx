@@ -15,7 +15,7 @@ import { z } from "zod";
 import { ApiError, request, sendJson } from "../api/request.js";
 import { formatBytes, formatCpu } from "../monitor/format.js";
 import { stopErrorText } from "../monitor/stop.js";
-import { SortAnnouncement, useAnnouncedSort } from "../table/announce.js";
+import { TableAnnouncement, useAnnouncedSort } from "../table/announce.js";
 import { SortHeader } from "../table/SortHeader.js";
 import { type SortState, sortText } from "../table/sort.js";
 
@@ -284,7 +284,7 @@ export function ProcessesSection({
 			<span role="status" className="sr-only" data-testid="processes-announce">
 				{announcement}
 			</span>
-			<SortAnnouncement text={sortSpoken} testId="processes-sort-announce" />
+			<TableAnnouncement text={sortSpoken} testId="processes-sort-announce" />
 			{!running ? (
 				<p className="pk-text-compact pk-muted m-0">The workspace is not running.</p>
 			) : reading.phase === "idle" ? (

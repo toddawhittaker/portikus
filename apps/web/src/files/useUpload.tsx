@@ -28,10 +28,37 @@ async function runWithLimit<T>(
 	await Promise.all(workers);
 }
 
+/**
+ * Puts focus back on the control it was on, if that control still takes it:
+ * a mounted but hidden or disabled element ignores `focus()`. Returns whether
+ * focus landed.
+ */
+function restoreOpener(opener: Element | null): boolean {
+	if (
+		!(opener instanceof HTMLElement) ||
+		!opener.isConnected ||
+		opener === document.body
+	) {
+		return false;
+	}
+	opener.focus();
+	return document.activeElement === opener;
+}
+
+/** Whether focus is on the page body or inside the toast stack, so taking it steals nothing. */
+function focusIsAdrift(): boolean {
+	const active = document.activeElement;
+	return (
+		!active || active === document.body || active.closest(".pk-toast-viewport") !== null
+	);
+}
+
 export function useUpload(
 	/** The mutations object is new on every render; the handlers read it through a ref. */
 	mutations: FileMutations,
 	fail: (error: unknown) => void,
+	/** Puts focus on the tree row for a path, or on the tree's own stop when that row is not drawn. */
+	focusRow: (path: string) => void,
 ) {
 	const toast = useToast();
 	const input = useRef<HTMLInputElement | null>(null);
@@ -39,42 +66,63 @@ export function useUpload(
 	const mutationsRef = useRef<FileMutations>(mutations);
 	mutationsRef.current = mutations;
 
-	const uploadOne: (dir: string, file: File, replace: boolean) => Promise<void> =
-		useCallback(
-			async (dir: string, file: File, replace: boolean): Promise<void> => {
-				try {
-					await mutationsRef.current.upload.mutateAsync({
-						path: joinPath(dir, file.name),
-						file,
-						replace,
+	const uploadOne: (
+		dir: string,
+		file: File,
+		replace: boolean,
+		opener: Element | null,
+	) => Promise<void> = useCallback(
+		async (
+			dir: string,
+			file: File,
+			replace: boolean,
+			opener: Element | null,
+		): Promise<void> => {
+			try {
+				await mutationsRef.current.upload.mutateAsync({
+					path: joinPath(dir, file.name),
+					file,
+					replace,
+				});
+			} catch (error) {
+				// A clash is the one failure with an obvious next step.
+				if (!replace && isFileExists(error)) {
+					const returnFocus = () => {
+						if (!restoreOpener(opener)) focusRow(joinPath(dir, file.name));
+					};
+					// Choosing Replace answers the question, so the toast goes with it.
+					const dismiss = toast.show({
+						...fileErrorToast(error),
+						// Escape, the close button and a pointer swipe all dismiss the toast and leave focus on the empty toast stack; a click elsewhere does not.
+						onDismiss: () => {
+							// Radix moves focus to the stack as it closes, so look once that has happened.
+							setTimeout(() => {
+								if (focusIsAdrift()) returnFocus();
+							}, 0);
+						},
+						actions: (
+							<Button
+								size="sm"
+								variant="secondary"
+								data-testid="upload-replace"
+								onClick={() => {
+									dismiss();
+									// The toast held focus and is gone, so focus would fall to the page (SPEC.md section 25.8).
+									returnFocus();
+									void uploadOne(dir, file, true, opener);
+								}}
+							>
+								Replace
+							</Button>
+						),
 					});
-				} catch (error) {
-					// A clash is the one failure with an obvious next step.
-					if (!replace && isFileExists(error)) {
-						// Choosing Replace answers the question, so the toast goes with it.
-						const dismiss = toast.show({
-							...fileErrorToast(error),
-							actions: (
-								<Button
-									size="sm"
-									variant="secondary"
-									data-testid="upload-replace"
-									onClick={() => {
-										dismiss();
-										void uploadOne(dir, file, true);
-									}}
-								>
-									Replace
-								</Button>
-							),
-						});
-						return;
-					}
-					fail(error);
+					return;
 				}
-			},
-			[fail, toast],
-		);
+				fail(error);
+			}
+		},
+		[fail, focusRow, toast],
+	);
 
 	const uploadInto = useCallback(
 		(dir: string, files: FileList | File[]) => {
@@ -96,8 +144,11 @@ export function useUpload(
 				}
 				accepted.push(file);
 			}
+			// What had focus when the upload began (the menu button, or whatever held it
+			// when files were dropped) is where it goes back to; the page body is no place.
+			const opener = document.activeElement;
 			void runWithLimit(accepted, UPLOAD_CONCURRENCY, (file) =>
-				uploadOne(dir, file, false),
+				uploadOne(dir, file, false, opener),
 			);
 		},
 		[toast, uploadOne],

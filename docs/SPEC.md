@@ -10091,6 +10091,21 @@ Includes:
 
 Acceptance: each refactor's pinning tests pass unchanged; the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
 
+### Epic 100 — Fix batch 100: small defects, PID reuse and refactor leftovers
+
+Built on `epic/100-fix-batch`. It closes #3045, #3047 and #3048: defects and refactor leftovers earlier epics recorded as open items. No migrations. See sections 6.4, 10.8, 24 and 25.8, and STACK.md sections 13 and 15.
+
+Includes:
+
+- the workspace agent reads a process's start time again just before every kill and skips a process that changed or is gone (Todd's ruling: no pidfd helper; the microsecond gap left is accepted);
+- Claude chat settings: a change that fails partway broadcasts what the chat took, the mode is sent only when a model change moves it and still follows a failed effort step, and changes are queued one at a time, each given up after 30 seconds if Claude does not answer;
+- a warn log line for a failed test sign-in that carries only the error's name and code and the connector id;
+- the upload Replace toast returns focus to its opener on Replace, Escape and Close; the Workspaces and Audit tabs announce "N new accounts" and "N new events" on their first page; a disabled `Switch` draws in GrayText under forced colors;
+- refactors with no change in behaviour: the Codex turn lifecycle split out of the Codex chat host, one presence cutoff, the long-lived socket retry values in `api/backoff.ts`, `TableAnnouncement`, no `Dialog` `onClose`, and tabs on `sr-only`;
+- `scripts/ci-classifier.test.ts`, which fails when app code or a test reads a single infra file the CI change classifier does not list.
+
+Acceptance: each fix's failing-first test passes; the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
+
 ### Estimated total
 
 **Approximately 47–66 focused engineer-days** for a credible student pilot, depending heavily on how much UI polish, institutional identity integration, and infrastructure troubleshooting is required.

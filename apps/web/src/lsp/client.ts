@@ -18,15 +18,8 @@ import type {
 	PublishDiagnosticsParams,
 	ServerCapabilities,
 } from "vscode-languageserver-protocol";
-import { backoff } from "../api/backoff.js";
-import {
-	type CloseAction,
-	closeAction,
-	FIRST_RETRY_MS,
-	HEALTHY_MS,
-	MAX_RETRY_MS,
-	RpcConnection,
-} from "./connection.js";
+import { backoff, FIRST_RETRY_MS, HEALTHY_MS, MAX_RETRY_MS } from "../api/backoff.js";
+import { type CloseAction, closeAction, RpcConnection } from "./connection.js";
 import {
 	pathFromServerUri,
 	serverUri,

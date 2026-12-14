@@ -385,3 +385,36 @@ test("an instructor gets no AI tab and no AI settings", async ({ browser }) => {
 	expect(api.status()).toBe(403);
 	await page.context().close();
 });
+
+/** A disabled switch must look unavailable when the author colours are replaced (SPEC.md section 25.8). */
+test("a disabled switch differs from an enabled one in forced-colors mode", async ({
+	page,
+}) => {
+	await configure(page);
+	await query(
+		"update ai_settings set notice_version = null, notice_accepted_by = null, notice_accepted_at = null where id = 1",
+	);
+	await openAi(page);
+	await page.emulateMedia({ forcedColors: "active", colorScheme: "dark" });
+	const toggle = page.getByRole("switch", { name: /Turn on the assistant/ });
+	const thumb = toggle.locator("xpath=following-sibling::span[1]");
+	const label = toggle.locator("xpath=ancestor::label");
+	const colours = async () => ({
+		border: await toggle.evaluate((node) => getComputedStyle(node).borderTopColor),
+		thumb: await thumb.evaluate((node) => getComputedStyle(node).backgroundColor),
+		text: await label.evaluate((node) => getComputedStyle(node).color),
+	});
+
+	await expect(toggle).toHaveAttribute("aria-disabled", "true");
+	const disabled = await colours();
+	await page
+		.getByTestId("ai-notice")
+		.getByRole("button", { name: "I have read this" })
+		.click();
+	await expect(toggle).not.toHaveAttribute("aria-disabled");
+	const enabled = await colours();
+
+	expect(disabled.border).not.toBe(enabled.border);
+	expect(disabled.thumb).not.toBe(enabled.thumb);
+	expect(disabled.text).not.toBe(enabled.text);
+});
