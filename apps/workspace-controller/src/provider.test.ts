@@ -2756,6 +2756,54 @@ describe("admin operations", () => {
 		expect(hostNet.profile.devices?.eth0?.["limits.egress"]).toBe("10Mbit");
 	});
 
+	// SPEC.md 19.4: a cap equal to the profile's is no cap, so later profile eth0 changes still reach the workspace.
+	test("setLimits keeps no own eth0 when both caps equal the profile's, and copies one when either differs", async () => {
+		const state = opsState();
+		state.status = "Running";
+		// No CPU key, so only eth0 could cause a write.
+		delete state.config["limits.cpu"];
+		hostNet.profile.devices = {
+			eth0: {
+				...PROFILE_NIC,
+				parent: "site-bridge",
+				"limits.egress": "10Mbit",
+				"limits.ingress": "1Gbit",
+			},
+		};
+		serveOps(state);
+		const none = { cpu: null, memoryMiB: null, processes: null };
+		const puts = () => state.requests.filter((r) => r.startsWith("PUT")).length;
+
+		// Equal both ways, 1Gbit read as 1000 Mbit: nothing is copied or written.
+		await ops.setLimits(WS, { ...none, networkUpMbit: 10, networkDownMbit: 1000 });
+		expect(state.devices.eth0).toBeUndefined();
+		expect(puts()).toBe(0);
+
+		// Download differs: the instance gets its own copy, upload kept at the profile's.
+		await ops.setLimits(WS, { ...none, networkUpMbit: 10, networkDownMbit: 500 });
+		expect(state.devices.eth0).toEqual({
+			...PROFILE_NIC,
+			parent: "site-bridge",
+			"limits.egress": "10Mbit",
+			"limits.ingress": "500Mbit",
+		});
+
+		// Upload differs, download null: copied too.
+		await ops.setLimits(WS, { ...none, networkUpMbit: 3, networkDownMbit: null });
+		expect(state.devices.eth0?.["limits.egress"]).toBe("3Mbit");
+		expect(state.devices.eth0?.["limits.ingress"]).toBe("1Gbit");
+
+		// Back to equal: the existing copy is removed so the profile's applies.
+		await ops.setLimits(WS, { ...none, networkUpMbit: 10, networkDownMbit: 1000 });
+		expect(state.devices.eth0).toBeUndefined();
+		expect(state.devices.home?.source).toBe(`${WS}-home`);
+
+		// One equal and one null is equal too.
+		await ops.setLimits(WS, { ...none, networkUpMbit: 3, networkDownMbit: null });
+		await ops.setLimits(WS, { ...none, networkUpMbit: 10, networkDownMbit: null });
+		expect(state.devices.eth0).toBeUndefined();
+	});
+
 	test("setLimits refuses a cap when the profile has no eth0 to copy", async () => {
 		const state = opsState();
 		serveOps(state);

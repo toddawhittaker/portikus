@@ -49,6 +49,22 @@ describe("usageOverWindow", () => {
 		expect(w?.upMbit).toBeCloseTo(2);
 	});
 
+	// Samples come a little over a minute apart, so `at` can fall a minute past the newest.
+	test("a 1-minute window has figures for samples 61 seconds apart, whenever `at` falls", () => {
+		const samples = [0, 61, 122].map((s) => ({
+			...sample(0, { cpuSeconds: s * 0.5, rx: s * 8, tx: s * 2 }),
+			observedAt: new Date(T0 + s * 1000),
+		}));
+		for (const after of [5, 62, 110]) {
+			const w = usageOverWindow(samples, new Date(T0 + (122 + after) * 1000), 1);
+			expect(w, `at ${after} s after the newest`).not.toBeNull();
+			expect(w?.seconds).toBe(61);
+			expect(w?.short).toBe(false);
+			expect(w?.cpuPercent).toBeCloseTo(25);
+			expect(w?.downMbit).toBeCloseTo(8);
+		}
+	});
+
 	test("a restart inside the window counts only the new run, marked short", () => {
 		const samples = [...steady(0, 10, "100"), ...steady(11, 14, "200")];
 		const w = usageOverWindow(samples, at(14), 5);

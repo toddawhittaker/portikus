@@ -84,8 +84,10 @@ function mbitBetween(
 
 /**
  * A workspace's CPU and network use over the `minutes` before `at`, from its
- * samples in ascending time. Only the latest run counts. The window starts
- * at the newest sample at or before `at - minutes`; when the run began later,
+ * samples in ascending time. Only the latest run counts. The window ends at
+ * the newest sample, not at `at`, since samples come a little over a minute
+ * apart, and starts at the newest sample at or before `minutes` earlier than
+ * that; when the run began later,
  * it starts at the run's first sample and is marked short. Null with fewer
  * than two samples in the run, or when the newest is more than two sample
  * intervals before `at`, which means the workspace stopped.
@@ -100,7 +102,7 @@ export function usageOverWindow(
 	if (run.length < 2 || !last) return null;
 	if (at.getTime() - last.observedAt.getTime() > RUN_GAP_MS) return null;
 
-	const windowStart = at.getTime() - minutes * 60_000;
+	const windowStart = last.observedAt.getTime() - minutes * 60_000;
 	let anchor: UsageSample | undefined;
 	for (const s of run) if (s.observedAt.getTime() <= windowStart) anchor = s;
 	const short = anchor === undefined;

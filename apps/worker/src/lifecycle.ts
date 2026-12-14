@@ -131,6 +131,7 @@ export async function endOpenTerminals(
  * before it, so a restart after a throttle starts fresh. A held throttle
  * (SPEC.md §19.4) is kept, with its samples, and the next start passes its
  * allowance; otherwise the controller removes the allowance at the next start.
+ * A network throttle never holds and deletes no samples (ADR 0089).
  */
 export async function clearGuardAtStop(
 	db: Kysely<Database>,
@@ -138,7 +139,7 @@ export async function clearGuardAtStop(
 ): Promise<void> {
 	const before = await db
 		.selectFrom("workspaces")
-		.select(["cpu_throttle", "memory_flag"])
+		.select(["cpu_throttle", "memory_flag", "network_throttle"])
 		.where("id", "=", id)
 		.executeTakeFirst();
 	const held = before?.cpu_throttle?.held !== undefined;
@@ -147,10 +148,20 @@ export async function clearGuardAtStop(
 		.set({
 			...(held ? {} : { cpu_throttle: null }),
 			memory_flag: null,
+			network_throttle: null,
 			idle_stop_at: null,
 		})
 		.where("id", "=", id)
 		.execute();
+	if (before?.network_throttle) {
+		await recordAudit(db, {
+			actor: "worker",
+			target: id,
+			action: "workspace.network_throttle_lifted",
+			result: "ok",
+			metadata: { reason: "stopped" },
+		});
+	}
 	if (before?.cpu_throttle && !held) {
 		await db
 			.deleteFrom("workspace_usage_samples")

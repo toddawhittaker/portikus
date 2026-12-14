@@ -5,6 +5,8 @@ import {
 	type SortDirection,
 	type SortKey,
 	sortRows,
+	type UsageWindow,
+	type UsageWindowMinutes,
 } from "@portikus/contracts";
 
 /** "SSO", or "Course: <platform host>", as the Users table's search reads it. */
@@ -65,6 +67,9 @@ function matches(user: AdminUser, query: AdminUsersQuery): boolean {
 	return needle === "" || matchesText(user, needle);
 }
 
+/** The window the usage columns show and sort by when the query names none. */
+const DEFAULT_USAGE_WINDOW: UsageWindowMinutes = "5";
+
 type Column = NonNullable<AdminUsersQuery["sort"]>;
 
 /** The Role column's words, so the sort reads as the table does. */
@@ -92,7 +97,13 @@ function activityKey(user: AdminUser): number | null {
 		: null;
 }
 
-function sortKey(column: Column, user: AdminUser): SortKey {
+/** Download plus upload in Mbit/s, or null when the window has neither. */
+function networkKey(window: UsageWindow | null | undefined): number | null {
+	if (!window || (window.downMbit === null && window.upMbit === null)) return null;
+	return (window.downMbit ?? 0) + (window.upMbit ?? 0);
+}
+
+function sortKey(column: Column, user: AdminUser, window: UsageWindowMinutes): SortKey {
 	switch (column) {
 		case "role":
 			return roleKey(user);
@@ -102,6 +113,12 @@ function sortKey(column: Column, user: AdminUser): SortKey {
 				: null;
 		case "activity":
 			return activityKey(user);
+		case "cpu":
+			return user.workspace?.usage?.windows[window]?.cpuPercent ?? null;
+		case "network":
+			return networkKey(user.workspace?.usage?.windows[window]);
+		case "storage":
+			return user.workspace?.usage?.storage?.totalBytes ?? null;
 		case "account":
 			return null;
 	}
@@ -111,11 +128,12 @@ function sortUsers(
 	users: AdminUser[],
 	column: Column,
 	direction: SortDirection,
+	window: UsageWindowMinutes,
 ): AdminUser[] {
 	if (column === "account") {
 		return direction === "ascending" ? users : [...users].reverse();
 	}
-	return sortRows(users, (user) => sortKey(column, user), direction);
+	return sortRows(users, (user) => sortKey(column, user, window), direction);
 }
 
 /**
@@ -128,7 +146,12 @@ export function queryAdminUsers(
 	query: AdminUsersQuery,
 ): { users: AdminUser[]; total: number } {
 	const matching = all.filter((user) => matches(user, query));
-	const sorted = sortUsers(matching, query.sort ?? "account", query.dir ?? "ascending");
+	const sorted = sortUsers(
+		matching,
+		query.sort ?? "account",
+		query.dir ?? "ascending",
+		query.window ?? DEFAULT_USAGE_WINDOW,
+	);
 	const offset = query.offset ?? 0;
 	const end = query.limit === undefined ? undefined : offset + query.limit;
 	return { users: sorted.slice(offset, end), total: sorted.length };

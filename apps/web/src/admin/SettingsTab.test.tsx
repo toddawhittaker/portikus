@@ -2,6 +2,7 @@ import { NOTIFY_FILE_OFF, notificationSettingsView } from "@portikus/contracts";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { json, renderApp, stubFetch, USER } from "../test-utils.js";
+import { LIMIT_SETTINGS } from "./test-limit-settings.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -28,6 +29,7 @@ const SETTINGS = {
 	acceptableUseVersion: 1,
 	studentRetentionMonths: 24,
 	retentionUnwarnedCount: 0,
+	...LIMIT_SETTINGS,
 	updatedAt: "2026-10-14T15:02:00.000Z",
 };
 
