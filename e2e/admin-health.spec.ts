@@ -89,6 +89,33 @@ async function seedPlatformSample(
 	);
 }
 
+/** A sample whose host reports the shaping status file as read `secondsAgo` seconds before it. */
+async function seedShapedSample(
+	minutesAgo: number,
+	secondsAgo: number,
+	workspacesSentBytes: number,
+): Promise<void> {
+	const base = sample(40);
+	const value = {
+		...base,
+		host: {
+			...base.host,
+			shaping: {
+				observedAt: new Date(Date.now() - secondsAgo * 1000).toISOString(),
+				classes: {
+					workspaces: { rateMbit: 100, sentBytes: workspacesSentBytes, drops: 0 },
+					tunnel: null,
+				},
+			},
+		},
+	};
+	await query(
+		`insert into health_samples (observed_at, sample)
+		 values (now() - make_interval(mins => $1), $2)`,
+		[minutesAgo, JSON.stringify(value)],
+	);
+}
+
 async function openHealth(page: Page): Promise<void> {
 	await loginAs(page, "carol");
 	await page.goto("/admin/health");
@@ -574,6 +601,35 @@ test.describe("admin health", () => {
 		for (const colorScheme of ["light", "dark"] as const) {
 			await page.emulateMedia({ colorScheme });
 			await expectTokenFill(banner, "--status-warning-soft");
+			const results = await (await settledAxe(page)).withTags(WCAG_TAGS).analyze();
+			expect(results.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+		}
+	});
+
+	test("the Platform card shows upload shaping use against its rate, off for a class that is off, and nothing without it", async ({
+		page,
+	}) => {
+		await seedSample(40, 0);
+		await openHealth(page);
+		await expect(page.getByTestId("health-pool-metadata")).toBeVisible();
+		await expect(page.getByTestId("health-shaping-workspaces")).toHaveCount(0);
+		await expect(page.getByTestId("health-shaping-tunnel")).toHaveCount(0);
+
+		await query("delete from health_samples");
+		// 7.5 MB over the 60 seconds between the readings is 1 Mbit/s.
+		await seedShapedSample(1, 70, 10_000_000);
+		await seedShapedSample(0, 10, 17_500_000);
+		await page.reload();
+		await expect(page.getByTestId("health-shaping-workspaces")).toHaveText(
+			"1.0 of 100 Mbit/s",
+		);
+		await expect(page.getByTestId("health-shaping-tunnel")).toHaveText("off");
+		await expect(
+			page.getByRole("term").filter({ hasText: "Workspace uploads" }),
+		).toBeVisible();
+
+		for (const colorScheme of ["dark", "light"] as const) {
+			await page.emulateMedia({ colorScheme });
 			const results = await (await settledAxe(page)).withTags(WCAG_TAGS).analyze();
 			expect(results.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
 		}

@@ -8,6 +8,7 @@ import {
 } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
+import { shapingReport } from "../admin/health-shaping.js";
 import { type AgentClient, agentClientFor } from "../agent-client.js";
 import type { ServerDeps } from "../deps.js";
 import { apiRequestSeries } from "../health-series/api-requests.js";
@@ -126,6 +127,15 @@ export function registerAdminHealthRoutes(
 				.execute();
 
 			const host = sampled?.host ?? null;
+			// The newest few readings, so a delta needs no second full sample.
+			const shapingRows = host?.shaping
+				? await db
+						.selectFrom("health_samples")
+						.select(sql<unknown>`sample->'host'->'shaping'`.as("shaping"))
+						.orderBy("observed_at", "desc")
+						.limit(3)
+						.execute()
+				: [];
 			// The daily check writes this beside the images.
 			const published = config.IMAGE_JOBS_DIR
 				? await readPublished(imagesDirOf(config.IMAGE_JOBS_DIR))
@@ -151,6 +161,7 @@ export function registerAdminHealthRoutes(
 							image: host.image,
 						}
 					: null,
+				shaping: shapingReport(shapingRows.map((row) => row.shaping)),
 				workspacesByState: Object.fromEntries(
 					states.map((row) => [row.state, Number(row.count)]),
 				),
