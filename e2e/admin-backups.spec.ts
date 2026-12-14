@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type Request, test } from "@playwright/test";
 import {
 	BACKUP_CHANNEL_LOCK,
 	backupSet,
@@ -69,6 +69,13 @@ async function expectSetDeleting(page: Page, stamp: string) {
 	await closeSetMenu(page);
 }
 
+/** Lets the page render what its last answer changed. */
+async function settled(page: Page) {
+	await page.evaluate(
+		() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))),
+	);
+}
+
 async function openTab(page: Page) {
 	await loginAs(page, "carol");
 	await page.goto("/admin/backups");
@@ -77,7 +84,10 @@ async function openTab(page: Page) {
 
 let release: (() => Promise<void>) | undefined;
 
+// Other specs hold the backup channel for a whole file, so it is waited for
+// here with a budget of its own, as those specs wait for it.
 test.beforeAll(async () => {
+	test.setTimeout(600_000);
 	release = await lockSharedState(BACKUP_CHANNEL_LOCK);
 });
 
@@ -498,6 +508,8 @@ test("a refusal from the host is shown with its reason", async ({ page }) => {
 test("restore into a side copy, then replace home with a typed confirmation", async ({
 	page,
 }) => {
+	// The page's clock runs on its own until the end, where it moves one poll ahead.
+	await page.clock.install();
 	const ws = await student(page);
 	// Its own name, so the end toast is told apart from other tests' toasts.
 	const name = `Replace ${ws.userId.slice(0, 8)}`;
@@ -582,9 +594,27 @@ test("restore into a side copy, then replace home with a typed confirmation", as
 	const title = `Home folder replace for ${name} finished`;
 	await expect(toast(page, title)).toBeVisible(SOON);
 	await expect(page.getByRole("heading", { name: "Backups", level: 2 })).toBeVisible();
-	// A later poll brings no second toast. Real time on purpose: the page's poll
-	// is what is under test, and nothing marks a poll that does nothing.
-	await page.waitForTimeout(6000);
+	// A later poll or outcome retry brings no second toast. The page's clock
+	// moves past both, and the tab is shown again, so the pending list is read
+	// once more even when nothing is pending and its poll has stopped. Each
+	// audit read they start is waited for, as an end is announced only after one.
+	const auditReads = new Set<Request>();
+	const started = (req: Request) => {
+		if (req.url().includes("/admin/audit")) auditReads.add(req);
+	};
+	const ended = (req: Request) => auditReads.delete(req);
+	page.on("request", started);
+	page.on("requestfinished", ended);
+	page.on("requestfailed", ended);
+	const polled = page.waitForResponse((res) =>
+		res.url().includes("/admin/users?pending=1"),
+	);
+	await page.clock.fastForward(6000);
+	await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+	await polled;
+	await settled(page);
+	await expect.poll(() => auditReads.size).toBe(0);
+	await settled(page);
 	expect((await shownToasts()).filter((text) => text.includes(title))).toHaveLength(1);
 });
 
