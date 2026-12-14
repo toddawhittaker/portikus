@@ -41,8 +41,6 @@ const cfg: ReconcileConfig = {
 	START_TIMEOUT_SECONDS: 60,
 	STOP_TIMEOUT_SECONDS: 30,
 	STATUS_REFRESH_SECONDS: 15,
-	WORKSPACE_HOME_SIZE_GIB: 25,
-	WORKSPACE_DOCKER_SIZE_GIB: 20,
 	WORKSPACE_RECOVERY_SIZE_GIB: 3,
 	PREVIEW_SUFFIX: "preview.portikus.example.edu",
 };
@@ -1768,7 +1766,7 @@ test.skipIf(skip)(
 
 		expect(methods()).toEqual(["stop", "resetDocker"]);
 		expect(fake.calls[1]?.args[1]).toEqual({
-			dockerGiB: cfg.WORKSPACE_DOCKER_SIZE_GIB,
+			dockerGiB: 20,
 		});
 		let ws = await getWorkspace(id);
 		expect(ws.state).toBe("stopped");
@@ -1827,7 +1825,7 @@ test.skipIf(skip)(
 		expect(methods()).toEqual(["rebuild"]);
 		expect(fake.calls[0]?.args[1]).toEqual({
 			resetDocker: false,
-			dockerGiB: cfg.WORKSPACE_DOCKER_SIZE_GIB,
+			dockerGiB: 20,
 		});
 		const ws = await getWorkspace(id);
 		expect(ws.state).toBe("stopped");
@@ -1857,10 +1855,7 @@ test.skipIf(skip)(
 
 		expect(fake.calls[0]).toEqual({
 			method: "rebuild",
-			args: [
-				expect.any(String),
-				{ resetDocker: true, dockerGiB: cfg.WORKSPACE_DOCKER_SIZE_GIB },
-			],
+			args: [expect.any(String), { resetDocker: true, dockerGiB: 20 }],
 		});
 	},
 );
@@ -1947,6 +1942,33 @@ test.skipIf(skip)(
 		const ws = await getWorkspace(id);
 		expect(ws.state).toBe("stopped");
 		expect(ws.desired_state).toBe("running");
+	},
+);
+
+test.skipIf(skip)(
+	"a workspace with no stored sizes is created at the site's sizes",
+	async () => {
+		await tdb.db
+			.insertInto("settings")
+			.values({
+				id: 1,
+				shutdown_grace_seconds: cfg.SHUTDOWN_GRACE_SECONDS,
+				workspace_home_gib: 30,
+				workspace_docker_gib: 15,
+			})
+			.onConflict((oc) =>
+				oc
+					.column("id")
+					.doUpdateSet({ workspace_home_gib: 30, workspace_docker_gib: 15 }),
+			)
+			.execute();
+		await insertWorkspace({ state: "provisioning" });
+		const now = new Date();
+
+		await sweep(tdb.db, fake, cfg, now, { lastRefreshAt: now });
+
+		const create = fake.calls.find((c) => c.method === "create");
+		expect(create?.args[0]).toMatchObject({ homeGiB: 30, dockerGiB: 15 });
 	},
 );
 
