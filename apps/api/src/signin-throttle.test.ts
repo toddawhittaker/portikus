@@ -1,6 +1,6 @@
 import { createOidcClient } from "@portikus/auth";
 import type { Database } from "@portikus/db";
-import { createTestDb, dbDescribe, type TestDb } from "@portikus/db/testing";
+import { dbDescribe } from "@portikus/db/testing";
 import { silentLogger } from "@portikus/observability";
 import { collectingLogger } from "@portikus/observability/testing";
 import type { FastifyInstance } from "fastify";
@@ -97,26 +97,14 @@ describe("sign-in starts", () => {
 });
 
 dbDescribe("password guesses, counted in PostgreSQL", () => {
-	let t: TestDb;
-
-	beforeAll(async () => {
-		t = await createTestDb();
-	});
-
-	afterAll(async () => {
-		await t.close();
-	});
-
-	beforeEach(async () => {
-		await t.truncate();
-	});
+	const world = useApiWorld({ mock: false, server: false });
 
 	async function allowed(decision: Promise<{ allowed: boolean }>): Promise<boolean> {
 		return (await decision).allowed;
 	}
 
 	test("refuses the 31st password attempt in ten minutes from one address", async () => {
-		const { throttle, advance } = fixture(t.db);
+		const { throttle, advance } = fixture(world.db);
 		for (let i = 0; i < 30; i += 1)
 			expect(await allowed(throttle.passwordAttempt("198.51.100.1"))).toBe(true);
 		expect(await allowed(throttle.passwordAttempt("198.51.100.1"))).toBe(false);
@@ -127,7 +115,7 @@ dbDescribe("password guesses, counted in PostgreSQL", () => {
 	});
 
 	test("other clients' failures never refuse a fresh client (SPEC.md 24.13)", async () => {
-		const { throttle } = fixture(t.db);
+		const { throttle } = fixture(world.db);
 		// Five addresses each use up their allowance.
 		await Promise.all(
 			Array.from({ length: 5 }, async (_, a) => {
@@ -140,7 +128,7 @@ dbDescribe("password guesses, counted in PostgreSQL", () => {
 	});
 
 	test("an IPv6 /64 counts as one address; the next /64 is apart", async () => {
-		const { throttle } = fixture(t.db);
+		const { throttle } = fixture(world.db);
 		for (let i = 0; i < 30; i += 1) {
 			expect(
 				await allowed(
@@ -155,7 +143,7 @@ dbDescribe("password guesses, counted in PostgreSQL", () => {
 	});
 
 	test("counts tries per account, without case, and refuses the eleventh", async () => {
-		const { throttle, advance } = fixture(t.db);
+		const { throttle, advance } = fixture(world.db);
 		for (let i = 0; i < 10; i += 1) {
 			const login = i % 2 ? "alice@example.edu" : "ALICE@example.edu";
 			expect(await allowed(throttle.accountAttempt(login))).toBe(true);
@@ -172,7 +160,7 @@ dbDescribe("password guesses, counted in PostgreSQL", () => {
 	});
 
 	test("a try given back does not count toward the account limit", async () => {
-		const { throttle } = fixture(t.db);
+		const { throttle } = fixture(world.db);
 		for (let i = 0; i < 50; i += 1) {
 			const decision = await throttle.accountAttempt("alice@example.edu");
 			expect(decision.allowed).toBe(true);
@@ -184,7 +172,7 @@ dbDescribe("password guesses, counted in PostgreSQL", () => {
 	});
 
 	test("right passwords given back never fill an address's limit (SPEC.md 24.13)", async () => {
-		const { throttle } = fixture(t.db);
+		const { throttle } = fixture(world.db);
 		for (let i = 0; i < 100; i += 1) {
 			const decision = await throttle.passwordAttempt("198.51.100.1");
 			expect(decision.allowed).toBe(true);
@@ -193,12 +181,12 @@ dbDescribe("password guesses, counted in PostgreSQL", () => {
 	});
 
 	test("an address receipt gives back the address count, not the account's", async () => {
-		const { throttle } = fixture(t.db);
+		const { throttle } = fixture(world.db);
 		const post = await throttle.passwordAttempt("198.51.100.1");
 		const account = await throttle.accountAttempt("198.51.100.1");
 		if (!post.receipt || !account.receipt) throw new Error("expected receipts");
 		await throttle.giveBack(post.receipt);
-		const rows = await t.db
+		const rows = await world.db
 			.selectFrom("signin_counters")
 			.select(["scope", "count"])
 			.orderBy("scope")
@@ -210,14 +198,14 @@ dbDescribe("password guesses, counted in PostgreSQL", () => {
 	});
 
 	test("a restart keeps the counts: a new throttle on the same database still refuses", async () => {
-		const before = fixture(t.db).throttle;
+		const before = fixture(world.db).throttle;
 		for (let i = 0; i < 30; i += 1) await before.passwordAttempt("198.51.100.1");
-		const after = fixture(t.db).throttle;
+		const after = fixture(world.db).throttle;
 		expect(await allowed(after.passwordAttempt("198.51.100.1"))).toBe(false);
 	});
 
 	test("one address making 400 password attempts does not stop another address", async () => {
-		const { throttle } = fixture(t.db);
+		const { throttle } = fixture(world.db);
 		await Promise.all(
 			Array.from({ length: 400 }, () => throttle.passwordAttempt("198.51.100.1")),
 		);
@@ -225,7 +213,7 @@ dbDescribe("password guesses, counted in PostgreSQL", () => {
 	});
 
 	test("password attempts and sign-in starts are counted apart", async () => {
-		const { throttle } = fixture(t.db);
+		const { throttle } = fixture(world.db);
 		for (let i = 0; i < 30; i += 1) await throttle.passwordAttempt("198.51.100.1");
 		expect(throttle.checkStart("198.51.100.1").allowed).toBe(true);
 	});
@@ -376,28 +364,25 @@ dbDescribe("the API's sign-in throttle", () => {
  * never an existing session or an LMS launch (SPEC.md sections 5.3, 24.13).
  */
 dbDescribe("a shared address with its password budget spent", () => {
-	let testDb: TestDb;
+	const world = useApiWorld({ mock: false, server: false });
 	let lms: FakeLms;
 	let app: FastifyInstance;
 
 	beforeAll(async () => {
 		lms = await startFakeLms();
-		testDb = await createTestDb();
 	});
 
 	afterAll(async () => {
 		await lms.close();
-		await testDb.close();
 	});
 
 	beforeEach(async () => {
-		await testDb.truncate();
 		// No Dex answers here: a refused post never reaches it.
 		const config = testConfig("http://127.0.0.1:1/unused", {
 			DEX_HTTP_URL: "http://127.0.0.1:1",
 		});
 		app = buildServer({
-			db: testDb.db,
+			db: world.db,
 			config,
 			logger: silentLogger(),
 			oidc: createOidcClient(toAuthOptions(config)),
@@ -435,7 +420,7 @@ dbDescribe("a shared address with its password budget spent", () => {
 		expect(session).toBeDefined();
 
 		const spender = createSigninThrottle({
-			db: testDb.db,
+			db: world.db,
 			logger: silentLogger(),
 			startLimitPerMinute: 150,
 			passwordLimitPer10Minutes: 30,
@@ -460,27 +445,18 @@ dbDescribe("a shared address with its password budget spent", () => {
 dbDescribe(
 	"a throttled sign-in start's audit row (SPEC.md section 24.11, #2762)",
 	() => {
-		let testDb: TestDb;
+		const world = useApiWorld({ mock: false, server: false });
 		let app: FastifyInstance;
 		let lines: Record<string, unknown>[];
 
-		beforeAll(async () => {
-			testDb = await createTestDb();
-		});
-
-		afterAll(async () => {
-			await testDb.close();
-		});
-
 		beforeEach(async () => {
-			await testDb.truncate();
 			const config = testConfig("http://127.0.0.1:1/unused", {
 				SIGNIN_START_LIMIT_PER_MINUTE: 1,
 			});
 			const collected = collectingLogger("debug");
 			lines = collected.lines;
 			app = buildServer({
-				db: testDb.db,
+				db: world.db,
 				config,
 				logger: collected.logger,
 				oidc: createOidcClient(toAuthOptions(config)),
@@ -500,7 +476,7 @@ dbDescribe(
 				});
 			expect((await ask()).statusCode).toBe(204);
 			expect((await ask()).statusCode).toBe(429);
-			const row = await testDb.db
+			const row = await world.db
 				.selectFrom("audit_events")
 				.select("request_id")
 				.where("action", "=", "auth.throttled")
