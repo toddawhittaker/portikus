@@ -127,7 +127,6 @@ that is not a gap in something built goes in a GitHub issue instead.
 - The usage samples query scans the table sequentially; that is acceptable at the current size, and an index is the fix if the Health page slows.
 - Turning the network guard off lifts a stopped workspace's throttle only after its next start, about a minute later.
 - A missing byte counter reads as zero, so the guard sees no traffic in that direction and cannot trip it (ADR 0089).
-- The lab's Kuma monitor still has to move to `/__portikus/ping` after the next deploy, and the reboot check for `portikus-hosts-pin.service` is still to run on the rehearsal VM.
 
 ### Files, editor and terminals
 
