@@ -107,6 +107,43 @@ test("a workspace's upload and download caps show beside the network rates", asy
 	expect(screen.getByTestId("monitor").textContent).not.toContain("at its limit");
 });
 
+test("a throttled workspace says how far it was slowed and why, under Network", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () => json(200, USAGE)),
+	);
+	renderPane({
+		upMbit: 2,
+		downMbit: 200,
+		throttle: {
+			at: "2026-09-26T12:00:00.000Z",
+			windowMinutes: 15,
+			up: { averageMbit: 7, thresholdMbit: 5, rateMbit: 2 },
+			down: null,
+		},
+	});
+	const slowed = await screen.findByTestId("monitor-network-throttle");
+	expect(slowed.textContent).toBe(
+		"Slowed to 2 Mbit/s up because it uploaded over 5 Mbit/s for 15 minutes",
+	);
+	expect(slowed.previousElementSibling?.textContent).toBe("Guard");
+	// The effective caps still read on their own row, ahead of it.
+	expect(screen.getByTestId("monitor-network-limit").textContent).toBe(
+		"up to 2 Mbit/s up, 200 Mbit/s down",
+	);
+});
+
+test("without a throttle there is no Slowed row", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () => json(200, USAGE)),
+	);
+	renderPane({ upMbit: 10, downMbit: 200, throttle: null });
+	await screen.findByTestId("monitor-network-limit");
+	expect(screen.queryByTestId("monitor-network-throttle")).toBeNull();
+	expect(screen.queryByText("Guard")).toBeNull();
+});
+
 test("with no known cap the Monitor has no network limit line", async () => {
 	vi.stubGlobal(
 		"fetch",

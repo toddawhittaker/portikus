@@ -12,6 +12,7 @@ function report(overrides: Partial<HealthReport> = {}): HealthReport {
 		packageUpdate: null,
 		controller: { reachable: true, errorCode: null },
 		host: null,
+		shaping: null,
 		workspacesByState: { running: 1 },
 		agents: { answering: 1, running: 1 },
 		last24h: {

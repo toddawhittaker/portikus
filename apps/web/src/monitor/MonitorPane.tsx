@@ -6,6 +6,7 @@
  * process's full command line (SPEC.md §18.3).
  */
 import type {
+	NetworkThrottle,
 	ProcessIdentity,
 	UsageProcess,
 	WorkspaceUsage,
@@ -27,6 +28,7 @@ import { sortAnnouncement, TableAnnouncement } from "../table/announce.js";
 import { SortHeader } from "../table/SortHeader.js";
 import { FullCommandButton, FullCommandText } from "./FullCommand.js";
 import { formatBytes, formatCpu, formatRate } from "./format.js";
+import { networkThrottleSummary } from "./networkThrottle.js";
 import {
 	compareProcesses,
 	keepOrder,
@@ -50,12 +52,18 @@ import { cpuLoad, type LoadLevel, loadLevel, useWorkspaceUsage } from "./usage.j
 export interface NetworkCaps {
 	upMbit: number;
 	downMbit: number;
+	/** Set while the network guard has slowed the workspace (ADR 0089). */
+	throttle?: NetworkThrottle | null;
 }
 
 /** The caps from a Workspace view, or null when either is unknown. */
 export function networkCapsOf(
 	workspace:
-		| { networkUpMbit: number | null; networkDownMbit: number | null }
+		| {
+				networkUpMbit: number | null;
+				networkDownMbit: number | null;
+				networkThrottle?: NetworkThrottle | null;
+		  }
 		| undefined,
 ): NetworkCaps | null {
 	if (
@@ -65,7 +73,11 @@ export function networkCapsOf(
 	) {
 		return null;
 	}
-	return { upMbit: workspace.networkUpMbit, downMbit: workspace.networkDownMbit };
+	return {
+		upMbit: workspace.networkUpMbit,
+		downMbit: workspace.networkDownMbit,
+		throttle: workspace.networkThrottle ?? null,
+	};
 }
 
 export function MonitorPane({
@@ -336,6 +348,17 @@ function Figures({
 							up to <span>{networkCaps.upMbit.toLocaleString("en-US")} Mbit/s</span> up,{" "}
 							<span>{networkCaps.downMbit.toLocaleString("en-US")} Mbit/s</span> down
 						</dd>
+						{networkCaps.throttle ? (
+							<>
+								<dt>Guard</dt>
+								<dd
+									className="pk-monitor-slowed"
+									data-testid="monitor-network-throttle"
+								>
+									{networkThrottleSummary(networkCaps.throttle)}
+								</dd>
+							</>
+						) : null}
 					</>
 				)}
 				<dt>Receive</dt>

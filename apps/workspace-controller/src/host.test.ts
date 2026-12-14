@@ -168,6 +168,8 @@ test("the snapshot reads the host, pool, profile, image and instances", async ()
 		rates: async () => rates,
 		now: () => new Date("2026-09-22T12:00:00Z"),
 		thinPoolStatusPath: writeStatus("2026-09-22T11:59:30Z", 12.5),
+		volumesStatusPath: path.join(dir, "absent-volumes.json"),
+		shapingStatusPath: path.join(dir, "absent-shaping.json"),
 	});
 
 	expect(HostSnapshot.parse(snap)).toEqual(snap);
@@ -201,6 +203,50 @@ test("the snapshot reads the host, pool, profile, image and instances", async ()
 		shaping: null,
 	});
 	expect(requests.every((r) => r.method === "GET")).toBe(true);
+});
+
+test("the snapshot carries the volume figures and shaping classes from the host's files", async () => {
+	const volumesFile = path.join(dir, "thin-volumes.json");
+	fs.writeFileSync(
+		volumesFile,
+		JSON.stringify({
+			observedAt: "2026-09-22T11:59:30Z",
+			volumes: {
+				"containers_portikus_ws--aaaaaaaaaaaaaaaaaaaaaaaa": 1_000,
+				"custom_portikus_ws--aaaaaaaaaaaaaaaaaaaaaaaa--home": 2_000,
+			},
+		}),
+	);
+	const shaping = {
+		observedAt: "2026-09-22T11:59:40Z",
+		classes: {
+			tunnel: null,
+			workspaces: { rateMbit: 100, sentBytes: 5_000, drops: 1 },
+		},
+	};
+	const shapingFile = path.join(dir, "shaping.json");
+	fs.writeFileSync(shapingFile, JSON.stringify(shaping));
+	const snap = await readHostSnapshot(client(), {
+		pool: "workspace-data",
+		profile: "workspace",
+		imageAlias: "portikus",
+		loadAverage: load,
+		rates: async () => rates,
+		now: () => new Date("2026-09-22T12:00:00Z"),
+		thinPoolStatusPath: writeStatus("2026-09-22T11:59:30Z", 12.5),
+		volumesStatusPath: volumesFile,
+		shapingStatusPath: shapingFile,
+	});
+	expect(snap.volumes).toEqual({
+		"ws-aaaaaaaaaaaaaaaaaaaaaaaa": {
+			rootBytes: 1_000,
+			homeBytes: 2_000,
+			dockerBytes: 0,
+			recoveryBytes: 0,
+		},
+	});
+	expect(snap.shaping).toEqual(shaping);
+	expect(HostSnapshot.parse(snap)).toEqual(snap);
 });
 
 test("a missing image alias gives null image facts, not an error", async () => {
@@ -390,6 +436,15 @@ describe("thin-pool metadata", () => {
 	test("a file older than five minutes is ignored", async () => {
 		expect(
 			await readThinPoolMetadata(now, writeStatus("2026-09-22T11:54:59Z", 71.2)),
+		).toBeNull();
+	});
+
+	test("a file stamped over a minute ahead is ignored", async () => {
+		expect(
+			await readThinPoolMetadata(now, writeStatus("2026-09-22T12:01:00Z", 71.2)),
+		).toBe(71.2);
+		expect(
+			await readThinPoolMetadata(now, writeStatus("2026-09-22T12:01:01Z", 71.2)),
 		).toBeNull();
 	});
 

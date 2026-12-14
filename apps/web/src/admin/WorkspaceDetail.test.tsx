@@ -17,6 +17,7 @@ import {
 } from "./GraceDialog.js";
 import { quotaError } from "./QuotaDialog.js";
 import { ADMIN_REFRESH_MS } from "./queries.js";
+import { LIMIT_SETTINGS } from "./test-limit-settings.js";
 import { isUsersList, usersBody } from "./users/test-rows.js";
 import { overviewOrder } from "./WorkspaceDetail.js";
 import {
@@ -26,6 +27,7 @@ import {
 import {
 	effectiveGuardText,
 	memoryFlagText,
+	networkThrottleText,
 	throttleText,
 } from "./workspace-detail/GuardSection.js";
 import { lifecycleActions } from "./workspace-detail/lifecycle.js";
@@ -193,6 +195,7 @@ const SETTINGS = {
 	acceptableUseVersion: 1,
 	studentRetentionMonths: 24,
 	retentionUnwarnedCount: 0,
+	...LIMIT_SETTINGS,
 	updatedAt: null,
 };
 
@@ -1664,6 +1667,73 @@ test("Lift throttle and Clear memory flag call their routes and move focus to th
 	);
 });
 
+const NETWORK_THROTTLE = {
+	at: "2026-09-25T12:00:00.000Z",
+	windowMinutes: 15,
+	up: { averageMbit: 7.46, thresholdMbit: 5, rateMbit: 2 },
+	down: null,
+};
+
+test("the network guard texts name each direction that was slowed", () => {
+	expect(networkThrottleText(null)).toBe("Normal");
+	const text = networkThrottleText(NETWORK_THROTTLE);
+	expect(text).toContain("Throttled (network) since");
+	expect(text).toContain(
+		"Upload averaged 7.5 Mbit/s, above 5, and is held to 2 Mbit/s.",
+	);
+	expect(text).not.toContain("Download");
+	expect(
+		networkThrottleText({
+			...NETWORK_THROTTLE,
+			down: { averageMbit: 140, thresholdMbit: 100, rateMbit: 10 },
+		}),
+	).toContain("Download averaged 140 Mbit/s, above 100, and is held to 10 Mbit/s.");
+});
+
+test("a network throttle shows its reason and Lift throttle calls its own route", async () => {
+	const writes = stubDetail(
+		detail({ workspace: { ...WORKSPACE, networkThrottle: NETWORK_THROTTLE } }),
+	);
+	const panel = await openAlice();
+	const section = within(panel).getByRole("region", { name: "Resource guard" });
+	expect(within(section).getByTestId("detail-guard-cpu").textContent).toBe("Normal");
+	expect(within(section).getByTestId("detail-guard-network").textContent).toContain(
+		"Upload averaged 7.5 Mbit/s",
+	);
+	// Alone it is plain "Lift throttle"; nothing else on the panel is a CPU throttle.
+	const lift = within(section).getByRole("button", {
+		name: "Lift throttle on Alice Example's workspace",
+	});
+	expect(lift.textContent).toBe("Lift throttle");
+	fireEvent.click(lift);
+	await waitFor(() =>
+		expect(writes).toContainEqual({
+			url: `/admin/workspaces/${WORKSPACE.id}/lift-network-throttle`,
+			body: null,
+		}),
+	);
+	expect(await screen.findByText("Throttle lifted")).toBeDefined();
+});
+
+test("with a CPU and a network throttle, each lift button says which", async () => {
+	stubDetail(
+		detail({
+			cpuThrottle: THROTTLE,
+			workspace: { ...WORKSPACE, networkThrottle: NETWORK_THROTTLE },
+		}),
+	);
+	const panel = await openAlice();
+	const section = within(panel).getByRole("region", { name: "Resource guard" });
+	expect(
+		within(section)
+			.getAllByRole("button", { name: /^Lift/ })
+			.map((button) => [button.textContent, button.getAttribute("aria-label")]),
+	).toEqual([
+		["Lift CPU throttle", "Lift CPU throttle on Alice Example's workspace"],
+		["Lift network throttle", "Lift network throttle on Alice Example's workspace"],
+	]);
+});
+
 test("the overrides dialog refuses a bad value, then sends numbers and nulls", async () => {
 	const writes = stubDetail(detail({ guardConfig: { cpuThresholdPercent: 95 } }));
 	const panel = await openAlice();
@@ -1735,6 +1805,43 @@ test("the limits line names each limit or the site value, and pending compares o
 	expect(limitsPending({ networkUpMbit: 5 }, { ...site, networkUpMbit: 5 })).toBe(
 		false,
 	);
+});
+
+// SPEC.md 19.4: while the network guard slows a direction the instance holds the
+// lower of the override and the throttle's rate, so the override is not waiting.
+test("an override is not pending just because the network guard holds it lower", () => {
+	const upload = NETWORK_THROTTLE;
+	// 5 Mbit/s override, throttled to 2: the instance has 2.
+	expect(limitsPending({ networkUpMbit: 5 }, { networkUpMbit: 2 }, upload)).toBe(false);
+	// Without the throttle the same applied value would be a change still waiting.
+	expect(limitsPending({ networkUpMbit: 5 }, { networkUpMbit: 2 })).toBe(true);
+	// An override already below the rate is applied as it is.
+	expect(limitsPending({ networkUpMbit: 1 }, { networkUpMbit: 1 }, upload)).toBe(false);
+	// The direction that was not slowed still compares as it is.
+	expect(limitsPending({ networkDownMbit: 50 }, { networkDownMbit: 50 }, upload)).toBe(
+		false,
+	);
+	expect(limitsPending({ networkDownMbit: 50 }, { networkDownMbit: 10 }, upload)).toBe(
+		true,
+	);
+	// A change made during the throttle is pending until the worker applies it.
+	expect(limitsPending({ networkUpMbit: 8 }, { networkUpMbit: 5 }, upload)).toBe(true);
+});
+
+test("a throttled workspace's override shows no pending note once the instance holds the lower value", async () => {
+	stubDetail(
+		detail({
+			workspace: { ...WORKSPACE, networkThrottle: NETWORK_THROTTLE },
+			limitsConfig: { networkUpMbit: 5 },
+			limitsApplied: { networkUpMbit: 2 },
+		}),
+	);
+	const panel = await openAlice();
+	const resources = within(panel).getByRole("region", { name: "Resources" });
+	expect(within(resources).getByTestId("detail-limits").textContent).toContain(
+		"5 Mbit/s upload",
+	);
+	expect(within(resources).queryByTestId("detail-limits-pending")).toBeNull();
 });
 
 test("the Limits dialog refuses a bad value, then sends numbers and nulls", async () => {
@@ -1868,6 +1975,7 @@ test("the panel's toggletips are named after what they explain and open on click
 		"About Limits",
 		"About Disconnect grace",
 		"About CPU throttle",
+		"About Network throttle",
 		"About High memory",
 		"About Last input",
 		"About Rebuild workspace",

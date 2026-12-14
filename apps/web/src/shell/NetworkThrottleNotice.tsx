@@ -1,0 +1,110 @@
+import type { NetworkThrottle } from "@portikus/contracts";
+import { Button, Icon, IconButton } from "@portikus/ui";
+import { type RefObject, useState } from "react";
+import { networkThrottleSummary } from "../monitor/networkThrottle.js";
+import { useFocusFallback } from "./useFocusFallback.js";
+
+const NETWORK_TITLE = "Your workspace's network has been slowed down";
+
+function networkBody(throttle: NetworkThrottle): string {
+	const only = throttle.up && !throttle.down ? " Downloads are not affected." : "";
+	const onlyDown = throttle.down && !throttle.up ? " Uploads are not affected." : "";
+	return `${networkThrottleSummary(throttle)}.${only}${onlyDown} It returns to full speed on its own once the workspace has been quiet for a while, when it stops, or when an administrator lifts it.`;
+}
+
+/** The words for the page's always-mounted status region, as for the CPU throttle. */
+function networkThrottleAnnouncement(throttle: NetworkThrottle): string {
+	return `${NETWORK_TITLE}. ${networkBody(throttle)}`;
+}
+
+/**
+ * Shown while the network guard has slowed the workspace (ADR 0089;
+ * SPEC.md section 19.4). Dismissing it lasts for the page's life.
+ */
+function NetworkThrottleNotice({
+	throttle,
+	onDismiss,
+	onShowMonitor,
+	fallbackFocus,
+}: {
+	throttle: NetworkThrottle;
+	onDismiss: () => void;
+	/** Opens Monitor, which says the same under Network. */
+	onShowMonitor: () => void;
+	/** Takes focus if the notice goes away on its own while holding it. */
+	fallbackFocus?: RefObject<HTMLElement | null>;
+}) {
+	const ref = useFocusFallback<HTMLDivElement>(fallbackFocus);
+	return (
+		<div
+			ref={ref}
+			className="pk-notice pk-notice--warning"
+			data-testid="network-throttle-notice"
+		>
+			<span className="pk-notice-icon">
+				<Icon name="alert" size="md" />
+			</span>
+			<div className="pk-notice-main">
+				<p className="pk-notice-title">{NETWORK_TITLE}</p>
+				<p className="pk-notice-body">{networkBody(throttle)}</p>
+			</div>
+			<div className="pk-notice-actions">
+				<Button
+					size="sm"
+					data-testid="network-throttle-show-monitor"
+					onClick={onShowMonitor}
+				>
+					Open Monitor
+				</Button>
+				<IconButton
+					icon="x"
+					size="sm"
+					label="Dismiss the network slowed-down notice"
+					data-testid="network-throttle-dismiss"
+					onClick={onDismiss}
+				/>
+			</div>
+		</div>
+	);
+}
+
+/**
+ * The status region, always mounted so a new slowdown is announced (SPEC.md
+ * section 25.8), and the notice while one is on. A new slowdown shows again
+ * after the last one was dismissed.
+ */
+export function NetworkThrottleSlot({
+	throttle,
+	onShowMonitor,
+	fallbackFocus,
+}: {
+	throttle: NetworkThrottle | null;
+	onShowMonitor: () => void;
+	fallbackFocus?: RefObject<HTMLElement | null>;
+}) {
+	const [dismissedAt, setDismissedAt] = useState<string | null>(null);
+	const shown = throttle !== null && throttle.at !== dismissedAt;
+	return (
+		<>
+			<span
+				role="status"
+				aria-live="polite"
+				className="sr-only"
+				data-testid="network-throttle-announce"
+			>
+				{shown ? networkThrottleAnnouncement(throttle) : ""}
+			</span>
+			{shown && (
+				<NetworkThrottleNotice
+					throttle={throttle}
+					onShowMonitor={onShowMonitor}
+					fallbackFocus={fallbackFocus}
+					onDismiss={() => {
+						setDismissedAt(throttle.at);
+						fallbackFocus?.current?.focus();
+					}}
+				/>
+			)}
+		</>
+	);
+}

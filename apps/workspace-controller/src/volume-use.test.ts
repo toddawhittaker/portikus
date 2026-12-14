@@ -116,6 +116,29 @@ describe("readVolumeUse", () => {
 		).not.toBeNull();
 	});
 
+	test("a file stamped over a minute ahead is ignored", async () => {
+		for (const [observedAt, fresh] of [
+			["2026-12-13T12:01:00Z", true],
+			["2026-12-13T12:01:01Z", false],
+		] as const) {
+			const result = await readVolumeUse(
+				now,
+				"portikus",
+				writeStatus({ observedAt, volumes }),
+			);
+			expect(result !== null).toBe(fresh);
+		}
+	});
+
+	test("a file over 4 MB is treated as missing", async () => {
+		const file = writeStatus({
+			observedAt: "2026-12-13T11:59:00Z",
+			volumes,
+			padding: "x".repeat(4 * 1024 * 1024),
+		});
+		expect(await readVolumeUse(now, "portikus", file)).toBeNull();
+	});
+
 	test("a missing, unreadable or malformed file gives null", async () => {
 		expect(
 			await readVolumeUse(now, "portikus", path.join(dir, "absent.json")),

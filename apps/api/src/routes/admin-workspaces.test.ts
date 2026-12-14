@@ -860,6 +860,22 @@ dbTest("storage cannot shrink or pass the cap", async () => {
 	expect(missing.statusCode).toBe(404);
 });
 
+// SPEC.md section 19.4: with no stored sizes, the site's settings are what the workspace has.
+dbTest("a workspace with no stored sizes cannot shrink below the site's", async () => {
+	await start();
+	await world.db
+		.updateTable("workspaces")
+		.set({ state: "stopped", quota_config: null })
+		.where("id", "=", workspaceId)
+		.execute();
+	await world.db
+		.updateTable("settings")
+		.set({ workspace_home_gib: 40, workspace_docker_gib: 30 })
+		.execute();
+	expect((await putQuota({ homeGiB: 35, dockerGiB: 30 })).statusCode).toBe(400);
+	expect((await putQuota({ homeGiB: 40, dockerGiB: 30 })).statusCode).toBe(200);
+});
+
 // --- Resource guard overrides, lift and clear (ADR 0032, SPEC.md §24.11) ---
 
 function putGuard(payload: unknown, jar: CookieJar = carol) {
@@ -1014,6 +1030,87 @@ describe("lift throttle and clear memory flag", () => {
 	beforeEach(async () => {
 		await start();
 	});
+
+	// ADR 0089: an administrator's network lift is audited, tells the owner, and keeps the samples.
+	dbTest(
+		"lifting a network throttle keeps the samples and the CPU throttle",
+		async () => {
+			const networkThrottle = {
+				at: "2026-12-13T10:00:00.000Z",
+				windowMinutes: 15,
+				up: { averageMbit: 9, thresholdMbit: 5, rateMbit: 2 },
+				down: null,
+			};
+			await world.db
+				.updateTable("workspaces")
+				.set({
+					cpu_throttle: JSON.stringify(THROTTLE),
+					network_throttle: JSON.stringify(networkThrottle),
+				})
+				.where("id", "=", workspaceId)
+				.execute();
+			await addSamples(workspaceId, 5);
+			expect((await detail()).json().workspace.networkThrottle).toEqual(
+				networkThrottle,
+			);
+
+			const res = await post(
+				carol,
+				`/admin/workspaces/${workspaceId}/lift-network-throttle`,
+			);
+			expect(res.statusCode).toBe(204);
+
+			const row = await world.db
+				.selectFrom("workspaces")
+				.select(["cpu_throttle", "network_throttle", "owner_user_id"])
+				.where("id", "=", workspaceId)
+				.executeTakeFirstOrThrow();
+			expect(row.network_throttle).toBeNull();
+			expect(row.cpu_throttle).toEqual(THROTTLE);
+			expect(await sampleCount(workspaceId)).toBe(5);
+			expect(
+				(await auditActions()).filter(
+					(a) => a.action === "workspace.network_throttle_lifted",
+				),
+			).toEqual([
+				{
+					action: "workspace.network_throttle_lifted",
+					actor: `user:${await carolId()}`,
+					metadata: { reason: "administrator" },
+				},
+			]);
+			const notes = await world.db
+				.selectFrom("notifications")
+				.select(["user_id", "title", "body"])
+				.execute();
+			expect(notes).toEqual([
+				{
+					user_id: row.owner_user_id,
+					title: THROTTLE_LIFTED_TITLE,
+					body: "An administrator lifted its network limit.",
+				},
+			]);
+
+			const again = await post(
+				carol,
+				`/admin/workspaces/${workspaceId}/lift-network-throttle`,
+			);
+			expect(again.statusCode).toBe(409);
+			expect(again.json().code).toBe("NOT_THROTTLED");
+			expect(
+				(await post(alice, `/admin/workspaces/${workspaceId}/lift-network-throttle`))
+					.statusCode,
+			).toBe(403);
+			expect(
+				(
+					await post(
+						carol,
+						`/admin/workspaces/${crypto.randomUUID()}/lift-network-throttle`,
+					)
+				).statusCode,
+			).toBe(404);
+		},
+	);
 
 	dbTest("lifting clears the throttle, deletes samples, and audits", async () => {
 		await world.db

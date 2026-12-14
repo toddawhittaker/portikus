@@ -1,18 +1,12 @@
-import { readFile } from "node:fs/promises";
 import {
 	type VolumeUse,
 	WORKSPACE_INSTANCE_PATTERN,
 	WORKSPACE_VOLUME_PATTERN,
 } from "@portikus/contracts";
+import { readRootStatusFile } from "./root-status-file.js";
 
 /** Written every minute by the lvm role's root timer (ADR 0034). */
 const THIN_VOLUMES_STATUS_PATH = "/run/portikus-thin-volumes.json";
-
-/**
- * A root timer's status file older than this is ignored, since its timer has
- * stopped. The thin-pool and thin-volume files share one timer.
- */
-const ROOT_STATUS_MAX_AGE_MS = 5 * 60_000;
 
 /** Incus's LVM driver doubles each hyphen in a project or volume name. */
 const fromLvName = (name: string) => name.replaceAll("--", "-");
@@ -36,17 +30,9 @@ export async function readVolumeUse(
 	project: string,
 	path = THIN_VOLUMES_STATUS_PATH,
 ): Promise<Record<string, VolumeUse> | null> {
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(await readFile(path, "utf8"));
-	} catch {
-		return null;
-	}
-	const { observedAt, volumes } = (parsed ?? {}) as Record<string, unknown>;
-	if (typeof observedAt !== "string" || typeof volumes !== "object" || !volumes)
-		return null;
-	const age = now.getTime() - Date.parse(observedAt);
-	if (!(age <= ROOT_STATUS_MAX_AGE_MS)) return null;
+	const body = await readRootStatusFile(path, now);
+	const volumes = body?.volumes;
+	if (typeof volumes !== "object" || volumes === null) return null;
 
 	const rootPrefix = `containers_${toLvName(project)}_`;
 	const customPrefix = `custom_${toLvName(project)}_`;

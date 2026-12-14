@@ -1,9 +1,7 @@
-import {
-	countIncusCpus,
-	type HealthReport,
-	incusMbit,
-	type UpdateLimitsRequest,
-	type WorkspaceLimits,
+import type {
+	PlatformSettings,
+	UpdateLimitsRequest,
+	WorkspaceLimits,
 } from "@portikus/contracts";
 import { Button, Dialog, DialogRoot } from "@portikus/ui";
 import { useState } from "react";
@@ -61,43 +59,29 @@ export type LimitDrafts = Record<LimitKey, string>;
 /** The site's limits in the dialog's units; null where unset or unreadable. */
 export type SiteLimits = Record<LimitKey, number | null>;
 
-const BYTES_PER_UNIT: Record<string, number> = {
-	"": 1,
-	B: 1,
-	kB: 1e3,
-	KB: 1e3,
-	KiB: 1024,
-	MB: 1e6,
-	MiB: 1024 ** 2,
-	GB: 1e9,
-	GiB: 1024 ** 3,
-	TB: 1e12,
-	TiB: 1024 ** 4,
-};
-
-/** Incus's `limits.memory` ("4GB", "4096MiB") in MiB; null for a percentage or nonsense. */
-export function incusMemoryMiB(value: string | null): number | null {
-	const match = /^(\d+(?:\.\d+)?)\s*([A-Za-z]*)$/.exec(value?.trim() ?? "");
-	const unit = match ? BYTES_PER_UNIT[match[2] ?? ""] : undefined;
-	if (!match || unit === undefined) return null;
-	return Math.round((Number(match[1]) * unit) / 1024 ** 2);
-}
-
 /**
- * The site values a blank field falls back to, from the Health report's host
- * sample. A sample from before upload and download were separate has one
- * network value for both.
+ * The site values a blank field falls back to, from the Workspace limits on
+ * the Settings tab (SPEC.md section 19.4); null until the settings load.
  */
-export function siteLimits(host: HealthReport["host"] | undefined): SiteLimits | null {
-	if (!host) return null;
-	const { cpu, memory, processes, network, networkUp, networkDown } =
-		host.profileLimits;
+export function siteLimits(
+	settings:
+		| Pick<
+				PlatformSettings,
+				| "workspaceCpu"
+				| "workspaceMemoryMiB"
+				| "workspaceProcesses"
+				| "workspaceNetworkUpMbit"
+				| "workspaceNetworkDownMbit"
+		  >
+		| undefined,
+): SiteLimits | null {
+	if (!settings) return null;
 	return {
-		cpu: countIncusCpus(cpu),
-		memoryMiB: incusMemoryMiB(memory),
-		processes: processes && /^\d+$/.test(processes.trim()) ? Number(processes) : null,
-		networkUpMbit: incusMbit(networkUp ?? network),
-		networkDownMbit: incusMbit(networkDown ?? network),
+		cpu: settings.workspaceCpu,
+		memoryMiB: settings.workspaceMemoryMiB,
+		processes: settings.workspaceProcesses,
+		networkUpMbit: settings.workspaceNetworkUpMbit,
+		networkDownMbit: settings.workspaceNetworkDownMbit,
 	};
 }
 

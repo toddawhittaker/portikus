@@ -251,6 +251,10 @@ describe("admin contracts", () => {
 				profileLimits: { cpu: "2", memory: "4GiB", processes: "2000" },
 				image: { fingerprint: "abc", serial: "2026.09.9" },
 			},
+			shaping: {
+				workspaces: { rateMbit: 100, usedMbit: 12.5 },
+				tunnel: null,
+			},
 			workspacesByState: { running: 2, stopped: 1 },
 			agents: { answering: 2, running: 2 },
 			last24h: {
@@ -278,6 +282,9 @@ describe("admin contracts", () => {
 			],
 		};
 		expect(HealthReport.parse(report)).toEqual(report);
+		// A report from before shaping was reported reads it as null.
+		const { shaping: _shaping, ...older } = report;
+		expect(HealthReport.parse(older).shaping).toBeNull();
 		const { guard: _guard, ...withoutGuard } = report;
 		expect(HealthReport.safeParse(withoutGuard).success).toBe(false);
 		// The trend series moved to GET /admin/health/series.
@@ -291,6 +298,7 @@ describe("admin contracts", () => {
 			packageUpdate: null,
 			controller: null,
 			host: null,
+			shaping: null,
 			workspacesByState: {},
 			agents: { answering: 0, running: 0 },
 			last24h: {

@@ -1,6 +1,12 @@
-import type { AdminUser, AdminWorkspaceSummary } from "@portikus/contracts";
+import type {
+	AdminUser,
+	AdminWorkspaceSummary,
+	AdminWorkspaceUsage,
+	UsageWindow,
+} from "@portikus/contracts";
 import { screen } from "@testing-library/react";
 import { json, renderApp, stubFetch } from "../../test-utils.js";
+import { LIMIT_SETTINGS } from "../test-limit-settings.js";
 
 /** Shared rows and stubs for the Users tab's tests. */
 
@@ -34,6 +40,42 @@ export function summary(
 		networkUpMbit: 10,
 		networkDownMbit: 200,
 		usage: null,
+		...overrides,
+	};
+}
+
+/** One usage window, with the default of a steady workspace. */
+export function usageWindow(overrides: Partial<UsageWindow> = {}): UsageWindow {
+	return {
+		seconds: 300,
+		short: false,
+		cpuPercent: 12,
+		downMbit: 12.4,
+		upMbit: 0.8,
+		...overrides,
+	};
+}
+
+const GIB = 1024 ** 3;
+
+/** Usage for a running workspace: three windows and a 4.2 GiB disk figure, Docker 3.1. */
+export function usage(
+	overrides: Partial<AdminWorkspaceUsage> = {},
+): AdminWorkspaceUsage {
+	return {
+		windows: {
+			"1": usageWindow({ seconds: 60, cpuPercent: 40 }),
+			"5": usageWindow(),
+			"15": usageWindow({ seconds: 900, cpuPercent: 6, downMbit: 3, upMbit: 0.2 }),
+		},
+		storage: {
+			rootBytes: Math.round(0.5 * GIB),
+			homeBytes: Math.round(0.4 * GIB),
+			dockerBytes: Math.round(3.1 * GIB),
+			recoveryBytes: Math.round(0.2 * GIB),
+			totalBytes: Math.round(4.2 * GIB),
+			observedAt: "2026-12-13T12:00:00.000Z",
+		},
 		...overrides,
 	};
 }
@@ -175,7 +217,7 @@ export function usersBody(url: string, all: readonly unknown[], dexUsers = false
 			)
 		);
 	});
-	// Only the two orders the tests press; the API has the full set.
+	// Only the orders the tests press; the API has the full set.
 	const byName = [...matching].sort((x, y) =>
 		x.displayName.localeCompare(y.displayName),
 	);
@@ -183,6 +225,17 @@ export function usersBody(url: string, all: readonly unknown[], dexUsers = false
 		const connections = (user: AdminUser) => user.workspace?.activeConnections ?? 0;
 		byName.sort((x, y) => connections(y) - connections(x));
 	}
+	const minutes = (query.get("window") ?? "5") as "1" | "5" | "15";
+	const usageKey: Record<string, (user: AdminUser) => number> = {
+		cpu: (user) => user.workspace?.usage?.windows[minutes]?.cpuPercent ?? -1,
+		network: (user) => {
+			const window = user.workspace?.usage?.windows[minutes];
+			return window ? (window.downMbit ?? 0) + (window.upMbit ?? 0) : -1;
+		},
+		storage: (user) => user.workspace?.usage?.storage?.totalBytes ?? -1,
+	};
+	const key = usageKey[query.get("sort") ?? ""];
+	if (key) byName.sort((x, y) => key(y) - key(x));
 	if (query.get("sort") === "account" && query.get("dir") === "descending") {
 		byName.reverse();
 	}
@@ -218,6 +271,7 @@ export function settingsBody(accountEmailEnabled = false) {
 		acceptableUseVersion: 1,
 		studentRetentionMonths: 24,
 		retentionUnwarnedCount: 0,
+		...LIMIT_SETTINGS,
 		updatedAt: null,
 	});
 }

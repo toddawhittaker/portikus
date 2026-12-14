@@ -116,6 +116,32 @@ dbTest("with no sample the worker is stale and the controller unknown", async ()
 	expect(report.controller).toBeNull();
 });
 
+dbTest("reports shaping from the newest two samples, and null without it", async () => {
+	const at = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
+	const shaped = (seconds: number, sentBytes: number): HealthSample => {
+		const value = sample(300, 20, 1);
+		if (value.host) {
+			value.host.shaping = {
+				observedAt: at(seconds),
+				classes: {
+					workspaces: { rateMbit: 100, sentBytes, drops: 0 },
+					tunnel: null,
+				},
+			};
+		}
+		return value;
+	};
+	await seedSample(sample(300, 20, 1), 5);
+	expect(HealthReport.parse((await getHealth()).json()).shaping).toBeNull();
+
+	await seedSample(shaped(70, 10_000_000), 1);
+	await seedSample(shaped(10, 17_500_000), 0);
+	const report = HealthReport.parse((await getHealth()).json());
+	expect(report.shaping?.tunnel).toBeNull();
+	expect(report.shaping?.workspaces?.rateMbit).toBe(100);
+	expect(report.shaping?.workspaces?.usedMbit).toBeCloseTo(1, 1);
+});
+
 dbTest("reports the newest sample and no series", async () => {
 	await seedSample(sample(300, 20, 3), 181);
 	await seedSample(sample(410, 12, 2), 0);

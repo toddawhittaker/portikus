@@ -19,6 +19,9 @@ import {
 	Profile,
 	StorageVolume,
 } from "./incus-shapes.js";
+import { readRootStatusFile } from "./root-status-file.js";
+import { readShapingStatus } from "./shaping-status.js";
+import { readVolumeUse } from "./volume-use.js";
 
 // One reader per controller process, so each snapshot is a delta against the last.
 const readHostRates = createHostRateReader();
@@ -62,6 +65,8 @@ export async function readHostSnapshot(
 		now?: () => Date;
 		/** Tests point this elsewhere. */
 		thinPoolStatusPath?: string;
+		volumesStatusPath?: string;
+		shapingStatusPath?: string;
 		signal?: AbortSignal;
 	},
 ): Promise<HostSnapshot> {
@@ -112,16 +117,13 @@ export async function readHostSnapshot(
 			imageSerial: str(inst.config?.["image.serial"]),
 		})),
 		rates: await (opts.rates ?? readHostRates)(),
-		volumes: null,
-		shaping: null,
+		volumes: await readVolumeUse(now, client.project, opts.volumesStatusPath),
+		shaping: await readShapingStatus(now, opts.shapingStatusPath),
 	};
 }
 
 /** Written every minute by the lvm role's root timer (ADR 0034). */
 const THIN_POOL_STATUS_PATH = "/run/portikus-thinpool.json";
-
-/** A status file older than this is ignored, since its timer has stopped. */
-const THIN_POOL_STATUS_MAX_AGE_MS = 5 * 60_000;
 
 /**
  * The thin pool's metadata use from the host's status file, or null when the
@@ -132,18 +134,10 @@ export async function readThinPoolMetadata(
 	now: Date,
 	path = THIN_POOL_STATUS_PATH,
 ): Promise<number | null> {
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(await readFile(path, "utf8"));
-	} catch {
-		return null;
-	}
-	const { observedAt, metadataPercent } = (parsed ?? {}) as Record<string, unknown>;
-	if (typeof observedAt !== "string" || typeof metadataPercent !== "number")
-		return null;
-	const age = now.getTime() - Date.parse(observedAt);
-	if (!(age <= THIN_POOL_STATUS_MAX_AGE_MS)) return null;
-	return Number.isFinite(metadataPercent) && metadataPercent >= 0
+	const metadataPercent = (await readRootStatusFile(path, now))?.metadataPercent;
+	return typeof metadataPercent === "number" &&
+		Number.isFinite(metadataPercent) &&
+		metadataPercent >= 0
 		? metadataPercent
 		: null;
 }
