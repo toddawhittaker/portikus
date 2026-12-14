@@ -191,6 +191,16 @@ lacks "a preview host no longer answers clear-cookies; it moved to the clearing 
 has "any other reserved path is a 404 from Caddy" \
   "handle /__portikus/\* \{" "${preview}"
 has "the reserved-path 404 needs no API call" '^[[:space:]]+respond 404$' "${preview}"
+has "the ping path is answered by Caddy itself" \
+  'handle /__portikus/ping \{' "${preview}"
+has "the ping answer is a fixed ok" '^[[:space:]]+respond "ok" 200$' "${preview}"
+ping_line="$(grep -n 'handle /__portikus/ping' "${preview}" | head -1 | cut -d: -f1)"
+ping_boot_line="$(grep -n 'handle /__portikus/bootstrap' "${preview}" | head -1 | cut -d: -f1)"
+if [ -n "${ping_line}" ] && [ -n "${ping_boot_line}" ] && [ "${ping_line}" -lt "${ping_boot_line}" ]; then
+  ok "the ping path is matched with the reserved paths, before any proxying"
+else
+  bad "the ping path is matched with the reserved paths, before any proxying"
+fi
 
 has "a client-supplied upstream header is deleted" \
   '^[[:space:]]+request_header -X-Portikus-Upstream$' "${preview}"
@@ -1754,6 +1764,55 @@ print(*(s.getsockname()[1] for s in held))')
   none_seen "clear-cookies on a preview host"
   expect_eq "a preview host that refuses is not a way to the page either" "404" \
     "$(get deny "/__portikus/clear-cookies" -o /dev/null -w '%{http_code}')"
+
+  echo ""
+  echo "--- Live: /__portikus/ping is one fixed answer from Caddy (SPEC 24.7, BROWSER-HANDLING 12) ---"
+
+  : >"${work}/api-paths"
+  : >"${work}/api-paths.authz"
+  : >"${work}/api-paths.app"
+  : >"${work}/api-paths.relay"
+  # Status, body and the sorted header names and values, minus Date.
+  ping_of() { # LABEL [CURL ARGS...]
+    local label="$1"
+    shift
+    {
+      get "${label}" /__portikus/ping -D - "$@" | tr -d '\r' | grep -vi '^date:' | sort
+    }
+  }
+  ping_plain="$(ping_of plain)"
+  expect "ping on a workspace's preview name is 200 with the body ok" "HTTP/2 200" "${ping_plain}"
+  expect "ping's body is ok" "ok" "$(get plain /__portikus/ping)"
+  expect "ping is not cached" "cache-control: no-store" "$(printf '%s' "${ping_plain}" | tr '[:upper:]' '[:lower:]')"
+  expect_eq "ping on a name the API refuses is the same answer" "${ping_plain}" "$(ping_of deny)"
+  expect_eq "ping on a made-up name is the same answer" "${ping_plain}" "$(ping_of nosuchname)"
+  expect_eq "ping on a name that reaches the TLS upstream is the same answer" "${ping_plain}" "$(ping_of tls)"
+  expect_eq "ping on a name the API answers old-style is the same answer" "${ping_plain}" "$(ping_of old)"
+  if printf '%s\n' "${ping_plain}" | grep -qi '^set-cookie:'; then
+    bad "ping sets no cookie"
+  else
+    ok "ping sets no cookie"
+  fi
+  expect_eq "ping answers a HEAD with 200" "200" "$(get plain /__portikus/ping -I -o /dev/null -w '%{http_code}')"
+  expect_eq "ping sends no Cookie-dependent answer" "${ping_plain}" "$(ping_of plain -H 'Cookie: portikus-preview=forged; __Host-portikus-preview=forged')"
+  if [ -s "${work}/api-paths" ] || [ -s "${work}/api-paths.authz" ]; then
+    bad "no ping request reaches the API (got: $(cat "${work}/api-paths" "${work}/api-paths.authz" | tr '\n' ' '))"
+  else
+    ok "no ping request reaches the API"
+  fi
+  none_seen "ping"
+  if [ -s "${work}/api-paths.relay" ]; then
+    bad "no ping request dials a relay"
+  else
+    ok "no ping request dials a relay"
+  fi
+  # Only the exact path: anything longer is still a reserved path, a 404.
+  expect_eq "a path under ping is not the ping" "404" "$(get plain /__portikus/ping/x -o /dev/null -w '%{http_code}')"
+  expect_eq "ping with a trailing slash is not the ping" "404" "$(get plain /__portikus/ping/ -o /dev/null -w '%{http_code}')"
+  expect_eq "ping with a query is still the ping" "200" "$(get plain '/__portikus/ping?x=1' -o /dev/null -w '%{http_code}')"
+  : >"${work}/api-paths"
+  : >"${work}/api-paths.authz"
+  : >"${work}/api-paths.app"
 
   echo ""
   echo "--- Live: a body cap and an upstream deadline on both transports (SPEC 24.7, BROWSER-HANDLING 10) ---"
