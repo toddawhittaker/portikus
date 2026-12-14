@@ -59,3 +59,24 @@ export async function resetCodeHelpLanguages(): Promise<void> {
 		CODE_HELP_ALL_LANGUAGES,
 	]);
 }
+
+/**
+ * Insert `count` audit events for one made-up target, each a second after the
+ * one before, so the newest has the highest id and `n` in its metadata. Giving
+ * each test its own target keeps other tests' rows out of the filtered view.
+ * Returns the new ids, oldest first.
+ */
+export async function seedAuditEvents(
+	target: string,
+	count: number,
+): Promise<number[]> {
+	const rows = await query<{ id: string }>(
+		`insert into audit_events (actor, target, action, result, metadata, at)
+		 select 'system', $1, 'workspace.stop_requested', 'success',
+		        jsonb_build_object('n', n), now() - make_interval(secs => $2 - n)
+		 from generate_series(1, $2::int) as n
+		 order by n returning id`,
+		[target, count],
+	);
+	return rows.map((row) => Number(row.id));
+}

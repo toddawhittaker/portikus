@@ -34,6 +34,20 @@ export async function expectNoViolations(
 }
 
 /**
+ * Scroll the admin pane back to its top, for a scan taken after a save or an
+ * opened panel moved it. Where the pane stops, a "More about" toggle can sit
+ * half under the sticky "On this page" links, and axe reports that as an
+ * obscured target; the scan is meant for the layout, not for where the scroll
+ * ended. `expectNoViolations` does not do this itself, because other specs
+ * scan at a chosen scroll position on purpose.
+ */
+export async function scrollAdminToTop(page: Page): Promise<void> {
+	await page.getByTestId("page-admin").evaluate((main) => {
+		main.scrollTop = 0;
+	});
+}
+
+/**
  * Narrow the window to 320 px, the width of a 1280 px window at 400% zoom,
  * and expect neither the page nor its <main> to scroll sideways (WCAG 1.4.10).
  */
