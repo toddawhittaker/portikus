@@ -37,6 +37,41 @@ example, "Showing 50 of 312". **Next** and **Previous** change page.
 Choosing a filter or typing a search goes back to the first page. Bulk
 actions apply only to the rows you ticked on the page you are on.
 
+### What each workspace is using
+
+Three columns show how much each student's workspace is using. Sort by
+any of them to find who is using the most.
+
+- **CPU** is the percent of the workspace's CPU limit in use, so 100% means
+  every CPU it may use. A trace under 1% shows as "<1%".
+- **Network** is the download and the upload, each in Mbit/s, such as "12.4
+  down, 0.8 up". Sorting adds the two together. Hover over the figure, or
+  focus it with the keyboard, to see the caps the workspace is held to.
+- **Storage** is the disk the student's volumes hold, with the Docker share in
+  brackets, such as "4.2 GiB (Docker 3.1)". The hover splits it into Root,
+  Home, Docker and Recovery.
+
+The **Usage window** box above the table chooses how far back CPU and
+Network are averaged: the last 1, 5 or 15 minutes. It starts at 5 minutes,
+and the CPU and Network headers say which window is showing ("CPU, 5 min").
+Hovering over a figure shows all three windows. A figure averaged over less
+than its window, because the workspace started or restarted inside it, is
+marked "Shorter window". A dash means the workspace is not running, or
+Portikus has not measured it yet. A screen reader is told when the window
+changes. On a narrow screen the three columns are hidden, and a sort on one
+of them goes back to **Account**.
+
+Storage is counted in disk blocks of the storage pool, which is what fills
+the server's disk, not in file sizes, so it can differ a little from the
+sizes the student's Monitor shows. It counts stopped workspaces too. Part of
+the space is shared with the workspace image and with recovery snapshots, so
+the totals of all students can add up to more than the pool really uses.
+The pool's own use is on **Health**. The figure is refreshed about once a
+minute.
+
+Only administrators see these figures. A student sees their own limits and
+any slowdown, not the columns.
+
 ## Find a setting
 
 The **Search settings** box in the header finds a tab or a section
@@ -152,8 +187,10 @@ disable the accounts. The steps for a whole incident are in OPERATIONS.md,
 
 1. Open their panel. If it shows **Error**, read the message.
    **Re-provision** creates the workspace again and keeps their home folder.
-2. If it is **Throttled**, it used a lot of CPU for a long time. **Lift
-   throttle** gives full speed back.
+2. If it is **Throttled**, it used a lot of CPU for a long time, and if it
+   is **Throttled (network)**, it kept its upload or download busy for a
+   long time. **Lift throttle** gives full speed back; a workspace slowed
+   both ways has **Lift CPU throttle** and **Lift network throttle**.
 3. If Docker is stuck or full, **Reset Docker** deletes every Docker image,
    container and volume in the workspace. Projects and home stay.
 4. **Rebuild workspace** recreates the workspace from the current image.
@@ -163,16 +200,27 @@ disable the accounts. The steps for a whole incident are in OPERATIONS.md,
 ## Storage and limits
 
 **Edit quotas** grows the home or Docker allocation. Sizes can only grow.
-**Edit limits** sets the most CPU, memory, processes and network speed one
-workspace may use; a blank field uses the site value.
+**Edit limits** sets the most CPU, memory, processes, upload and download
+one workspace may use; a blank field uses the site value, which is set
+under **Workspace limits** on **Settings** (below).
 
-**Network** is in megabits a second, one value that applies each way, so 20
-means up to 20 down and up to 20 up. It limits everything the workspace sends or
-receives, including cached Docker pulls from Portikus's own cache. A blank
-field uses the site's value, 200 unless the operator changed it. The
-**Network** column on the Users tab shows the value in force for each
-workspace, and a student's Monitor shows it as "Network: up to N Mbit/s each
-way". A change takes effect within a few seconds.
+**Upload** and **Download** are separate, in megabits a second. Upload is
+what the workspace sends, and download is what it receives, so 20 for
+Upload and 100 for Download means up to 20 out and 100 in. Each limits
+everything that crosses the workspace's network connection, including cached Docker
+pulls from Portikus's own cache and a preview the student shares, which
+counts against upload. A blank field uses the site's value, 10 up and 200
+down unless you changed it. The **Network** column on the Users tab shows
+the speeds in use, and a student's Monitor shows them as "Network: up to U
+Mbit/s up, D Mbit/s down". A change takes effect within a few seconds. A
+workspace the network guard has slowed is held to the lower of its cap and
+the slowed speed, in the direction that was slowed.
+
+Where an old workspace had one value for both directions, it now has that
+value for each.
+
+**CPUs** and **Memory** must fit the server: Portikus refuses more CPUs or
+memory than the server has, and says so beside the box.
 
 ## Processes
 
@@ -220,6 +268,55 @@ Under **Advanced rules**, which start closed:
 The measuring period, the two CPU fields and the memory field can also be
 set for one workspace in its **Guard settings**.
 
+## The network guard
+
+Portikus also slows a workspace that keeps its network busy for a long time,
+such as one seeding a torrent or pulling a large download over and over.
+The **Network guard** section of **Settings** sets it, saved with **Save
+network guard**. It reads the byte counts Incus keeps for each workspace's
+network connection; Portikus never records an address or a destination.
+
+Each direction is judged on its own. Upload and download are each averaged
+over the **Averaging period**. A direction that stays above its limit for
+the whole period is slowed, and the other direction is left alone, so a
+student who pulled a big dataset can still `git push`. A direction that is
+not yet slowed is still watched while the other is slowed.
+
+| Field | What it does | Default and range |
+|---|---|---|
+| **Slow workspaces that use the network heavily** | The tick box that turns the guard on or off for the whole site. Off lifts every slowdown the next time each workspace is checked. The numbers stay saved. | On |
+| **Averaging period** | Network use is averaged over this period, so a short burst such as an install does not count. | 15 minutes; 5 to 60 |
+| **Heavy upload** | Average upload that counts as heavy. | 5 Mbit/s; 1 to 10,000 |
+| **Heavy download** | Average download that counts as heavy. | 100 Mbit/s; 1 to 10,000 |
+| **Upload while slowed** | The upload speed a slowed workspace is held to. Must be below Heavy upload. | 2 Mbit/s; 1 to 10,000 |
+| **Download while slowed** | The download speed a slowed workspace is held to. Must be below Heavy download. | 10 Mbit/s; 1 to 10,000 |
+| **Quiet period** | A slowed direction gets full speed back once, over this long, it averaged under half its slowed speed. | 15 minutes; 5 to 120 |
+
+A box above the fields says the rules in plain words as you type.
+
+**Lifting.** A slowdown lifts by itself after the quiet period, in each
+direction separately. It also lifts when the workspace stops, when you turn
+the guard off, and when you choose **Lift throttle** in the workspace's
+panel, which lifts both directions. Nothing is held across a restart, and
+there is no override for one workspace. An administrator's own limit for
+the workspace is kept while it is slowed, and applies again after the lift.
+Each slowdown and each lift is in the audit log.
+
+**What counts.** Everything crossing the workspace's network connection counts,
+including Docker image pulls through Portikus's own pull cache, because the
+server cannot tell where the traffic came from. A 15-minute average at 100
+Mbit/s does not trip on ordinary pulls.
+
+**Who is told.** The student sees a notice, "Your workspace's network has
+been slowed down", which says the speed, since when and why, and that it
+returns by itself, when the workspace stops or when an administrator lifts
+it. **Open Monitor** shows the same on a "Guard" line under Network.
+The owner gets a notification, and so does every administrator, once per
+slowdown. The administrators' says "A student's workspace was slowed for
+heavy network use" and does not name the student: the workspace is on
+**Health**, under "Slowed (network)", and its panel shows the averages. A student whose upload is slowed is told that downloads are
+not affected, and the other way round.
+
 ## When workspaces stop
 
 A workspace keeps running for the **disconnect grace period** after its last
@@ -246,14 +343,51 @@ running by its owner until …".
 
 ## Site settings
 
-**Settings** holds the site-wide rules in seven sections: **When workspaces
-stop**, **Resource guard**, **Student tools**, **Acceptable use**,
-**Student data**, **Email and alerts** and **Incident controls**. Each
+**Settings** holds the site-wide rules in nine sections: **When workspaces
+stop**, **Resource guard**, **Network guard**, **Workspace limits**,
+**Student tools**, **Acceptable use**, **Student data**, **Email and
+alerts** and **Incident controls**. Each
 section but the last has its own Save button, and nothing is
 saved until you press it. A changed field says it is not saved and what it
 was; **Discard changes** puts the saved values back. Leaving the tab with
 unsaved changes asks first. Most rules can be changed for one workspace
 from its panel on **Users**.
+
+### Workspace limits
+
+**Workspace limits** holds what every workspace gets unless its own panel
+overrides it. Change them here, never in the Ansible files: Ansible sets
+the Incus profile once when the server is installed, and the worker then
+writes the values below to every workspace within a minute of a change,
+running ones included. Leave the Ansible values for the network caps at 10
+and 200, because the profile is only what a workspace has before that first
+write. Save with **Save workspace limits**.
+
+| Field | What it does | Default and range |
+|---|---|---|
+| **CPUs** | The most CPUs one workspace may use. At most the server's CPUs. | 2; 1 to 64 |
+| **Memory** | The most memory one workspace may use, in MiB. Above it the kernel stops the workspace's largest process. | 4,096 (4 GiB); 512 to 262,144 |
+| **Processes** | The most processes and threads one workspace may run. | 2,000; 500 to 32,768 |
+| **Upload** | The fastest one workspace may send, in Mbit/s. Previews a student shares count too. | 10; 1 to 10,000 |
+| **Download** | The fastest one workspace may receive, in Mbit/s. Cached Docker pulls count too. | 200; 1 to 10,000 |
+| **Home size** | The size of a new workspace's home volume, in GiB. | 25; 1 to 1,024 |
+| **Docker size** | The size of a new workspace's Docker volume, in GiB. | 20; 1 to 1,024 |
+
+The first five apply to running workspaces within a minute, without a
+restart. A limit set on one workspace with **Edit limits** wins over them. The
+first time the worker runs after Portikus is upgraded to this version, it
+writes the limits to every workspace once.
+
+**Home size** and **Docker size** apply only to workspaces created after
+you save. A workspace that already exists keeps its size; raise it from
+**Edit quotas**. Sizes can only grow. The size of the root disk and the
+disk speed limit stay in the server's setup, because changing them needs the
+host.
+
+Portikus refuses **CPUs** or **Memory** above what the server has, and
+says so beside the box. Just after the server starts it may not have
+reported its size yet, and then a change to either box is refused until it
+has; try again in a minute.
 
 Saving a new acceptable-use statement asks everyone, you included, to
 accept it before they continue. **Restore built-in text…** saves at once,
@@ -663,6 +797,25 @@ them off the server"). The tab shows it under **Recovery readiness**, as
 Nothing on the page changes the setup, and a failure also sends an alert.
 Recovery from losing the whole server is the operator's job, through
 whole-server backups at the hypervisor.
+
+**Space and how many sets are kept.** The status card at the top shows
+**Sets kept**, such as "The newest 30 complete sets. To change it, run
+`sudo dpkg-reconfigure portikus` on this server." On a site backed up by a
+separate host it says the number is set on the backup host. The number
+comes from the `backup_keep` answer of `portikus setup` (1 to 999, 14 unless
+the operator chose another), and cannot be changed from this page. The
+nightly backup keeps that many complete sets and removes older ones, but never
+a set younger than 14 days, and never one of the newest 3 complete sets.
+
+When a nightly run is short of space, it now makes room instead of failing.
+It removes this server's old sets that retention could remove anyway:
+incomplete sets first, then the oldest complete ones, never below the age
+and count limits above. It removes only as many as the space needs, and
+tries once more. If removing every set it may remove would still not be
+enough, it removes none and fails as before, with an alert. Each set it
+removes is in the backup service's log, and the run's result says "made room
+by removing N old set(s)". A **Back up now** request that lacks the room is
+still refused, and removes nothing.
 
 To restore someone's files:
 
@@ -1316,6 +1469,18 @@ port changed, also edit `portikus_public_port` in
 
 **Health** shows the host and the platform now and over time. Read it first
 when many students report trouble.
+
+Workspaces the guard has slowed are listed under "Resource guard":
+"Throttled" with the CPU average, and "Slowed (network)" with the upload and
+download averages and since when. On a server with traffic shaping on (see
+docs/INSTALL.md, "Traffic shaping"), the Platform card also shows two lines:
+"Workspace uploads: X of Y Mbit/s", what every workspace together sent in
+the last minute against the shared budget, and "Tunnel: X of Y Mbit/s",
+what the server sent through the tunnel against its reserved rate. A class
+that is off reads "off", and a dash for X means the last two readings could
+not be compared. A workspace upload figure near its budget means uploads
+are being slowed to fit; choose a budget a little below the uplink (see
+the install guide). The lines are absent when shaping is off.
 
 ![The top of the Health tab: a throttled workspace needing attention, running workspaces, memory and storage, failures in the last 24 hours, workspaces by state, and platform details](images/admin-health.png)
 

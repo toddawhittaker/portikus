@@ -49,6 +49,18 @@ export const BACKUPS_TOPIC: HelpPart["topics"][number] = {
 				<code>restore.notice</code>, using a fresh key.
 			</p>
 			<p>
+				On a server that backs itself up, the status card shows{" "}
+				<strong>Sets kept</strong>, for example "The newest 30 complete sets". It is
+				read-only: the operator changes it with{" "}
+				<code>sudo dpkg-reconfigure portikus</code>. The nightly backup keeps that many
+				complete sets (14 unless the operator chose another), and never removes a set
+				younger than 14 days or one of the newest 3 complete sets. When a nightly run is
+				short of space it removes this server's old sets that could be removed anyway,
+				incomplete ones first and then the oldest complete ones, and tries once more
+				instead of failing; if that would not be enough it removes none and fails. Back
+				up now never removes anything.
+			</p>
+			<p>
 				A server that backs itself up can also copy its newest set to another machine
 				every hour; whoever runs the server sets that up (install guide, "Backups:
 				copying them off the server"). Under <strong>Recovery readiness</strong>,{" "}

@@ -71,6 +71,10 @@ meant a redeploy.
   bytes), a small increase.
 - Only administrators see usage figures; a student sees only their own
   throttle.
+- A sample with no byte counters adds no bytes, so if a workspace's samples
+  stop carrying counters the guard reads no traffic: it cannot trip a new
+  throttle, and an existing throttle lifts at the end of its quiet period
+  whatever the workspace is doing.
 
 ## Alternatives rejected
 

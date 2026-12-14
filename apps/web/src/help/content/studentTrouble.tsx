@@ -38,6 +38,17 @@ export const TROUBLE_TOPIC: HelpPart["topics"][number] = {
 				do not need from Monitor.
 			</li>
 			<li>
+				<strong>Your workspace's network has been slowed down</strong>: for a long time
+				it uploaded or downloaded a lot, such as seeding a torrent or pulling a large
+				download over and over. The notice says which direction was slowed, to what
+				speed, since when, and over how many minutes. Only that direction is slowed: a
+				slowed upload leaves downloads alone, and the other way round. It returns to
+				full speed on its own once the workspace has been quiet for a while, when it
+				stops, or when an administrator lifts it. <strong>Open Monitor</strong> shows
+				the same under Network, on a "Guard" line. Docker image pulls count toward your
+				download.
+			</li>
+			<li>
 				<strong>Your workspace has been near its memory limit</strong>: if it runs out,
 				the biggest program is stopped. Stop a program you do not need from Monitor.
 			</li>

@@ -511,3 +511,22 @@ test("the Sign-in and Site address anchors land on their admin help topics", asy
 		await expect(heading).toBeFocused();
 	}
 });
+
+test("the network guard, Settings and Health anchors land on their admin help topics", async ({
+	page,
+}) => {
+	await loginAs(page, "carol");
+	for (const [anchor, title] of [
+		["admin-network-guard", "The network guard"],
+		["admin-settings", "Site settings"],
+		["admin-health", "Health"],
+	]) {
+		await page.goto(`/admin/help#${anchor}`);
+		const heading = page.getByRole("heading", { level: 3, name: title });
+		await expect(heading).toBeInViewport({ timeout: 15_000 });
+		await expect(heading).toBeFocused();
+	}
+	await expect(
+		page.getByText("Each direction is judged on its own").first(),
+	).toBeVisible();
+});

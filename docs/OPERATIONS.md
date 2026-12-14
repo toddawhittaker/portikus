@@ -1518,6 +1518,26 @@ what is where.
   Check them with `systemctl status portikus-backup.service
   portikus-backup-channel.service` and `journalctl -u
   portikus-backup.service`.
+- **Sets kept, and running short of space.** The number of complete sets
+  the nightly clean-up keeps is the `backup_keep` setup answer (1 to 999,
+  14 by default, `portikus_backup_keep` in `portikus.yaml`). Setup writes it
+  to `/etc/portikus/backup.env` as `PORTIKUS_SETUP_BACKUP_KEEP`, which both
+  services read with `EnvironmentFile=-`. It has a different name from the
+  scripts' own `PORTIKUS_BACKUP_KEEP` on purpose: a unit's own
+  `PORTIKUS_BACKUP_KEEP`, such as one set in a drop-in, still wins. It
+  is not editable from the admin page, because it drives a root script; the
+  Backups tab shows it as **Sets kept**, with the command to change it
+  (`sudo dpkg-reconfigure portikus`, which asks the question; a plain
+  `portikus setup` only applies the file). A nightly run short of space,
+  refused at the start or stopped at its byte budget, removes this server's
+  old sets that retention could remove anyway (incomplete first, then the
+  oldest complete, never younger than `MIN_AGE_DAYS` or among the newest
+  `KEEP_COMPLETE`) and tries once more; it logs each removal and ends its
+  result line with "made room by removing N old set(s)". If all of them
+  would not be enough it removes none and fails. A requested backup
+  (**Back up now**) never removes anything. A backup folder on a share needs
+  `RequiresMountsFor=` and an immutable empty mount point (docs/INSTALL.md,
+  "Backups: copying them off the server", "A backup folder on a share").
 - **Deleting sets.** The Backups tab deletes one set or dump per request,
   and ticked rows send one request each. After a delete that worked, the
   channel takes the next request in the same run, up to 20 requests or 25
@@ -1539,7 +1559,8 @@ what is where.
   server checks the whole set. With no key at all the channel refuses every
   delete. Sets made with **Back up now** do not count
   toward the 3 and can be deleted. The nightly clean-up keeps the newest
-  14 complete sets and never removes a set younger than 14 days.
+  14 complete sets (or `backup_keep`) and never removes a set younger than
+  14 days.
 - **Requested backups.** **Back up now** is limited by a log the host
   keeps (`/var/lib/portikus-backup-channel/requested-runs`), not by the
   sets that survive: at most 3 in 14 days
@@ -2069,6 +2090,127 @@ everyone, including people signed in right now, to the statement at
 their next request; their workspaces keep running. Make changes outside
 class time where you can.
 
+### The network guard
+
+The same worker loop also watches each running workspace's network
+(SPEC.md section 19.4, ADR 0089). Every minute it stores the byte counters
+Incus keeps for the workspace's network connection, and it slows a
+direction (upload or download) that averaged over its limit for the
+whole averaging period, to a lower rate, in that direction only. The
+values are in the **Network guard** section of the Settings tab (defaults:
+15 minutes, 5 Mbit/s up, 100 Mbit/s down, slowed to 2 up and 10 down, lifted
+after 15 quiet minutes), and a tick box turns it off for the site. Turning it
+off lifts every slowdown the next time each workspace is checked.
+
+- **Each direction on its own.** A direction trips, is audited and lifts
+  separately from the other. The audit actions are
+  `workspace.network_throttled` and `workspace.network_throttle_lifted`;
+  the lift's reason is `idle`, `stopped` or `administrator`.
+- **What lifts it.** A quiet period (the direction averaged below half its
+  slowed rate), the workspace stopping, an administrator's **Lift throttle**,
+  or the guard being turned off. A throttle is kept in its own column
+  (`workspaces.network_throttle`), apart from an administrator's cap. The
+  worker's limits sync is the only thing that writes a workspace's network
+  limits, and it applies the lower of the cap and the throttle, so a lift
+  restores the cap.
+- **Docker pulls count.** Incus limits a network connection, not a
+  destination, so traffic to the Docker pull cache, Squid and the DNS
+  service on the server counts like any other. A 15-minute average at 100
+  Mbit/s does not trip on ordinary pulls.
+- **If the byte counters stop.** A sample with no counters adds no bytes. If
+  a workspace's samples stop carrying them (an Incus that no longer reports
+  `bytes_received` and `bytes_sent`), the guard reads that as no traffic: it
+  cannot trip a new throttle, and an existing one lifts at the end of its
+  quiet period whatever the workspace is doing (ADR 0089). A running
+  workspace whose Network figure on the Users tab stays a dash for several
+  minutes is the sign.
+- **Who is told.** The owner, and every administrator once per slowdown,
+  without the student's name. Logs and audit rows hold no addresses.
+
+### Site workspace limits: tune them on the Settings tab
+
+CPUs, memory, processes, upload, download, and the home and Docker volume
+sizes of new workspaces are columns on the settings row, under **Workspace
+limits** on the Settings tab. They are no longer Ansible variables that
+need a redeploy. Every ten seconds the worker's limits sync works out
+what each workspace with an instance must have (its own override, else the site
+value, lowered by a network throttle), compares it with what it last applied,
+and writes any difference, so a changed value reaches running workspaces
+without a restart.
+
+- **Do not change the Ansible values.** `workspace_cpu_limit`,
+  `workspace_memory_limit`, `workspace_process_limit`,
+  `workspace_network_upload_limit` and `workspace_network_download_limit` in
+  `infra/ansible/site.yml` set the Incus profile once, at install, and are
+  what an instance has before its first sync. Keep the two network values
+  at 10 and 200 Mbit/s, the Settings defaults: a workspace whose caps equal
+  the profile's keeps no network device of its own and follows the profile,
+  so a later change to the Ansible value would quietly override the Settings
+  value for those workspaces. `make configure-vm` no longer applies a
+  network change to running workspaces; the Settings tab does.
+- **The home and Docker sizes** are read when a workspace is created.
+  Existing volumes keep their size and can only grow, from **Edit quotas**.
+  The root disk size and disk speed stay in Ansible.
+- **Memory and CPUs are checked against the host.** A value above the
+  server's own is refused. While the server has not reported its size
+  (right after a start), a change to the site CPUs or memory is refused
+  until it has.
+- **The first sync after the upgrade writes every workspace's limits once.**
+  A workspace's stored record of what was applied lacks the new keys, so each
+  instance gets one write at the first tick, even though most values are
+  unchanged. Expect it in the Incus log, and do not read it as a fault. The
+  profile's memory is now `4GiB`, to agree with the 4,096 MiB setting, a
+  small increase over the old `4GB` (4,000,000,000 bytes).
+
+### Traffic shaping on the uplink
+
+Off by default, and set by two `portikus setup` answers, `portikus_shaping_workspace_upload_mbit`
+and `portikus_shaping_tunnel_mbit` (docs/INSTALL.md, "Traffic shaping",
+says how to choose them; SPEC.md section 23.6 has the design). Set them
+again when the uplink changes.
+
+- **What runs.** `portikus-traffic-shaping.service`, a oneshot unit, builds
+  the tree on the default route's interface at boot and when a value
+  changes, reading `/etc/portikus/shaping.env`. `portikus-shaping-status.timer`
+  writes each limit's rate, bytes sent and drops to `/run/portikus-shaping.json`
+  every minute; the controller reads it (a file over five minutes old counts
+  as missing), and the Health tab shows the Platform card's "Workspace
+  uploads" and "Tunnel" lines. The file holds counts only, no address.
+- **Look at it.** `sudo tc -s qdisc show dev <uplink>` and `sudo tc -s class
+  show dev <uplink>` show the tree and what each class has sent;
+  `sudo nft list ruleset` shows the marks in the mangle chains. Both limits
+  blank removes the tree.
+- **Preview traffic.** A student's preview goes out through Caddy, not
+  forwarded from the workspace, so it is outside the workspace upload
+  budget; it goes in the tunnel class behind a tunnel. Each workspace is
+  still held to its own upload cap while it serves one (SPEC.md section 23.6).
+- **Checking it.** `infra/tests/shaping.sh`, on the rehearsal VM, runs four
+  workspaces under a budget, checks that Squid's traffic counts, that a
+  terminal echo stays fast with the tunnel class full, and that the tree
+  survives a reboot.
+
+### The storage timer and the thin pool's metadata snapshot
+
+`portikus-thinpool-status.timer` (from the `lvm` role) runs every minute
+and, as root, writes `/run/portikus-thinpool.json` (the pool's data and
+metadata use) and `/run/portikus-thin-volumes.json` (the blocks each thin
+volume holds, which feeds the Storage column on the Users tab). For
+the second file it reads the pool's metadata from a snapshot. A thin pool
+allows only **one** metadata snapshot at a time, and the timer owns it: each
+run releases a snapshot it finds, reserves its own, runs `thin_ls`, and
+releases it again, also when it is stopped part-way (the unit has a 50-second
+start limit, so it never overlaps the next run).
+
+So another tool that holds the pool's metadata snapshot, such as a `thin_dump`
+or `thin_delta` run by hand, a backup tool for thin volumes, or a monitoring
+agent, loses it within a minute, and its own reserve fails while the timer
+holds it. Do not use the snapshot for anything else on this server. To
+read the metadata by other means, stop the timer first
+(`sudo systemctl stop portikus-thinpool-status.timer`), and start it again
+afterwards. If `thin_ls` fails, the pool file is still written, and only the
+volumes file goes stale (the Storage column shows dashes after five minutes);
+`journalctl -u portikus-thinpool-status.service` says why.
+
 ## First deploy with the resilience limits
 
 The first deploy that includes the platform resilience limits restarts
@@ -2076,7 +2218,8 @@ Caddy once and PostgreSQL once, because their systemd drop-ins change and
 a new memory protection only takes effect on a restart. The API and worker
 restart with PostgreSQL. Expect a few seconds of errors during the play.
 Later deploys restart neither unless those drop-ins change again. Changing
-the workspace bandwidth limit does not need workspaces stopped.
+the workspace limits, the network caps included, does not need workspaces
+stopped: they are set on the Settings tab ("Site workspace limits", above).
 
 ## Capacity and resizing
 

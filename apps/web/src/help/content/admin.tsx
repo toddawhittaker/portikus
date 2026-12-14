@@ -111,8 +111,12 @@ export const ADMIN_HELP: HelpPart = {
 						home folder.
 					</li>
 					<li>
-						If it is <strong>Throttled</strong>, it used a lot of CPU for a long time.{" "}
-						<strong>Lift throttle</strong> gives full speed back.
+						If it is <strong>Throttled</strong>, it used a lot of CPU for a long time,
+						and if it is <strong>Throttled (network)</strong>, it kept its upload or
+						download busy for a long time. <strong>Lift throttle</strong> gives full
+						speed back; a workspace slowed both ways has{" "}
+						<strong>Lift CPU throttle</strong> and{" "}
+						<strong>Lift network throttle</strong>.
 					</li>
 					<li>
 						If Docker is stuck or full, <strong>Reset Docker</strong> deletes every
@@ -128,17 +132,44 @@ export const ADMIN_HELP: HelpPart = {
 			),
 		},
 		{
+			id: "admin-usage",
+			title: "What each workspace is using",
+			body: (
+				<p>
+					Three columns show what each workspace is using. <strong>CPU</strong> is the
+					percent of the workspace's CPU limit, and <strong>Network</strong> is the
+					download and upload in Mbit/s, averaged over the <strong>Usage window</strong>{" "}
+					you choose: the last 1, 5 or 15 minutes (5 to start). Hover over a figure to
+					see all three windows and, for Network, the caps in force. A figure marked
+					"Shorter window" covers less than the window because the workspace started or
+					restarted inside it, and a dash means it is not running or not measured yet.{" "}
+					<strong>Storage</strong> is the disk the student's volumes hold in the storage
+					pool, with the Docker share in brackets. It counts pool blocks, not file
+					sizes, so it can differ a little from Monitor; it includes stopped workspaces;
+					and part of it is shared with the workspace image and with recovery snapshots,
+					so the totals can add up to more than the pool really uses. Each of the three
+					columns sorts, and Network sorts by download plus upload.
+				</p>
+			),
+		},
+		{
 			id: "admin-storage",
 			title: "Storage and limits",
 			body: (
 				<p>
 					<strong>Edit quotas</strong> grows the home or Docker allocation. Sizes can
 					only grow. <strong>Edit limits</strong> sets the most CPU, memory, processes
-					and network speed one workspace may use; a blank field uses the site value.{" "}
-					<strong>Network</strong> is in megabits a second, one value that applies each
-					way, and cached Docker pulls count. The <strong>Network</strong> column of the
-					Users tab shows the value in force. A change takes effect within a few
-					seconds.
+					and network speed one workspace may use; a blank field uses the site value,
+					which is set under <strong>Workspace limits</strong> on{" "}
+					<strong>Settings</strong>. <strong>Upload</strong> and{" "}
+					<strong>Download</strong> are separate, in megabits a second: upload is what
+					the workspace sends, download is what it receives. Cached Docker pulls count,
+					and so does a preview the student shares, against upload. The{" "}
+					<strong>Network</strong> column of the Users tab shows the caps in force on
+					hover, and a student's Monitor shows them as "Network: up to U Mbit/s up, D
+					Mbit/s down". A change takes effect within a few seconds. An old single value
+					became that value for both directions. CPUs and memory above what the server
+					has are refused.
 				</p>
 			),
 		},
@@ -168,6 +199,44 @@ export const ADMIN_HELP: HelpPart = {
 						<strong>Slowdowns before a hold</strong> (3; 0 turns holds off) within the{" "}
 						<strong>Hold period</strong> (24 hours) keep a repeat case slowed even
 						through a restart. Save with <strong>Save resource guard</strong>.
+					</p>
+				</>
+			),
+		},
+		{
+			id: "admin-network-guard",
+			title: "The network guard",
+			body: (
+				<>
+					<p>
+						Portikus also slows a workspace that keeps its network busy for a long time,
+						such as one seeding a torrent. Each direction is judged on its own: upload
+						and download are each averaged over the <strong>Averaging period</strong>{" "}
+						(15 minutes), and only a direction that stays above its limit is slowed, so
+						a heavy download does not slow <code>git push</code>.{" "}
+						<strong>Heavy upload</strong> (5 Mbit/s) and <strong>Heavy download</strong>{" "}
+						(100 Mbit/s) are the limits; <strong>Upload while slowed</strong> (2 Mbit/s)
+						and <strong>Download while slowed</strong> (10 Mbit/s) are the speeds a
+						slowed workspace is held to, and must be lower. The tick box{" "}
+						<strong>Slow workspaces that use the network heavily</strong> turns the
+						guard off for the site. Save with <strong>Save network guard</strong>.
+					</p>
+					<p>
+						A slowed direction gets full speed back on its own after the{" "}
+						<strong>Quiet period</strong> (15 minutes below half its slowed speed), when
+						the workspace stops, when you turn the guard off, or when you choose{" "}
+						<strong>Lift throttle</strong> in the workspace's panel, which lifts both
+						directions. Nothing is held across a restart, and there is no setting for
+						one workspace. Your own cap for the workspace is kept while it is slowed.
+						Everything crossing the workspace's network counts, Docker pulls through the
+						pull cache included, because the server cannot tell where traffic came from;
+						a 15-minute average at 100 Mbit/s does not trip on ordinary pulls.
+					</p>
+					<p>
+						The student sees a notice and a "Guard" line in Monitor. The owner and every
+						administrator are notified once per slowdown; the administrators' message
+						does not name the student. <strong>Health</strong> lists the workspace as
+						"Slowed (network)".
 					</p>
 				</>
 			),
@@ -362,10 +431,19 @@ export const ADMIN_HELP: HelpPart = {
 			id: "admin-health",
 			title: "Health",
 			body: (
-				<p>
-					<strong>Health</strong> shows the host and the platform now and over time.
-					Read it first when many students report trouble.
-				</p>
+				<>
+					<p>
+						<strong>Health</strong> shows the host and the platform now and over time.
+						Read it first when many students report trouble.
+					</p>
+					<p>
+						Slowed workspaces are listed as "Throttled" (CPU) and "Slowed (network)". On
+						a server with traffic shaping on, the Platform card also shows "Workspace
+						uploads: X of Y Mbit/s" and "Tunnel: X of Y Mbit/s", the last minute's use
+						against the shared upload budget and the tunnel's rate. "off" means that
+						limit is blank, and a dash means two readings could not be compared.
+					</p>
+				</>
 			),
 		},
 		{
@@ -601,14 +679,29 @@ export const ADMIN_HELP: HelpPart = {
 			body: (
 				<>
 					<p>
-						<strong>Settings</strong> holds the site-wide rules in seven sections: when
-						workspaces stop, the resource guard, student tools, the acceptable-use
-						statement, student data, email and alerts, and incident controls. Each
-						section but the last has its own Save button, and nothing is saved until you
-						press it. A changed field says it is not saved and what it was;{" "}
-						<strong>Discard changes</strong> puts the saved values back. If you leave
-						the tab with unsaved changes, Portikus asks first. Most rules can be changed
-						for one workspace from its panel on <strong>Users</strong>.
+						<strong>Settings</strong> holds the site-wide rules in nine sections: when
+						workspaces stop, the resource guard, the network guard, workspace limits,
+						student tools, the acceptable-use statement, student data, email and alerts,
+						and incident controls. Each section but the last has its own Save button,
+						and nothing is saved until you press it. A changed field says it is not
+						saved and what it was; <strong>Discard changes</strong> puts the saved
+						values back. If you leave the tab with unsaved changes, Portikus asks first.
+						Most rules can be changed for one workspace from its panel on{" "}
+						<strong>Users</strong>.
+					</p>
+					<p>
+						<strong>Workspace limits</strong> holds what every workspace gets unless its
+						own panel overrides it: <strong>CPUs</strong> (2), <strong>Memory</strong>{" "}
+						(4,096 MiB), <strong>Processes</strong> (2,000), <strong>Upload</strong> (10
+						Mbit/s), <strong>Download</strong> (200 Mbit/s), <strong>Home size</strong>{" "}
+						(25 GiB) and <strong>Docker size</strong> (20 GiB). Change them here, never
+						in the server's Ansible files, which only set the starting values. The first
+						five reach running workspaces within a minute, without a restart. Home size
+						and Docker size apply to workspaces created after you save; existing ones
+						keep theirs and can grow from <strong>Edit quotas</strong>. CPUs and Memory
+						above what the server has are refused, and a change to either is refused
+						while the server has not yet reported its size. Save with{" "}
+						<strong>Save workspace limits</strong>.
 					</p>
 					<p>
 						Saving a new acceptable-use statement asks everyone, you included, to accept

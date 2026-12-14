@@ -6031,7 +6031,12 @@ classes' rates, bytes sent and drops each minute to
 `/run/portikus-shaping.json`; the controller reads it (five-minute
 staleness) into the host snapshot's `shaping`, and the Health tab shows
 "Workspace uploads: X of Y Mbit/s" and "Tunnel: X of Y Mbit/s". Docker
-pull cache traffic is not shaped.
+pull cache traffic is not shaped. A preview a student shares is served by
+Caddy on the VM, not forwarded from the workspace bridge, so its traffic is
+not marked as workspace traffic and is outside the workspace upload budget;
+behind a tunnel it goes in the tunnel class. Each workspace is still held
+to its own upload cap while it serves a preview, because that cap applies at
+the workspace's network connection (section 19.4).
 
 Drops are counted per workspace and logged at a limited rate with the
 prefix `portikus-ws-`; the admin Logs tab shows them as Network warnings.
@@ -7375,7 +7380,7 @@ One crashed service or one busy workspace must not take the platform down for ev
 
 - Caddy, PostgreSQL, Dex and every Portikus service restart on failure after 5 seconds, except the egress services (the egress proxy, the workspace proxy and the egress DNS), which restart after 1 to 2 seconds.
 - The platform's services outrank workspaces: `system.slice` has CPU weight 1000 (a workspace has 100) and `MemoryLow=512M`, and PostgreSQL and the API each have `MemoryLow=256M`.
-- Each workspace's network is capped at 200 Mbit/s each way (`workspace_network_limit` in `site.yml`).
+- Each workspace's network is capped at 10 Mbit/s up and 200 Mbit/s down by default, as site values on the Settings tab that the worker's limits sync applies (section 19.4).
 - Every worker call to the controller and every controller call to Incus has a time budget, and stops run in the background so a stuck stop never delays a start (section 6.5). The worker sends its budget with each call; every lifecycle call (create, start, stop, reset-Docker, rebuild), volume growth and the process read stop their remaining Incus and host work once that budget runs out or the worker hangs up, except that a stop whose graceful request has been sent always runs on to the forced stop, a start whose request has been sent to Incus always finishes its remaining steps (otherwise the sweep would mark a half-started instance running), and an aborted create never falls back to an empty Docker volume (ADR 0034).
 - The database pool waits at most 5 s for a connection, a statement at most 30 s, and an idle transaction at most 60 s; a pool timeout or an unreachable database answers 503 `SERVICE_BUSY`.
 
