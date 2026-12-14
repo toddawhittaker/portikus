@@ -140,17 +140,23 @@ test("the table has seven columns: selection, Account, Role, Workspace, Network,
 	).toBeTruthy();
 });
 
-test("Network shows each workspace's effective cap, and a dash where there is none", async () => {
-	// Alice has the site value, Bob an override, Carol no workspace, Sam a workspace with an unknown cap.
+test("Network shows each workspace's upload and download caps, and a dash where there are none", async () => {
+	// Alice has the site values, Bob an override, Carol no workspace, Sam a workspace with unknown caps.
 	const rows = ROWS.map((row, index) => {
 		if (index === 1) {
-			return { ...row, workspace: { ...row.workspace, networkMbit: 20 } };
+			return { ...row, workspace: { ...row.workspace, networkDownMbit: 20 } };
 		}
 		if (index === 2) {
-			return { ...row, workspace: summary({ id: uuid(7), networkMbit: null }) };
+			return {
+				...row,
+				workspace: summary({ id: uuid(7), networkUpMbit: null, networkDownMbit: null }),
+			};
 		}
 		if (index === 4) {
-			return { ...row, workspace: summary({ id: uuid(8), networkMbit: 2500 }) };
+			return {
+				...row,
+				workspace: summary({ id: uuid(8), networkUpMbit: 100, networkDownMbit: 2500 }),
+			};
 		}
 		return row;
 	});
@@ -165,11 +171,11 @@ test("Network shows each workspace's effective cap, and a dash where there is no
 	await openTable();
 	const cell = (n: number) =>
 		screen.getByTestId(`account-network-${uuid(n)}`).textContent;
-	expect(cell(1)).toBe("200 Mbit/s");
-	expect(cell(2)).toBe("20 Mbit/s");
+	expect(cell(1)).toBe("10 up, 200 down Mbit/s");
+	expect(cell(2)).toBe("10 up, 20 down Mbit/s");
 	expect(cell(3)).toBe("—");
 	expect(cell(9)).toBe("—");
-	expect(cell(4)).toBe("2,500 Mbit/s");
+	expect(cell(4)).toBe("100 up, 2,500 down Mbit/s");
 	// A dash is named for a screen reader: no workspace, or a cap the host has not reported.
 	const dash = (n: number) =>
 		within(screen.getByTestId(`account-network-${uuid(n)}`)).getByRole("img");

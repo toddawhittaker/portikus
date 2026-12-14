@@ -3173,6 +3173,8 @@ The "Your workspace" dialog, opened from the status bar, puts the state and its 
 
 As Monitor narrows, the PID column hides below 16rem and the Memory column below 14rem, so Command, CPU and the two action cells always fit; the Stop button still names the PID (Epic 25).
 
+Added by Epic 101 (#3068, #3067): Monitor's Network line gives both caps in effect, "Network: up to U Mbit/s up, D Mbit/s down" (section 19.4), from the workspace view's `networkUpMbit` and `networkDownMbit`, and is left out while either is unknown. While the network guard has slowed the workspace, Monitor adds "Slowed to R Mbit/s up because it uploaded over T Mbit/s for W minutes" (or "down" and "downloaded") for each slowed direction, and the student sees a notice with the same words.
+
 Stopping one process (Epic 21): the agent's `POST /processes/:pid/stop`
 takes `{startTicks, force}`. It rereads `/proc/<pid>/stat` and `status`
 first and refuses a gone PID (404 `PROCESS_NOT_FOUND`), different start
@@ -3330,6 +3332,7 @@ Added by Epic 14.3 (ADR 0032). The guard slows a workspace that keeps its CPUs b
 - The worker samples every running workspace every 60 seconds, on its own loop beside the host sampler (ADR 0022). The numbers come from Incus through the controller's `GET /instances/usage`, never from the workspace agent, which the student controls (section 24.2). For each running instance the route returns its CPU time since start (`state.cpu.usage`), its memory working set, its CPU limit (`limits.cpu`, or the host's CPU count when unset), its memory limit, its current CPU allowance, and a boot marker (Incus `state.pid`, the host PID of the instance's init, which changes on every boot, including a reboot from inside the workspace; null when Incus reports 0).
 - Memory is the working set: Incus's usage minus the `inactive_file` page cache from the instance's cgroup `memory.stat`, so reading large files does not look like memory pressure. If that file cannot be read, the controller reports the usage with cache and logs a warning.
 - No process list, command line or file name is read (section 20.1).
+- Added by Epic 101 (#3066): the route also returns `eth0`'s byte counters since boot, `rxBytes` from `state.network.eth0.counters.bytes_received` (what the workspace downloaded) and `txBytes` from `bytes_sent` (what it uploaded), 0 when Incus has none. They reset at every boot, so a counter going down is a restart. No address, port or destination is read or stored (STACK.md section 15).
 - Each sample is a row in `workspace_usage_samples` (section 26). A workspace's samples are kept when it stops. Samples older than the longest allowed window plus five minutes (245 minutes) are pruned each tick.
 
 **Judging.** A rule fires when an average is strictly above its threshold, so a threshold of 100 turns that check off.
@@ -3353,9 +3356,20 @@ Added by Epic 14.3 (ADR 0032). The guard slows a workspace that keeps its CPUs b
 
 **Throttle hold (Epic 24).** Stopping and starting used to lift every throttle, so a student could run a heavy load, get throttled, restart and repeat. Two settings bound that: `cpu_throttle_hold_after` (0 turns holding off, otherwise 1 to 10, default 3) and `cpu_throttle_hold_hours` (1 to 168, default 24). The worker keeps each workspace's recent throttle times in `workspaces.cpu_throttle_recent`, trimmed to the window. When a throttle is the Nth within the window, the row's `cpu_throttle` gains `held: true`, the worker audits `workspace.cpu_throttle_held`, and every enabled administrator gets one warning notification. A held throttle is not cleared when the worker records a stop: the worker passes the allowance with the start request (`POST /instances/:name/start` with `{cpuAllowance}`), and the controller sets it before the instance runs, so there is no moment at full speed. The automatic idle lift and an administrator's lift still work. The student's notice adds "It stays slowed after a restart because it was slowed {n} times in the last {hours} hours." The administrators' alert is titled "A student's workspace stays slowed after a restart", without the student's name; the Health tab shows whose it is. The Health tab and the Workspaces table show a **Held** tag beside **Throttled**. An administrator's lift does not clear `cpu_throttle_recent`, so a workspace lifted by hand can be held again sooner than one that started fresh.
 
-**Per-workspace limits (Epic 24).** An administrator can set one workspace's CPU count (1 to 64), memory (512 to 262,144 MiB) and process ceiling (500 to 32,768) in the nullable jsonb column `workspaces.limits_config`; a missing key uses the Incus profile. A worker sync, like the quota sync, applies the change and records it in `limits_applied`. The controller sets or removes `limits.cpu`, `limits.memory` and `limits.processes` on the instance, never on the profile, and Incus applies them live to a running workspace. The controller refuses more CPUs than the host has. Lowering memory below what the workspace uses makes the kernel stop its biggest process (section 19.3), and the dialog says so before Save. A CPU change while throttled rewrites the throttle's allowance from its share in the same transaction; clearing the CPU override recomputes it from the profile's CPU count (a CPU set such as `0-3` counts as four), or the host's when none is readable. A process ceiling above 1,700 does not raise the terminals unit's own `TasksMax` (section 19.3), and the dialog says so. The guard's averages use the instance's own CPU limit, so an override counts.
+**Per-workspace limits (Epic 24).** An administrator can set one workspace's CPU count (1 to 64), memory (512 to 262,144 MiB) and process ceiling (500 to 32,768) in the nullable jsonb column `workspaces.limits_config`; a missing key uses the site's value (below; before Epic 101, the Incus profile's). A worker sync, like the quota sync, applies the change and records it in `limits_applied`. The controller sets or removes `limits.cpu`, `limits.memory` and `limits.processes` on the instance, never on the profile, and Incus applies them live to a running workspace. The controller refuses more CPUs than the host has. Lowering memory below what the workspace uses makes the kernel stop its biggest process (section 19.3), and the dialog says so before Save. A CPU change while throttled rewrites the throttle's allowance from its share in the same transaction; clearing the CPU override recomputes it from the site's CPU count. A process ceiling above 1,700 does not raise the terminals unit's own `TasksMax` (section 19.3), and the dialog says so. The guard's averages use the instance's own CPU limit, so an override counts.
 
-Added by Epic 91 (#915): the same set holds a network cap, `networkMbit`, from 1 to 10,000 Mbit/s, one value for both directions. Without it the workspace profile's `eth0` limits apply, 200 Mbit/s each way (`workspace_network_limit`, set by Ansible; docs/CAPACITY.md, "Network bandwidth"). Incus cannot override one key of a profile device, so the controller gives the instance an `eth0` of its own: the profile's `eth0` copied in full when the cap is set, its parent and both `security.*_filtering` keys included, with `limits.ingress` and `limits.egress` set to the cap. Clearing the cap removes that device, so the profile's applies again; the profile itself is never written. Incus updates only the limits of an existing NIC, so a change applies to a running workspace without a restart; `infra/tests/bandwidth.sh` checks on the rehearsal VM that the NIC stays up. The start's isolation check (section 24.4) checks the instance's `eth0` as it checks the profile's: a bridged NIC on the workspace bridge with both filters on, and an instance's own limits only in whole Mbit/s within that range. Incus limits a NIC, not a destination, so traffic to the Docker pull cache, Squid and dnsmasq on the VM counts too. `PUT /admin/workspaces/:id/limits` without `networkMbit` keeps the stored cap. The cap is a fixed limit, not a penalty, so it raises no notice: the owner's workspace view and the admin workspace list carry the cap in effect (`networkMbit`, the override or else the profile's from the newest host sample, null when unknown), shown in the student's Monitor as "Network: up to N Mbit/s each way" and in the Workspaces table.
+Added by Epic 91 (#915), split by Epic 101 (#3068): the same set holds an upload cap, `networkUpMbit`, and a download cap, `networkDownMbit`, each from 1 to 10,000 Mbit/s. Upload is what the workspace sends, Incus's `limits.egress` on its `eth0`; download is what it receives, `limits.ingress`. Incus cannot override one key of a profile device, so the controller gives the instance an `eth0` of its own: the profile's `eth0` copied in full, its parent and both `security.*_filtering` keys included, with `limits.egress` and `limits.ingress` set to the two values (a direction given as null keeps the profile's value). Both null removes that device, so the profile's applies again; the profile itself is never written. Incus updates only the limits of an existing NIC, so a change applies to a running workspace without a restart; `infra/tests/bandwidth.sh` checks on the rehearsal VM that the NIC stays up and that each direction keeps to its own cap. The start's isolation check (section 24.4) checks the instance's `eth0` as it checks the profile's: a bridged NIC on the workspace bridge with both filters on, and an instance's own limits only in whole Mbit/s within that range. Incus limits a NIC, not a destination, so traffic to the Docker pull cache, Squid and dnsmasq on the VM counts too, and a preview the student shares counts against the upload cap (accepted: 10 Mbit/s is plenty for one viewer). `PUT /admin/workspaces/:id/limits` without one of the two keys keeps that stored cap. Migration 0094 turned an existing single `networkMbit` into the same value both ways. The caps are fixed limits, not a penalty, so they raise no notice: the owner's workspace view and the admin workspace list carry the caps in effect (`networkUpMbit` and `networkDownMbit`: the override, else the site's value, lowered by a network throttle; null before the settings row exists), shown in the student's Monitor as "Network: up to U Mbit/s up, D Mbit/s down" and in the Users table's Network column.
+
+**Site limits (Epic 101, Todd's ruling of 2026-12-13).** The site's workspace limits are columns on the `settings` row, edited in a "Workspace limits" section of the admin Settings tab: CPUs (`workspace_cpu`, 1 to 64, default 2), memory (`workspace_memory_mib`, 512 to 262,144, default 4,096), processes (`workspace_processes`, 500 to 32,768, default 2,000), upload (`workspace_network_up_mbit`, 1 to 10,000, default 10), download (`workspace_network_down_mbit`, 1 to 10,000, default 200), home volume size (`workspace_home_gib`, 1 to 1,024, default 25) and Docker volume size (`workspace_docker_gib`, 1 to 1,024, default 20). The bounds are those of the per-workspace limits and quotas. The worker's limits sync is the only writer of an instance's CPU, memory, process and network limits. Every 10 seconds it loads each workspace with an instance that is not provisioning, works out what the instance must have (`instanceLimits` in `packages/contracts`: each override, else the site's value, with a network throttle's rate taking the lower of the two in the direction it slowed), compares that with `limits_applied` and asks the controller for any difference; so a changed site value reaches every running workspace without an override within one tick. The Ansible profile values are only what an instance has before its first sync. The home and Docker sizes are read when a workspace is created and written into its `quota_config`; existing volumes keep their sizes. The root disk size and the disk speed limit stay in Ansible.
+
+**Network guard (Epic 101, #3067, ADR 0089).** The guard also slows a workspace that keeps its network busy for a long time, such as a seeding torrent, judged one direction at a time.
+
+- Measuring: the averages come from the samples' byte counters through one pure function, `usageOverWindow` in `packages/contracts/src/usage-window.ts`. Only the latest run counts (a changed boot marker, a counter going down, or a gap of more than two sample intervals starts a new one). The anchor is the newest sample of the run at least one window old; when the run began inside the window, its first sample, and the result is marked short. There is no figure with fewer than two samples or when the newest is more than two intervals old (stopped). Mbit/s is the counter's growth times 8, over the seconds between the anchor and the newest sample, over a million.
+- Judging: a direction trips when its average over the guard window is strictly above its threshold and the window is not short. A tripped direction is throttled to its rate; the other is left alone, so a heavy download does not slow `git push`.
+- Throttling writes `workspaces.network_throttle` (`{at, windowMinutes, up, down}`, each direction null or `{averageMbit, thresholdMbit, rateMbit}`), the audit row `workspace.network_throttled`, one notification for the owner, and one notification for every enabled administrator ("A student's workspace was slowed for heavy network use", without the student's name), in one transaction. The limits sync then applies it (above): the administrator's cap and the throttle are separate fields, so an administrator's edit during a throttle is kept and returns at lift.
+- Lifting: on its own when, over `network_guard_lift_minutes` of samples taken after the throttle began (not short), each slowed direction averages below half its rate (`{reason: "idle"}`); at the next stop (`{reason: "stopped"}`); or by an administrator's **Lift throttle** (`{reason: "administrator"}`, which writes a notification for the owner). Each audits `workspace.network_throttle_lifted`. A lift deletes no samples, since the CPU guard reads the same table. There is no hold across restarts and no per-workspace override.
+- Settings, in the Resource guard section: on or off (`network_guard_enabled`, default on), window (`network_guard_window_minutes`, 5 to 60, default 15), upload threshold (`network_guard_up_threshold_mbit`, default 5), download threshold (`network_guard_down_threshold_mbit`, default 100), upload rate while slowed (`network_throttle_up_mbit`, default 2), download rate while slowed (`network_throttle_down_mbit`, default 10), each 1 to 10,000 Mbit/s, and the quiet time before a lift (`network_guard_lift_minutes`, 5 to 120, default 15). A database check keeps each rate below its threshold.
+- Docker pulls through the pull cache count, because Incus cannot tell destinations apart; a 15-minute window at 100 Mbit/s does not trip on normal pulls.
 
 Added by the 2026-12 security review (#2470): the noisy-neighbour run of section 25.2 checks that these controls keep one abusive workspace from slowing its neighbours.
 
@@ -3436,6 +3450,27 @@ enabled again: Enable answers 409 `ACCOUNT_REMOVED`, and neither the row
 menu nor the bulk bar offers Enable or Remove for it. The row stays,
 audited as `user.removed` with the connector. A course account and a Dex
 password are refused here; a Dex password keeps its own Remove.
+
+Added by Epic 101 (#3066, ADR 0089): the Users table gains CPU, Network and
+Storage columns. CPU and Network are each workspace's average CPU percent
+of its limit and Mbit/s down and up over a window of 1, 5 or 15 minutes
+(default 5), chosen beside the other Users filters, from the guard's
+samples through `usageOverWindow` (section 19.4); a window cut short by a
+restart is marked, and the hover shows all three windows and the caps.
+Storage is the workspace's thin-pool use (root, home, Docker and recovery
+volumes), read by the lvm role's root timer with `thin_ls` against a pool
+metadata snapshot into `/run/portikus-thin-volumes.json`, mapped to
+workspaces by the controller and carried in the newest health sample's
+`host.volumes`; older samples drop it as they drop `instances`. It counts
+pool blocks, which is what fills the disk, and so can differ from
+Monitor's file sizes; the column help says so. The list sorts by these
+columns in the API (`GET /admin/users?sort=cpu|network|storage&window=1|5|15`),
+Network by down plus up, blanks last. The figures are administrators'
+only; a student sees only their own throttle. The Settings tab gains a
+"Workspace limits" section for the site limits of section 19.4, and the
+Resource guard section the network guard's settings. The workspace detail
+panel shows **Throttled (network)** with the reason and a **Lift throttle**
+for it, and the shared markers carry it.
 
 Added by Epic 14.3 (section 19.4, ADR 0032): administrators see throttled
 and flagged workspaces as **Throttled** and **High memory** tags in the
@@ -3706,9 +3741,10 @@ Changed by Epic 25 (UI polish and help):
   under `/admin/` stay with the API.
 - **Users table.** Six columns: selection; Account (the name with its
   tags, then email or username); Role; Workspace (label, state, and an
-  "Old image" tag when out of date); Network (the workspace's network cap
-  as "N Mbit/s", or a dash when none is known or there is no workspace; it
-  is not sortable); and Activity ("Now" with the
+  "Old image" tag when out of date); Network (the workspace's upload and
+  download caps as "U up, D down Mbit/s", or a dash when none is known or
+  there is no workspace; it is not sortable; Epic 101 moves the caps into
+  its hover once the usage columns below land); and Activity ("Now" with the
   connection count, or the time since a browser last connected, and a
   dash when no browser ever connected; it never falls back to the last
   sign-in). The search box matches the name, email, username, source
@@ -5971,12 +6007,31 @@ every egress mode and survives an nftables restart.
 | New connections | 20 a second per workspace |
 | Packets outside established TCP | 5,000 a second per workspace |
 | DNS to the VM's resolver (TCP and UDP 53, every egress mode) | 100 packets a second per workspace, burst 500; at most 4 open DNS-over-TCP connections per workspace |
-| Bandwidth | 200 Mbit/s each way (Incus NIC limits, per-workspace override, section 19.4) |
+| Bandwidth | 10 Mbit/s up and 200 Mbit/s down by default (Incus NIC limits, site values and per-workspace overrides, section 19.4) |
 
 The bandwidth cap is set on the workspace's network interface by Incus,
 not by this table. Established TCP streams skip the packet meter because
 the cap meters them, and the upload cap runs before the bridge's
 prerouting hook, so the table only sees packets that passed it.
+
+**Traffic shaping (Epic 101, #3069, ADR 0089).** The per-workspace caps
+do not bound what all workspaces upload together, which can fill a slow
+uplink and starve the edge tunnel. Two `portikus setup` answers, both off
+by default, shape the VM's uplink: a workspace upload budget and a tunnel
+rate, each whole Mbit/s from 1 to 10,000 or blank for off. The firewall
+role marks forwarded traffic from the workspace bridge and the workspace
+Squid's own traffic (its user `portikus-wsproxy`, in blocked-sites and
+allow-list modes) with one mark, and traffic to the trusted proxy (the
+tunnel hop) with another, in new mangle-priority and route chains; the
+filter chains are not touched. An HTB tree on the uplink gives the
+workspace class its budget with `cake ... nat srchost`, so each workspace
+gets a fair share after masquerade, the tunnel class its rate with
+`fq_codel`, and everything else the line rate. A root timer writes the
+classes' rates, bytes sent and drops each minute to
+`/run/portikus-shaping.json`; the controller reads it (five-minute
+staleness) into the host snapshot's `shaping`, and the Health tab shows
+"Workspace uploads: X of Y Mbit/s" and "Tunnel: X of Y Mbit/s". Docker
+pull cache traffic is not shaped.
 
 Drops are counted per workspace and logged at a limited rate with the
 prefix `portikus-ws-`; the admin Logs tab shows them as Network warnings.
@@ -7855,6 +7910,7 @@ Migration `0024_process_snapshots` (section 20.1, Epic 21, ADR 0037): a new tabl
 
 - `0090_alert_kept_forwarded` (section 20.3): `settings.alert_kept_forwarded_at`, timestamptz, not null, default `now()`. It was the time of the newest kept administrator alert the worker had sent; since 0091 nothing reads it, and the worker has no grant on it.
 - `0091_kept_alert_forwarded_mark` (section 20.3): `notifications.forwarded_to_operator_at`, timestamptz, null: when the worker was done sending a kept administrator alert off the site. Kept rows already in the table get the upgrade's time, so no older kept alert is sent again. The worker has an update grant on this column only.
+- `0094_network_usage` (sections 19.4, 20.1 and 23.6, ADR 0089): a single `networkMbit` in `workspaces.limits_config` and `limits_applied` becomes `networkUpMbit` and `networkDownMbit` with the same value; `workspace_usage_samples` gains nullable `rx_bytes` and `tx_bytes` (bigint); `workspaces` gains `network_throttle` (jsonb, null); `settings` gains the network guard columns (`network_guard_enabled`, `network_guard_window_minutes`, `network_guard_up_threshold_mbit`, `network_guard_down_threshold_mbit`, `network_throttle_up_mbit`, `network_throttle_down_mbit`, `network_guard_lift_minutes`, with range checks and a check that each rate is below its threshold) and the site limits (`workspace_cpu`, `workspace_memory_mib`, `workspace_processes`, `workspace_network_up_mbit`, `workspace_network_down_mbit`, `workspace_home_gib`, `workspace_docker_gib`, with the per-workspace bounds). Its down step drops the columns and keeps the download cap as the single one.
 - `0092_reapply_workspace_limits` (sections 19.4 and 24.4): no schema change. It sets `workspaces.limits_applied` to null wherever `limits_config` is set, so the worker applies every workspace's limits again and a bandwidth cap's own network device is copied afresh from the current profile. Its down step does nothing.
 
 ## 27. API principles

@@ -88,7 +88,10 @@ const ALICE_ROW = {
 		pendingOperation: null,
 		cpuThrottle: null,
 		memoryFlag: null,
-		networkMbit: 200,
+		networkThrottle: null,
+		networkUpMbit: 10,
+		networkDownMbit: 200,
+		usage: null,
 	},
 };
 
@@ -204,7 +207,13 @@ const HEALTH = {
 		cpuCount: 4,
 		memory: { usedBytes: 4 * GIB, totalBytes: 16 * GIB },
 		pool: { usedBytes: 50 * GIB, totalBytes: 100 * GIB, metadataPercent: 20 },
-		profileLimits: { cpu: "2", memory: "4GiB", processes: "2000", network: "200Mbit" },
+		profileLimits: {
+			cpu: "2",
+			memory: "4GiB",
+			processes: "2000",
+			networkUp: "10Mbit",
+			networkDown: "200Mbit",
+		},
 		image: { fingerprint: null, serial: null },
 	},
 	workspacesByState: {},
@@ -1697,21 +1706,22 @@ test("the overrides dialog refuses a bad value, then sends numbers and nulls", a
 
 // --- Per-workspace limits and re-provision (SPEC.md section 20.1) ---
 
-test("the limits line names each limit or the site value, and pending compares keys", () => {
-	const site = { cpu: 2, memoryMiB: 4096, processes: 2000, networkMbit: 200 };
+test("the limits line names each limit or the site value, and pending compares overrides", () => {
+	const site = {
+		cpu: 2,
+		memoryMiB: 4096,
+		processes: 2000,
+		networkUpMbit: 10,
+		networkDownMbit: 200,
+	};
 	expect(limitsText(null, site)).toBe(
-		"2 CPUs (site value) · 4 GiB memory (site value) · 2,000 processes (site value) · 200 Mbit/s network (site value)",
+		"2 CPUs (site value) · 4 GiB memory (site value) · 2,000 processes (site value) · 10 Mbit/s upload (site value) · 200 Mbit/s download (site value)",
 	);
-	expect(limitsText({ cpu: 1, memoryMiB: 6144, networkMbit: 20 }, site)).toBe(
-		"1 CPU · 6 GiB memory · 2,000 processes (site value) · 20 Mbit/s network",
+	expect(limitsText({ cpu: 1, memoryMiB: 6144, networkDownMbit: 20 }, site)).toBe(
+		"1 CPU · 6 GiB memory · 2,000 processes (site value) · 10 Mbit/s upload (site value) · 20 Mbit/s download",
 	);
 	expect(limitsText(null, null)).toBe(
-		"CPUs (site value) · Memory (site value) · Processes (site value) · Network (site value)",
-	);
-	expect(
-		limitsText(null, { cpu: 2, memoryMiB: null, processes: 2000, networkMbit: null }),
-	).toBe(
-		"2 CPUs (site value) · Memory (site value) · 2,000 processes (site value) · Network (site value)",
+		"CPUs (site value) · Memory (site value) · Processes (site value) · Upload (site value) · Download (site value)",
 	);
 	expect(limitsPending(null, null)).toBe(false);
 	expect(limitsPending({}, null)).toBe(false);
@@ -1719,11 +1729,12 @@ test("the limits line names each limit or the site value, and pending compares k
 	expect(limitsPending({ cpu: 2, processes: 900 }, { processes: 900, cpu: 2 })).toBe(
 		false,
 	);
-	expect(limitsPending(null, { cpu: 2 })).toBe(true);
-	// A cap alone is a pending change, and is done once the worker has applied it.
-	expect(limitsPending({ networkMbit: 20 }, null)).toBe(true);
-	expect(limitsPending({ networkMbit: 20 }, { networkMbit: 20 })).toBe(false);
-	expect(limitsPending(null, { networkMbit: 20 })).toBe(true);
+	// The applied set holds the site's values too; only an override can be pending.
+	expect(limitsPending(null, { ...site })).toBe(false);
+	expect(limitsPending({ networkUpMbit: 5 }, { ...site })).toBe(true);
+	expect(limitsPending({ networkUpMbit: 5 }, { ...site, networkUpMbit: 5 })).toBe(
+		false,
+	);
 });
 
 test("the Limits dialog refuses a bad value, then sends numbers and nulls", async () => {
@@ -1732,7 +1743,7 @@ test("the Limits dialog refuses a bad value, then sends numbers and nulls", asyn
 	const section = within(panel).getByRole("region", { name: "Resources" });
 	expect(
 		await within(section).findByText(
-			"2 CPUs · 4 GiB memory (site value) · 2,000 processes (site value) · 200 Mbit/s network (site value)",
+			"2 CPUs · 4 GiB memory (site value) · 2,000 processes (site value) · 10 Mbit/s upload (site value) · 200 Mbit/s download (site value)",
 		),
 	).toBeDefined();
 	expect(within(section).getByTestId("detail-limits-pending").textContent).toBe(
@@ -1756,8 +1767,11 @@ test("the Limits dialog refuses a bad value, then sends numbers and nulls", asyn
 		"Site value: 4,096 MiB (4 GiB). Below what the workspace uses now, the kernel stops its largest process.",
 	);
 	expect(hint("CPUs")).toBe("Site value: 2. At most the host's CPU count.");
-	expect(hint("Network")).toBe(
-		"Site value: 200 Mbit/s. Up to this much each way. Cached Docker pulls count too.",
+	expect(hint("Upload")).toBe(
+		"Site value: 10 Mbit/s. Previews the student shares count too.",
+	);
+	expect(hint("Download")).toBe(
+		"Site value: 200 Mbit/s. Cached Docker pulls count too.",
 	);
 	const cpu = within(dialog).getByLabelText("CPUs") as HTMLInputElement;
 	expect(cpu.value).toBe("2");
@@ -1775,7 +1789,13 @@ test("the Limits dialog refuses a bad value, then sends numbers and nulls", asyn
 	await waitFor(() => expect(writes.length).toBe(1));
 	expect(writes[0]).toEqual({
 		url: `/admin/workspaces/${WORKSPACE.id}/limits`,
-		body: { cpu: null, memoryMiB: 2048, processes: null, networkMbit: null },
+		body: {
+			cpu: null,
+			memoryMiB: 2048,
+			processes: null,
+			networkUpMbit: null,
+			networkDownMbit: null,
+		},
 	});
 	expect(await screen.findByText("Limits saved")).toBeDefined();
 	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

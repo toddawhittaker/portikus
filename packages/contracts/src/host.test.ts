@@ -18,6 +18,8 @@ const snapshot = {
 	profileLimits: { cpu: "2", memory: "4GiB", processes: null },
 	image: { fingerprint: "abc", serial: "2026.09.9" },
 	instances: [{ name: "ws-alice", imageFingerprint: "abc", imageSerial: null }],
+	volumes: null,
+	shaping: null,
 };
 
 const rates = {
@@ -56,6 +58,39 @@ describe("host contracts", () => {
 	test("a host snapshot round-trips", () => {
 		const withRates = { ...snapshot, rates };
 		expect(HostSnapshot.parse(withRates)).toEqual(withRates);
+	});
+
+	test("a snapshot written before volumes and shaping were reported reads them as null", () => {
+		const { volumes: _v, shaping: _s, ...old } = snapshot;
+		const parsed = HostSnapshot.parse(old);
+		expect(parsed.volumes).toBeNull();
+		expect(parsed.shaping).toBeNull();
+	});
+
+	test("volume use and shaping classes round-trip", () => {
+		const full = {
+			...snapshot,
+			rates,
+			volumes: {
+				"ws-alice": { rootBytes: 1, homeBytes: 2, dockerBytes: 3, recoveryBytes: 0 },
+			},
+			shaping: {
+				observedAt: "2026-09-22T12:00:00.000Z",
+				classes: {
+					tunnel: null,
+					workspaces: { rateMbit: 50, sentBytes: 1024, drops: 0 },
+				},
+			},
+		};
+		expect(HostSnapshot.parse(full)).toEqual(full);
+		expect(
+			HostSnapshot.safeParse({
+				...full,
+				volumes: {
+					"ws-alice": { rootBytes: -1, homeBytes: 0, dockerBytes: 0, recoveryBytes: 0 },
+				},
+			}).success,
+		).toBe(false);
 	});
 
 	test("a snapshot without rates parses with null rates", () => {

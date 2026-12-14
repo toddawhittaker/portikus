@@ -102,7 +102,8 @@ export async function readHostSnapshot(
 			cpu: str(profile.config?.["limits.cpu"]),
 			memory: str(profile.config?.["limits.memory"]),
 			processes: str(profile.config?.["limits.processes"]),
-			network: str(profile.devices?.eth0?.["limits.egress"]),
+			networkUp: str(profile.devices?.eth0?.["limits.egress"]),
+			networkDown: str(profile.devices?.eth0?.["limits.ingress"]),
 		},
 		image,
 		instances: instances.map((inst) => ({
@@ -111,6 +112,8 @@ export async function readHostSnapshot(
 			imageSerial: str(inst.config?.["image.serial"]),
 		})),
 		rates: await (opts.rates ?? readHostRates)(),
+		volumes: null,
+		shaping: null,
 	};
 }
 

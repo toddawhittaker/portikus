@@ -129,6 +129,8 @@ function sample(overrides: Partial<HealthSample["host"] & object> = {}): HealthS
 			image: { fingerprint: "newfingerprint0000", serial: "2026.09.9" },
 			instances: [],
 			rates: null,
+			volumes: null,
+			shaping: null,
 			...overrides,
 		},
 		runningWorkspaces: null,
@@ -1242,51 +1244,51 @@ describe("per-workspace limits", () => {
 		expect((await storedLimits()).limits_config).toBeNull();
 	});
 
-	// SPEC.md 19.4: one cap for both directions, in the same limits set.
+	// SPEC.md 19.4: upload and download caps, each in the same limits set.
 	dbTest(
-		"a network cap is stored, kept by a body without it, cleared by null, and shown in effect",
+		"upload and download caps are stored, kept by a body without them, cleared by null, and shown in effect",
 		async () => {
-			await world.db
-				.insertInto("health_samples")
-				.values({
-					sample: JSON.stringify(
-						sample({
-							profileLimits: {
-								cpu: "2",
-								memory: "4GiB",
-								processes: "2000",
-								network: "200Mbit",
-							},
-						}),
-					),
-				})
-				.execute();
-			expect((await detail()).json().workspace.networkMbit).toBe(200);
+			const caps = async () => {
+				const w = (await detail()).json().workspace;
+				return [w.networkUpMbit, w.networkDownMbit];
+			};
+			// The site's values from Settings.
+			expect(await caps()).toEqual([10, 200]);
 
-			expect((await putLimits({ ...NO_LIMITS, networkMbit: 20 })).statusCode).toBe(204);
-			expect((await storedLimits()).limits_config).toEqual({ networkMbit: 20 });
-			const body = (await detail()).json();
-			expect(body.limitsConfig).toEqual({ networkMbit: 20 });
-			expect(body.workspace.networkMbit).toBe(20);
+			const both = { ...NO_LIMITS, networkUpMbit: 5, networkDownMbit: 20 };
+			expect((await putLimits(both)).statusCode).toBe(204);
+			const stored = { networkUpMbit: 5, networkDownMbit: 20 };
+			expect((await storedLimits()).limits_config).toEqual(stored);
+			expect((await detail()).json().limitsConfig).toEqual(stored);
+			expect(await caps()).toEqual([5, 20]);
 
-			// A body without the field, as the dialog sends before it has one, keeps the cap.
+			// A body without the fields, as an older dialog sends, keeps the caps.
 			expect((await putLimits({ ...NO_LIMITS, cpu: 2 })).statusCode).toBe(204);
-			expect((await storedLimits()).limits_config).toEqual({ cpu: 2, networkMbit: 20 });
+			expect((await storedLimits()).limits_config).toEqual({ cpu: 2, ...stored });
 
-			expect((await putLimits({ ...NO_LIMITS, networkMbit: null })).statusCode).toBe(
+			// Each direction clears on its own.
+			expect((await putLimits({ ...NO_LIMITS, networkUpMbit: null })).statusCode).toBe(
 				204,
 			);
+			expect((await storedLimits()).limits_config).toEqual({ networkDownMbit: 20 });
+			expect(await caps()).toEqual([10, 20]);
+			expect(
+				(await putLimits({ ...NO_LIMITS, networkDownMbit: null })).statusCode,
+			).toBe(204);
 			expect((await storedLimits()).limits_config).toBeNull();
-			expect((await detail()).json().workspace.networkMbit).toBe(200);
 
-			for (const networkMbit of [0, 10001, 2.5, "20"]) {
-				const res = await putLimits({ ...NO_LIMITS, networkMbit });
-				expect(res.statusCode).toBe(400);
+			for (const key of ["networkUpMbit", "networkDownMbit", "networkMbit"]) {
+				for (const value of [0, 10001, 2.5, "20"]) {
+					const res = await putLimits({ ...NO_LIMITS, [key]: value });
+					expect(res.statusCode).toBe(400);
+				}
 			}
-			expect((await putLimits({ ...NO_LIMITS, networkMbit: 10000 })).statusCode).toBe(
+			expect((await putLimits({ ...NO_LIMITS, networkUpMbit: 10000 })).statusCode).toBe(
 				204,
 			);
-			expect((await putLimits({ ...NO_LIMITS, networkMbit: 1 })).statusCode).toBe(204);
+			expect((await putLimits({ ...NO_LIMITS, networkDownMbit: 1 })).statusCode).toBe(
+				204,
+			);
 		},
 	);
 
@@ -1325,41 +1327,29 @@ describe("per-workspace limits", () => {
 			await putLimits({ ...NO_LIMITS, cpu: 8, memoryMiB: 2048 });
 			expect((await storedLimits()).cpu_throttle?.allowance).toBe("200ms/100ms");
 
-			// Back to the profile's 2 CPUs.
+			// Back to the site's 2 CPUs.
 			await putLimits(NO_LIMITS);
 			expect((await storedLimits()).cpu_throttle?.allowance).toBe("50ms/100ms");
 		},
 	);
 
 	dbTest(
-		"clearing the CPU override under a profile without a count uses the host's CPUs, as the guard does",
+		"clearing the CPU override takes the throttle's share of the site's CPU count",
 		async () => {
-			for (const [profileCpu, expected] of [
-				[null, "200ms/100ms"],
-				["0-3", "100ms/100ms"],
-			] as const) {
-				await world.db.deleteFrom("health_samples").execute();
-				await world.db
-					.insertInto("health_samples")
-					.values({
-						sample: JSON.stringify(
-							sample({
-								cpuCount: 8,
-								profileLimits: { cpu: profileCpu, memory: "4GiB", processes: "2000" },
-							}),
-						),
-					})
-					.execute();
-				await world.db
-					.updateTable("workspaces")
-					.set({ cpu_throttle: JSON.stringify(THROTTLE) })
-					.where("id", "=", workspaceId)
-					.execute();
-				await putLimits({ ...NO_LIMITS, cpu: 2 });
-				await putLimits(NO_LIMITS);
-				// 25% of the host's 8 CPUs, or of the 4 CPUs in the set 0-3.
-				expect((await storedLimits()).cpu_throttle?.allowance).toBe(expected);
-			}
+			await world.db
+				.insertInto("health_samples")
+				.values({ sample: JSON.stringify(sample({ cpuCount: 8 })) })
+				.execute();
+			await world.db.updateTable("settings").set({ workspace_cpu: 4 }).execute();
+			await world.db
+				.updateTable("workspaces")
+				.set({ cpu_throttle: JSON.stringify(THROTTLE) })
+				.where("id", "=", workspaceId)
+				.execute();
+			await putLimits({ ...NO_LIMITS, cpu: 2 });
+			await putLimits(NO_LIMITS);
+			// 25% of the site's 4 CPUs.
+			expect((await storedLimits()).cpu_throttle?.allowance).toBe("100ms/100ms");
 		},
 	);
 

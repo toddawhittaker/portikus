@@ -46,13 +46,35 @@ import {
 import { descendantsOf } from "./tree.js";
 import { cpuLoad, type LoadLevel, loadLevel, useWorkspaceUsage } from "./usage.js";
 
+/** A workspace's upload and download caps in Mbit/s (SPEC.md section 19.4). */
+export interface NetworkCaps {
+	upMbit: number;
+	downMbit: number;
+}
+
+/** The caps from a Workspace view, or null when either is unknown. */
+export function networkCapsOf(
+	workspace:
+		| { networkUpMbit: number | null; networkDownMbit: number | null }
+		| undefined,
+): NetworkCaps | null {
+	if (
+		!workspace ||
+		workspace.networkUpMbit === null ||
+		workspace.networkDownMbit === null
+	) {
+		return null;
+	}
+	return { upMbit: workspace.networkUpMbit, downMbit: workspace.networkDownMbit };
+}
+
 export function MonitorPane({
 	workspaceId,
-	networkMbit = null,
+	networkCaps = null,
 }: {
 	workspaceId: string;
-	/** The workspace's bandwidth cap each way; null hides the line (SPEC.md section 19.4). */
-	networkMbit?: number | null;
+	/** The workspace's bandwidth caps; null hides the line (SPEC.md section 19.4). */
+	networkCaps?: NetworkCaps | null;
 }) {
 	const query = useWorkspaceUsage(workspaceId, true);
 	const usage = query.data;
@@ -65,7 +87,7 @@ export function MonitorPane({
 			</div>
 			<div className="pk-pane-body pk-monitor" data-testid="monitor">
 				{usage ? (
-					<Figures workspaceId={workspaceId} usage={usage} networkMbit={networkMbit} />
+					<Figures workspaceId={workspaceId} usage={usage} networkCaps={networkCaps} />
 				) : (
 					<p className="pk-hint" data-testid="monitor-status">
 						{query.isError ? "Usage could not be read." : "Reading usage…"}
@@ -118,11 +140,11 @@ function treeOf(stopping: Stopping): UsageProcess[] | null {
 function Figures({
 	workspaceId,
 	usage,
-	networkMbit,
+	networkCaps,
 }: {
 	workspaceId: string;
 	usage: WorkspaceUsage;
-	networkMbit: number | null;
+	networkCaps: NetworkCaps | null;
 }) {
 	const { monitorSort: sort, setMonitorSort } = useRightPaneState();
 	// The sort lives in the right pane, so a notice can open Monitor sorted; only a press is spoken.
@@ -307,11 +329,12 @@ function Figures({
 					<span>{formatBytes(usage.disk.usedBytes)}</span> /{" "}
 					<span>{formatBytes(usage.disk.totalBytes)}</span>
 				</dd>
-				{networkMbit === null ? null : (
+				{networkCaps === null ? null : (
 					<>
 						<dt>Network</dt>
 						<dd data-testid="monitor-network-limit">
-							up to <span>{networkMbit.toLocaleString("en-US")} Mbit/s</span> each way
+							up to <span>{networkCaps.upMbit.toLocaleString("en-US")} Mbit/s</span> up,{" "}
+							<span>{networkCaps.downMbit.toLocaleString("en-US")} Mbit/s</span> down
 						</dd>
 					</>
 				)}

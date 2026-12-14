@@ -1,7 +1,14 @@
-import { WorkspaceLimits } from "@portikus/contracts";
+import {
+	type InstanceLimits,
+	instanceLimits,
+	NetworkThrottle,
+	SITE_LIMIT_COLUMNS,
+	sameInstanceLimits,
+	WorkspaceLimits,
+} from "@portikus/contracts";
 import { type Database, recordAudit } from "@portikus/db";
 import { errorMessage, type Logger } from "@portikus/observability";
-import { type Kysely, sql } from "kysely";
+import type { Kysely } from "kysely";
 import { type ControllerClient, controllerErrorCode } from "./controller-client.js";
 import { startLoop } from "./loop.js";
 import { createRetryGate } from "./retry-gate.js";
@@ -20,14 +27,15 @@ export interface LimitsSyncOptions {
 }
 
 /**
- * Build the tick that sets each workspace's own CPU, memory, process and
- * network limits on its instance (SPEC.md sections 19.4, 20.1). The API writes
- * `limits_config`; this compares it with `limits_applied`, asks the
- * controller to set the instance keys (a missing key removes the instance's
- * own value, so the profile applies), and records the result. Incus applies
- * the keys live to a running container, so any state is applied except
- * `provisioning`, where the instance may not exist yet. An `error` row is
- * included: a start the isolation check refused over a stale capped eth0
+ * Build the tick that sets each workspace's CPU, memory, process and network
+ * limits on its instance (SPEC.md sections 19.4, 20.1, ADR 0089). It is the
+ * only writer of those keys. What an instance must have is each override in
+ * `limits_config`, else the site's value from `settings`, with a network
+ * guard throttle lowering the direction it slowed; the tick compares that
+ * with `limits_applied` and asks the controller for any difference. Incus
+ * applies the keys live to a running container, so any state is applied
+ * except `provisioning`, where the instance may not exist yet. An `error` row
+ * is included: a start the isolation check refused over a stale capped eth0
  * ends there, and only this write can fix it (SPEC.md 24.4). If its instance
  * is gone, the write fails and is audited and rested like any other failure.
  *
@@ -41,27 +49,34 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 
 	return async function tick(): Promise<void> {
 		try {
+			const site = await db
+				.selectFrom("settings")
+				.select(SITE_LIMIT_COLUMNS)
+				.where("id", "=", 1)
+				.executeTakeFirst();
+			// The API writes the settings row at its first start; until then nothing is known.
+			if (!site) return;
 			const rows = await db
 				.selectFrom("workspaces")
-				.select(["id", "incus_instance_name", "limits_config", "limits_applied"])
+				.select([
+					"id",
+					"incus_instance_name",
+					"limits_config",
+					"limits_applied",
+					"network_throttle",
+				])
 				.where("incus_instance_name", "is not", null)
 				.where("state", "!=", "provisioning")
-				.where(
-					sql<boolean>`coalesce(limits_config, '{}'::jsonb) is distinct from coalesce(limits_applied, '{}'::jsonb)`,
-				)
 				.execute();
 
 			for (const row of rows) {
-				const parsed = WorkspaceLimits.safeParse(row.limits_config ?? {});
-				if (!parsed.success || !row.incus_instance_name) continue;
-				const key = JSON.stringify(parsed.data);
-				if (gate.isResting(row.id, key)) continue;
-				await applyOne(
-					row.id,
-					row.incus_instance_name,
-					parsed.data,
-					row.limits_applied,
-				);
+				const config = WorkspaceLimits.safeParse(row.limits_config ?? {});
+				const throttle = NetworkThrottle.nullable().safeParse(row.network_throttle);
+				if (!config.success || !throttle.success || !row.incus_instance_name) continue;
+				const wanted = instanceLimits(config.data, site, throttle.data);
+				if (sameInstanceLimits(row.limits_applied, wanted)) continue;
+				if (gate.isResting(row.id, JSON.stringify(wanted))) continue;
+				await applyOne(row.id, row.incus_instance_name, wanted, row.limits_applied);
 			}
 		} catch (e) {
 			logger.warn({ error: errorMessage(e) }, "limits sync failed");
@@ -71,17 +86,12 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 	async function applyOne(
 		id: string,
 		instance: string,
-		wanted: WorkspaceLimits,
+		wanted: InstanceLimits,
 		applied: WorkspaceLimits | null,
 	): Promise<void> {
 		const key = JSON.stringify(wanted);
 		try {
-			await controller.setLimits(instance, {
-				cpu: wanted.cpu ?? null,
-				memoryMiB: wanted.memoryMiB ?? null,
-				processes: wanted.processes ?? null,
-				networkMbit: wanted.networkMbit ?? null,
-			});
+			await controller.setLimits(instance, wanted);
 		} catch (e) {
 			const errorCode = controllerErrorCode(e);
 			const first = gate.recordFailure(id, key);

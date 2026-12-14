@@ -1058,14 +1058,21 @@ test("PUT /instances/:name/limits sets and removes each limit", async () => {
 		method: "PUT",
 		url: `/instances/${WS}/limits`,
 		headers: auth(),
-		payload: { cpu: 2, memoryMiB: 4096, processes: null, networkMbit: 20 },
+		payload: {
+			cpu: 2,
+			memoryMiB: 4096,
+			processes: null,
+			networkUpMbit: 5,
+			networkDownMbit: 20,
+		},
 	});
 	expect(res.statusCode).toBe(204);
 	expect(provider.instances.get(WS)?.limits).toEqual({
 		cpu: 2,
 		memoryMiB: 4096,
 		processes: null,
-		networkMbit: 20,
+		networkUpMbit: 5,
+		networkDownMbit: 20,
 	});
 });
 
@@ -1079,19 +1086,51 @@ test("limits refuses more CPUs than the host has, and values out of range", asyn
 			cpu: provider.hostCpuCount + 1,
 			memoryMiB: null,
 			processes: null,
-			networkMbit: null,
+			networkUpMbit: null,
+			networkDownMbit: null,
 		},
 	});
 	expect(tooMany.statusCode).toBe(400);
 	expect(tooMany.json().code).toBe("BAD_REQUEST");
 
 	for (const payload of [
-		{ cpu: 0, memoryMiB: null, processes: null, networkMbit: null },
-		{ cpu: null, memoryMiB: 511, processes: null, networkMbit: null },
-		{ cpu: null, memoryMiB: null, processes: 32769, networkMbit: null },
-		{ cpu: null, memoryMiB: null, processes: null, networkMbit: 10001 },
-		{ cpu: null, memoryMiB: null, processes: null },
-		{ cpu: null, memoryMiB: null, processes: null, networkMbit: null, extra: 1 },
+		{
+			cpu: 0,
+			memoryMiB: null,
+			processes: null,
+			networkUpMbit: null,
+			networkDownMbit: null,
+		},
+		{
+			cpu: null,
+			memoryMiB: 511,
+			processes: null,
+			networkUpMbit: null,
+			networkDownMbit: null,
+		},
+		{
+			cpu: null,
+			memoryMiB: null,
+			processes: 32769,
+			networkUpMbit: null,
+			networkDownMbit: null,
+		},
+		{
+			cpu: null,
+			memoryMiB: null,
+			processes: null,
+			networkUpMbit: 10001,
+			networkDownMbit: null,
+		},
+		{ cpu: null, memoryMiB: null, processes: null, networkDownMbit: null },
+		{
+			cpu: null,
+			memoryMiB: null,
+			processes: null,
+			networkUpMbit: null,
+			networkDownMbit: null,
+			extra: 1,
+		},
 	]) {
 		const res = await app.inject({
 			method: "PUT",
@@ -1105,7 +1144,13 @@ test("limits refuses more CPUs than the host has, and values out of range", asyn
 		method: "PUT",
 		url: "/instances/Bad_Name/limits",
 		headers: auth(),
-		payload: { cpu: 1, memoryMiB: null, processes: null, networkMbit: null },
+		payload: {
+			cpu: 1,
+			memoryMiB: null,
+			processes: null,
+			networkUpMbit: null,
+			networkDownMbit: null,
+		},
 	});
 	expect(badName.json().code).toBe("INVALID_NAME");
 	expect(provider.instances.get(WS)?.limits.cpu).toBeNull();

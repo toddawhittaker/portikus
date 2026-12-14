@@ -669,6 +669,7 @@ describe("database migrations and schema", MIGRATION_TEST_TIMEOUT, () => {
 					"0091_kept_alert_forwarded_mark",
 					"0092_reapply_workspace_limits",
 					"0093_workspace_errored_at",
+					"0094_network_usage",
 				]);
 				throw rollback;
 			}),
@@ -2110,10 +2111,12 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0091_kept_alert_forwarded_mark",
 						"0092_reapply_workspace_limits",
 						"0093_workspace_errored_at",
+						"0094_network_usage",
 					]);
 					// It takes 0019 when it arrives.
 					expect(await migrateToLatest(trx, migrations)).toEqual(["0019_local_admin"]);
-					// Undo 0019, 0093 down to 0020, and 0018 (applied 0018, 0020 to 0093, 0019).
+					// Undo 0019, 0094 down to 0020, and 0018 (applied 0018, 0020 to 0094, 0019).
+					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
 					expect((await migrator.migrateDown()).error).toBeUndefined();
@@ -2262,6 +2265,7 @@ describe("resource guard migration", MIGRATION_TEST_TIMEOUT, () => {
 						"0091_kept_alert_forwarded_mark",
 						"0092_reapply_workspace_limits",
 						"0093_workspace_errored_at",
+						"0094_network_usage",
 					]);
 					throw rollback;
 				}),

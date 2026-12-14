@@ -6,11 +6,13 @@ import {
 	GUARD_SAMPLE_SECONDS,
 	type InstanceUsage,
 	idleLift,
+	latestRun,
 	restartedBetween,
 	SAMPLE_RETENTION_MINUTES,
 	THROTTLE_LIFTED_TITLE,
 	type ThrottleHoldPlatform,
 	throttleHold,
+	type UsageSample,
 } from "@portikus/contracts";
 import {
 	type Database,
@@ -42,29 +44,31 @@ interface RunSample {
 	boot_marker: string | null;
 }
 
+/** A stored usage sample as the shared usage maths reads it (ADR 0089). */
+function usageSampleOf(row: {
+	observed_at: Date;
+	cpu_usage_ns: string;
+	boot_marker: string | null;
+	cpu_limit: number;
+	rx_bytes: string | null;
+	tx_bytes: string | null;
+}): UsageSample {
+	return {
+		observedAt: row.observed_at,
+		bootMarker: row.boot_marker,
+		cpuUsageNs: BigInt(row.cpu_usage_ns),
+		cpuLimit: row.cpu_limit,
+		rxBytes: row.rx_bytes === null ? null : BigInt(row.rx_bytes),
+		txBytes: row.tx_bytes === null ? null : BigInt(row.tx_bytes),
+	};
+}
+
 /** The shared restart test over the stored row shape. */
 function restartedBetweenRows(prev: RunSample, cur: RunSample): boolean {
 	return restartedBetween(
 		{ bootMarker: prev.boot_marker, cpuUsageNs: BigInt(prev.cpu_usage_ns) },
 		{ bootMarker: cur.boot_marker, cpuUsageNs: BigInt(cur.cpu_usage_ns) },
 	);
-}
-
-/**
- * The samples since the latest restart: what restartedBetween says, or a gap
- * of more than two sample intervals, which is where a stop left no samples.
- */
-function latestRun<T extends RunSample>(samples: T[]): T[] {
-	let runStart = 0;
-	for (let i = 1; i < samples.length; i++) {
-		const prev = samples[i - 1];
-		const cur = samples[i];
-		if (!prev || !cur) continue;
-		const gapMs = cur.observed_at.getTime() - prev.observed_at.getTime();
-		if (restartedBetweenRows(prev, cur) || gapMs > 2 * GUARD_SAMPLE_SECONDS * 1000)
-			runStart = i;
-	}
-	return samples.slice(runStart);
 }
 
 /** The mean of each sample's memory use as a percentage of its limit. */
@@ -204,6 +208,8 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 				cpu_limit: inst.cpuLimit,
 				memory_bytes: inst.memoryBytes,
 				memory_limit_bytes: inst.memoryLimitBytes,
+				rx_bytes: inst.rxBytes,
+				tx_bytes: inst.txBytes,
 			})
 			.execute();
 	}
@@ -422,9 +428,9 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 	/**
 	 * Flag when memory averages above the threshold over the window, judged
 	 * per run: only samples since the latest restart count, and at least
-	 * half a window of them is needed (SPEC.md 19.4). A restart is
-	 * what restartedBetween says, or a gap of more than two sample
-	 * intervals, which is where a stop left no samples.
+	 * half a window of them is needed (SPEC.md 19.4). A restart is what
+	 * latestRun says: a new boot, a counter going down, or a gap where a
+	 * stop left no samples.
 	 */
 	async function judgeMemory(
 		id: string,
@@ -438,6 +444,9 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 				"observed_at",
 				"cpu_usage_ns",
 				"boot_marker",
+				"cpu_limit",
+				"rx_bytes",
+				"tx_bytes",
 				"memory_bytes",
 				"memory_limit_bytes",
 			])
@@ -447,7 +456,7 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 			.orderBy("observed_at", "asc")
 			.orderBy("id", "asc")
 			.execute();
-		const samples = latestRun(all);
+		const samples = latestRun(all.map((row) => ({ ...usageSampleOf(row), ...row })));
 		if (samples.length === 0 || samples.length < effective.windowMinutes / 2) return;
 		const average = averageMemoryPercent(samples);
 		if (!(average > effective.memoryThresholdPercent)) return;

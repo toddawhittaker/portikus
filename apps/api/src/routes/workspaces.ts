@@ -84,6 +84,13 @@ export function registerWorkspaceRoutes(
 			(label) => label !== baseLabel,
 		);
 
+		// A new workspace's home and Docker sizes are the site's settings (SPEC.md section 19.1).
+		const sizes = await db
+			.selectFrom("settings")
+			.select(["workspace_home_gib", "workspace_docker_gib"])
+			.where("id", "=", 1)
+			.executeTakeFirst();
+
 		try {
 			await insertWithLabel(db, baseLabel, lastResort, {
 				id,
@@ -92,8 +99,8 @@ export function registerWorkspaceRoutes(
 				state: "provisioning",
 				desired_state: "stopped",
 				quota_config: JSON.stringify({
-					homeGiB: config.WORKSPACE_HOME_SIZE_GIB,
-					dockerGiB: config.WORKSPACE_DOCKER_SIZE_GIB,
+					homeGiB: sizes?.workspace_home_gib ?? config.WORKSPACE_HOME_SIZE_GIB,
+					dockerGiB: sizes?.workspace_docker_gib ?? config.WORKSPACE_DOCKER_SIZE_GIB,
 					recoveryGiB: config.WORKSPACE_RECOVERY_SIZE_GIB,
 				}),
 			});

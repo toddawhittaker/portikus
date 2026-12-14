@@ -59,6 +59,27 @@ dbTest("POST /workspaces creates a workspace owned by the session user", async (
 	expect(body.quotaConfig).toEqual({ homeGiB: 25, dockerGiB: 20, recoveryGiB: 3 });
 });
 
+// SPEC.md 19.1: a new workspace's volume sizes are the site's settings, not the install's.
+dbTest("POST /workspaces sizes home and Docker from the settings row", async () => {
+	// The worker seeds this row in production.
+	await world.db
+		.insertInto("settings")
+		.values({
+			id: 1,
+			shutdown_grace_seconds: 600,
+			workspace_home_gib: 40,
+			workspace_docker_gib: 30,
+		})
+		.execute();
+	const res = await post("/workspaces", alice);
+	expect(res.statusCode).toBe(201);
+	expect(res.json().quotaConfig).toEqual({
+		homeGiB: 40,
+		dockerGiB: 30,
+		recoveryGiB: 3,
+	});
+});
+
 dbTest("POST /workspaces rejects a body with any property", async () => {
 	const res = await post("/workspaces", alice, { ownerUserId: "someone-else" });
 	expect(res.statusCode).toBe(400);

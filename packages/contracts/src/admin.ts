@@ -1,13 +1,16 @@
 import { z } from "zod";
 import { Role } from "./auth.js";
 import { PortNumber } from "./listening.js";
+import { USAGE_WINDOW_MINUTES, UsageWindow, VolumeUse } from "./usage-window.js";
 import {
 	CpuThrottle,
 	GuardThresholdPercent,
 	GuardWindowMinutes,
 	IdleStopMinutes,
 	KeepRunningMaxHours,
+	LimitNetworkMbit,
 	MemoryFlag,
+	NetworkThrottle,
 	PendingOperation,
 	ThrottleSharePercent,
 	Workspace,
@@ -20,10 +23,14 @@ export const ProfileLimits = z.object({
 	memory: z.string().nullable(),
 	processes: z.string().nullable(),
 	/**
-	 * The profile eth0's `limits.egress`, such as `200Mbit`, the same each
-	 * way. Optional because samples written before it existed lack it.
+	 * The profile eth0's single limit from samples taken before upload and
+	 * download had their own; read only when the two below are absent.
 	 */
 	network: z.string().nullish(),
+	/** The profile eth0's `limits.egress` (upload), such as `10Mbit`. */
+	networkUp: z.string().nullish(),
+	/** The profile eth0's `limits.ingress` (download), such as `200Mbit`. */
+	networkDown: z.string().nullish(),
 });
 
 /** The image an Incus alias points to. */
@@ -90,6 +97,8 @@ export const AdminUsersQuery = z.object({
 	image: z.enum(["current", "older"]).optional(),
 	archived: z.literal("1").optional(),
 	sort: z.enum(ACCOUNT_SORT_COLUMNS).optional(),
+	/** The usage columns' window in minutes; 5 when absent. */
+	window: z.enum(USAGE_WINDOW_MINUTES).optional(),
 	dir: z.enum(["ascending", "descending"]).optional(),
 	limit: z.coerce.number().int().min(1).max(500).optional(),
 	offset: z.coerce.number().int().min(0).optional(),
@@ -172,8 +181,6 @@ export type UpdateGuardRequest = z.infer<typeof UpdateGuardRequest>;
 export const LimitCpu = z.number().int().min(1).max(64);
 export const LimitMemoryMiB = z.number().int().min(512).max(262144);
 export const LimitProcesses = z.number().int().min(500).max(32768);
-/** One value for both directions, in Mbit/s (SPEC.md section 19.4). */
-export const LimitNetworkMbit = z.number().int().min(1).max(10000);
 
 /**
  * Mbit/s from an Incus NIC limit such as `200Mbit` or `1Gbit`; null when
@@ -188,25 +195,30 @@ export function incusMbit(value: string | null | undefined): number | null {
 
 /**
  * Body of `PUT /admin/workspaces/:id/limits`: the whole set, null where the
- * Incus profile's value applies. A missing `networkMbit` keeps the stored one.
+ * site's value applies. A missing network key keeps the stored one.
  */
 export const UpdateLimitsRequest = z
 	.object({
 		cpu: LimitCpu.nullable(),
 		memoryMiB: LimitMemoryMiB.nullable(),
 		processes: LimitProcesses.nullable(),
-		networkMbit: LimitNetworkMbit.nullable().optional(),
+		networkUpMbit: LimitNetworkMbit.nullable().optional(),
+		networkDownMbit: LimitNetworkMbit.nullable().optional(),
 	})
 	.strict();
 export type UpdateLimitsRequest = z.infer<typeof UpdateLimitsRequest>;
 
-/** `workspaces.limits_config` and `limits_applied`: a missing key uses the profile. */
+/**
+ * `workspaces.limits_config` (a missing key uses the site's value) and
+ * `limits_applied` (what the instance has; a missing key means none of its own).
+ */
 export const WorkspaceLimits = z
 	.object({
 		cpu: LimitCpu.optional(),
 		memoryMiB: LimitMemoryMiB.optional(),
 		processes: LimitProcesses.optional(),
-		networkMbit: LimitNetworkMbit.optional(),
+		networkUpMbit: LimitNetworkMbit.optional(),
+		networkDownMbit: LimitNetworkMbit.optional(),
 	})
 	.strict();
 export type WorkspaceLimits = z.infer<typeof WorkspaceLimits>;
@@ -220,6 +232,24 @@ export const AdminImageVersion = z.object({
 	current: z.boolean().nullable(),
 });
 export type AdminImageVersion = z.infer<typeof AdminImageVersion>;
+
+/**
+ * A workspace's CPU, network and storage use for the Users list (SPEC.md
+ * section 20.1): each window's figures, null when it was not running, and its
+ * thin-pool use, null when the host has not reported it.
+ */
+export const AdminWorkspaceUsage = z.object({
+	windows: z.object({
+		"1": UsageWindow.nullable(),
+		"5": UsageWindow.nullable(),
+		"15": UsageWindow.nullable(),
+	}),
+	storage: VolumeUse.extend({
+		totalBytes: z.number().int().nonnegative(),
+		observedAt: z.string().datetime(),
+	}).nullable(),
+});
+export type AdminWorkspaceUsage = z.infer<typeof AdminWorkspaceUsage>;
 
 /** One user's workspace, as a row of the admin list shows it (SPEC.md §20.1). */
 export const AdminWorkspaceSummary = z.object({
@@ -240,8 +270,13 @@ export const AdminWorkspaceSummary = z.object({
 	/** The Throttled and High memory tags (ADR 0032). */
 	cpuThrottle: CpuThrottle.nullable(),
 	memoryFlag: MemoryFlag.nullable(),
-	/** The bandwidth cap each way in Mbit/s: the override, else the profile's; null when unknown. */
-	networkMbit: z.number().positive().nullable(),
+	/** Set while the network guard has slowed the workspace (ADR 0089). */
+	networkThrottle: NetworkThrottle.nullable(),
+	/** The upload and download caps in Mbit/s in effect now, the throttle included; null when unknown. */
+	networkUpMbit: z.number().positive().nullable(),
+	networkDownMbit: z.number().positive().nullable(),
+	/** Filled only by the Users list; null elsewhere. */
+	usage: AdminWorkspaceUsage.nullable(),
 });
 export type AdminWorkspaceSummary = z.infer<typeof AdminWorkspaceSummary>;
 

@@ -180,14 +180,18 @@ test("the Monitor tab sits with the others and shows usage", async () => {
 		}),
 	);
 	renderWithQuery(
-		<FilesPane workspaceId={WORKSPACE} project={project()} networkMbit={20} />,
+		<FilesPane
+			workspaceId={WORKSPACE}
+			project={project()}
+			networkCaps={{ upMbit: 5, downMbit: 20 }}
+		/>,
 	);
 	fireEvent.click(screen.getByTestId("right-pane-tab-monitor"));
 	await waitFor(() =>
 		expect(screen.getByTestId("monitor-cpu").textContent).toBe("3.0%"),
 	);
 	expect(screen.getByTestId("monitor-network-limit").textContent).toBe(
-		"up to 20 Mbit/s each way",
+		"up to 5 Mbit/s up, 20 Mbit/s down",
 	);
 	expect(screen.queryByTestId("file-tree-body")).toBeNull();
 });
@@ -214,12 +218,16 @@ test("with no project open, the Monitor tab still carries the bandwidth cap", as
 		}),
 	);
 	renderWithQuery(
-		<FilesPane workspaceId={WORKSPACE} project={undefined} networkMbit={200} />,
+		<FilesPane
+			workspaceId={WORKSPACE}
+			project={undefined}
+			networkCaps={{ upMbit: 10, downMbit: 200 }}
+		/>,
 	);
 	fireEvent.click(screen.getByTestId("right-pane-tab-monitor"));
 	await waitFor(() =>
 		expect(screen.getByTestId("monitor-network-limit").textContent).toBe(
-			"up to 200 Mbit/s each way",
+			"up to 10 Mbit/s up, 200 Mbit/s down",
 		),
 	);
 });

@@ -34,7 +34,19 @@ export const InstanceState = z.object({
 		.object({ usage: z.number().optional(), total: z.number().optional() })
 		.nullish(),
 	network: z
-		.record(z.string(), z.object({ addresses: z.array(NetworkAddress).nullish() }))
+		.record(
+			z.string(),
+			z.object({
+				addresses: z.array(NetworkAddress).nullish(),
+				/** From the workspace's side: received is what it downloaded. */
+				counters: z
+					.object({
+						bytes_received: z.number().optional(),
+						bytes_sent: z.number().optional(),
+					})
+					.nullish(),
+			}),
+		)
 		.nullish(),
 });
 

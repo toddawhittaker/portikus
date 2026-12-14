@@ -13,6 +13,7 @@ import { LayoutStoreContext, useLayoutStore } from "./layout/store.js";
 import { LaunchNotice } from "./link/LaunchNotice.js";
 import { LiveHelpBar } from "./livehelp/LiveHelpBar.js";
 import { CodeHelpContext, useCodeHelpManager } from "./lsp/context.js";
+import { networkCapsOf } from "./monitor/MonitorPane.js";
 import { WorkspaceNotFound } from "./pages/WorkspaceNotFound.js";
 import { usePageTitle } from "./pageTitle.js";
 import { ProjectPane } from "./projects/ProjectPane.js";
@@ -383,7 +384,7 @@ function WorkspaceShell({ workspaceId, user }: { workspaceId: string; user: MeUs
 							<FilesPane
 								workspaceId={workspaceId}
 								project={project}
-								networkMbit={workspace?.networkMbit ?? null}
+								networkCaps={networkCapsOf(workspace)}
 							/>
 						) : loading ? (
 							<PaneSkeleton label="Files" side="right" rows={9} />

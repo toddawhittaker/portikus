@@ -127,7 +127,13 @@ export class FakeWorkspaceProvider implements WorkspaceProvider, SeedBuildHost {
 			rebuilds: 0,
 			cpuAllowance: null,
 			docker: null,
-			limits: { cpu: null, memoryMiB: null, processes: null, networkMbit: null },
+			limits: {
+				cpu: null,
+				memoryMiB: null,
+				processes: null,
+				networkUpMbit: null,
+				networkDownMbit: null,
+			},
 			homeVolume: workspaceVolumeName(name, "home"),
 			addedPackagesFile: null,
 		};
@@ -260,7 +266,13 @@ export class FakeWorkspaceProvider implements WorkspaceProvider, SeedBuildHost {
 				totalBytes: 90 * 2 ** 30,
 				metadataPercent: null,
 			},
-			profileLimits: { cpu: "2", memory: "4GB", processes: "2000", network: "200Mbit" },
+			profileLimits: {
+				cpu: "2",
+				memory: "4GB",
+				processes: "2000",
+				networkUp: "10Mbit",
+				networkDown: "200Mbit",
+			},
 			image: { fingerprint: "abc123", serial: "2026.09.9" },
 			instances: [...this.instances.values()].map((inst) => ({
 				name: inst.name,
@@ -268,6 +280,8 @@ export class FakeWorkspaceProvider implements WorkspaceProvider, SeedBuildHost {
 				imageSerial: "2026.09.9",
 			})),
 			rates: null,
+			volumes: null,
+			shaping: null,
 		};
 	}
 
@@ -301,6 +315,8 @@ export class FakeWorkspaceProvider implements WorkspaceProvider, SeedBuildHost {
 				memoryBytes: 2 ** 30,
 				memoryLimitBytes: 6 * 2 ** 30,
 				cpuAllowance: inst.cpuAllowance,
+				rxBytes: 0,
+				txBytes: 0,
 			}));
 	}
 

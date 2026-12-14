@@ -49,15 +49,22 @@ const LIMIT_NOUN: Record<LimitKey, string> = {
 	cpu: "CPUs",
 	memoryMiB: "Memory",
 	processes: "Processes",
-	networkMbit: "Network",
+	networkUpMbit: "Upload",
+	networkDownMbit: "Download",
 };
 
-const LIMIT_KEYS = ["cpu", "memoryMiB", "processes", "networkMbit"] as const;
+const LIMIT_KEYS = [
+	"cpu",
+	"memoryMiB",
+	"processes",
+	"networkUpMbit",
+	"networkDownMbit",
+] as const;
 
 /**
- * "4 CPUs · 4 GiB memory (site value) · 2,000 processes (site value) · 200
- * Mbit/s network (site value)": each limit, marking the ones that come from
- * the site's profile.
+ * "4 CPUs · 4 GiB memory (site value) · 2,000 processes (site value) · 10
+ * Mbit/s upload (site value) · 200 Mbit/s download (site value)": each limit,
+ * marking the ones that come from the site's values.
  */
 export function limitsText(
 	config: WorkspaceLimits | null,
@@ -73,12 +80,19 @@ export function limitsText(
 	}).join(" · ");
 }
 
-/** True while the worker has not yet set the limits an administrator asked for. */
+/**
+ * True while the worker has not yet set an override an administrator asked
+ * for on the instance. The applied set also holds the site's values for
+ * keys without one, which the page cannot check.
+ */
 export function limitsPending(
 	config: WorkspaceLimits | null,
 	applied: WorkspaceLimits | null,
 ): boolean {
-	return LIMIT_KEYS.some((key) => config?.[key] !== applied?.[key]);
+	return LIMIT_KEYS.some((key) => {
+		const own = config?.[key];
+		return own !== undefined && own !== applied?.[key];
+	});
 }
 
 /** What an administrator can do when a class is nearly full; the student's steps are NEXT_STEP. */

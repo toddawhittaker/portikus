@@ -55,6 +55,8 @@ const USAGE = {
 	memoryBytes: 10,
 	memoryLimitBytes: 20,
 	cpuAllowance: null,
+	rxBytes: 300,
+	txBytes: 400,
 };
 
 test("usage reads GET /instances/usage and returns the instances", async () => {
@@ -265,7 +267,8 @@ test("the admin-operations calls use the controller's routes", async () => {
 		cpu: 2,
 		memoryMiB: null,
 		processes: 1000,
-		networkMbit: 20,
+		networkUpMbit: 5,
+		networkDownMbit: 20,
 	});
 	await client.deleteSnapshot(`${WS}-home`, "pre-upgrade");
 	await client.deleteKeptHome(`${WS}-home-replaced-1790000000`);
@@ -286,7 +289,13 @@ test("the admin-operations calls use the controller's routes", async () => {
 		[
 			"PUT",
 			`/instances/${WS}/limits`,
-			JSON.stringify({ cpu: 2, memoryMiB: null, processes: 1000, networkMbit: 20 }),
+			JSON.stringify({
+				cpu: 2,
+				memoryMiB: null,
+				processes: 1000,
+				networkUpMbit: 5,
+				networkDownMbit: 20,
+			}),
 		],
 		["DELETE", `/volumes/${WS}-home/snapshots/pre-upgrade`, ""],
 		["DELETE", `/volumes/${WS}-home-replaced-1790000000`, ""],

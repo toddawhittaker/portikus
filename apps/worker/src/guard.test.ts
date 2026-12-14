@@ -99,6 +99,8 @@ function harness(opts: {
 		memoryBytes: Math.round(memory(minute) * 6 * GiB),
 		memoryLimitBytes: 6 * GiB,
 		cpuAllowance: allowance,
+		rxBytes: 0,
+		txBytes: 0,
 	});
 	const now = () => new Date(T0 + minute * 60_000);
 	let tick = createGuard({ db: tdb.db, controller, logger, now });
@@ -213,6 +215,34 @@ test.skipIf(skip)(
 	},
 );
 
+// ADR 0089: each sample keeps eth0's counters, so the usage columns and the network guard can read them.
+test.skipIf(skip)("each sample stores eth0's byte counters", async () => {
+	const ws = await insertWorkspace();
+	const controller = new FakeControllerClient();
+	const { logger } = collectingLogger();
+	controller.usageResult = [
+		{
+			name: ws.instance,
+			cpuUsageNs: MINUTE_NS,
+			bootMarker: 7,
+			cpuLimit: 2,
+			memoryBytes: GiB,
+			memoryLimitBytes: 4 * GiB,
+			cpuAllowance: null,
+			rxBytes: 9_000_000_000,
+			txBytes: 1234,
+		},
+	];
+	const tick = createGuard({ db: tdb.db, controller, logger, now: () => new Date(T0) });
+	await tick();
+	const stored = await tdb.db
+		.selectFrom("workspace_usage_samples")
+		.select(["rx_bytes", "tx_bytes"])
+		.where("workspace_id", "=", ws.id)
+		.execute();
+	expect(stored).toEqual([{ rx_bytes: "9000000000", tx_bytes: "1234" }]);
+});
+
 /** The controller's seed builder is not a workspace; the guard never judges it. */
 test.skipIf(skip)(
 	"a busy Docker seed builder in the usage list is ignored",
@@ -237,6 +267,8 @@ test.skipIf(skip)(
 					memoryBytes: 6 * GiB,
 					memoryLimitBytes: 6 * GiB,
 					cpuAllowance: null,
+					rxBytes: 0,
+					txBytes: 0,
 				},
 			];
 			await tick();
