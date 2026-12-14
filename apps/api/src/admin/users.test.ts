@@ -6,10 +6,12 @@ import {
 	insertTestUser,
 	type TestDb,
 } from "@portikus/db/testing";
+import { silentLogger } from "@portikus/observability";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { createPreviewLookupCache, createPreviewSession } from "../preview/store.js";
 import { afterFirstUnlockedSelect } from "../testing/after-first-select.js";
-import { disableUser } from "./users.js";
+import { testConfig } from "../testing/test-support.js";
+import { disableUser, listAdminUsers } from "./users.js";
 
 /** Disabling a linked course account (SPEC.md sections 5.2, 5.3 and 20.1). */
 
@@ -248,3 +250,128 @@ dbDescribe(
 		});
 	},
 );
+
+dbDescribe("listAdminUsers fills each workspace's usage (SPEC.md section 20.1)", () => {
+	let t: TestDb;
+
+	beforeAll(async () => {
+		t = await createTestDb();
+	});
+	afterAll(async () => {
+		await t?.close();
+	});
+	beforeEach(async () => {
+		await t.truncate();
+	});
+
+	async function addWorkspace(label: string, instance: string | null): Promise<string> {
+		const owner = await insertTestUser(t.db, { display_name: label });
+		const row = await t.db
+			.insertInto("workspaces")
+			.values({
+				owner_user_id: owner,
+				label,
+				state: "running",
+				incus_instance_name: instance,
+			} as never)
+			.returning("id")
+			.executeTakeFirstOrThrow();
+		return row.id;
+	}
+
+	async function addSample(
+		workspaceId: string,
+		minutesAgo: number,
+		n: number,
+		extra: { boot?: number; rx?: number | null } = {},
+	): Promise<void> {
+		await t.db
+			.insertInto("workspace_usage_samples")
+			.values({
+				workspace_id: workspaceId,
+				observed_at: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+				cpu_usage_ns: n * 30e9,
+				boot_marker: extra.boot ?? 7,
+				cpu_limit: 2,
+				memory_bytes: 1,
+				memory_limit_bytes: 2,
+				rx_bytes: extra.rx === undefined ? n * 60_000_000 : extra.rx,
+				tx_bytes: 0,
+			} as never)
+			.execute();
+	}
+
+	async function addHost(volumes: unknown): Promise<void> {
+		await t.db
+			.insertInto("health_samples")
+			.values({
+				sample: JSON.stringify({
+					controller: { reachable: true, errorCode: null },
+					host: {
+						observedAt: new Date().toISOString(),
+						loadAverage: [0, 0, 0],
+						cpuCount: 4,
+						memory: { usedBytes: 1, totalBytes: 2 },
+						pool: { name: "p", usedBytes: 1, totalBytes: 2 },
+						profileLimits: { cpu: null, memory: null, processes: null },
+						image: { fingerprint: null, serial: null },
+						instances: [],
+						volumes,
+					},
+				}),
+			} as never)
+			.execute();
+	}
+
+	function list() {
+		return listAdminUsers({
+			db: t.db,
+			config: testConfig("https://issuer.invalid"),
+			logger: silentLogger(),
+		});
+	}
+
+	test("reads the windows from the last 17 minutes of samples and storage from the newest host", async () => {
+		const running = await addWorkspace("Runner", "ws-run");
+		const stopped = await addWorkspace("Stopper", "ws-stop");
+		await addWorkspace("Fresh", null);
+		// Runner: a sample a minute for 16 minutes, then a restart two minutes ago.
+		for (let m = 16; m >= 3; m--) await addSample(running, m, 16 - m);
+		for (let m = 2; m >= 0; m--) await addSample(running, m, 2 - m, { boot: 8 });
+		// Stopper's last samples are from half an hour ago, outside the lookback.
+		for (let m = 40; m >= 30; m--) await addSample(stopped, m, 40 - m);
+		await addHost({
+			"ws-run": { rootBytes: 1, homeBytes: 2, dockerBytes: 3, recoveryBytes: 4 },
+		});
+
+		const users = await list();
+		const byLabel = new Map(users.map((u) => [u.workspace?.label, u.workspace?.usage]));
+
+		const runner = byLabel.get("Runner");
+		// The samples are stamped as they are inserted, so the spans are a few milliseconds off.
+		expect(runner?.windows["15"]?.short).toBe(true);
+		expect(runner?.windows["15"]?.seconds).toBeCloseTo(120, 0);
+		expect(runner?.windows["1"]?.short).toBe(false);
+		expect(runner?.windows["1"]?.seconds).toBeCloseTo(60, 0);
+		expect(runner?.windows["5"]?.cpuPercent).toBeCloseTo(25, 3);
+		expect(runner?.storage).toMatchObject({ totalBytes: 10, dockerBytes: 3 });
+
+		const stopper = byLabel.get("Stopper");
+		expect(stopper?.windows).toEqual({ "1": null, "5": null, "15": null });
+		expect(stopper?.storage).toBeNull();
+
+		const fresh = byLabel.get("Fresh");
+		expect(fresh?.windows["5"]).toBeNull();
+		expect(fresh?.storage).toBeNull();
+	});
+
+	test("a host snapshot without volumes leaves storage empty", async () => {
+		const id = await addWorkspace("Runner", "ws-run");
+		await addSample(id, 1, 0);
+		await addSample(id, 0, 1, { rx: null });
+		await addHost(null);
+		const [user] = (await list()).filter((u) => u.workspace?.label === "Runner");
+		expect(user?.workspace?.usage?.storage).toBeNull();
+		expect(user?.workspace?.usage?.windows["5"]?.downMbit).toBeNull();
+	});
+});
