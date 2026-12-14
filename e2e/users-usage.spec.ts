@@ -4,6 +4,7 @@ import {
 	expectNoViolations,
 	expectReflowAt320,
 	openAdmin,
+	openDetail,
 	query,
 	routeApi,
 	studentIn,
@@ -303,6 +304,56 @@ test("a figure is plain text: no tab stop, and its detail is hidden from a scree
 	await expect(page.getByRole("tooltip")).toHaveCount(0);
 	await expect(figureOf(cell("network", "busy"))).toHaveAccessibleDescription("");
 });
+
+for (const scheme of SCHEMES) {
+	test(`the detail panel gives every figure the hover does, as plain text a keyboard user reaches (${scheme})`, async ({
+		page,
+		browser,
+	}) => {
+		await page.emulateMedia({ colorScheme: scheme });
+		await page.setViewportSize({ width: 1600, height: 900 });
+		const seeded = await seedStudents(browser);
+		const busy = seeded.rows.find((r) => r.who === "busy") as Row;
+		// Busy was restarted two minutes ago, and has no 15 minute figure yet.
+		await serveUsage(page, seeded.rows, [], {
+			...FIGURES,
+			busy: {
+				...FIGURES.busy,
+				cpu: { ...FIGURES.busy.cpu, "15": null },
+				net: { ...FIGURES.busy.net, "15": null },
+				short: ["1"],
+			},
+		});
+		await openAdmin(page);
+		const panel = await openDetail(page, busy.name, { readyRegion: "Resources" });
+		const lines = (testId: string) => panel.getByTestId(testId).getByRole("listitem");
+
+		await expect(lines("detail-cpu-windows")).toHaveText([
+			"1 minute: 95% (shorter window)",
+			"5 minutes: 80%",
+			"15 minutes: not measured",
+		]);
+		await expect(lines("detail-network-windows")).toHaveText([
+			"1 minute: 5.0 down, 1.0 up Mbit/s (shorter window)",
+			"5 minutes: 4.0 down, 1.0 up Mbit/s",
+			"15 minutes: not measured",
+		]);
+		await expect(lines("detail-disk-pool")).toHaveText([
+			"Total: 2.4 GiB",
+			"Root: 0.5 GiB",
+			"Home: 0.3 GiB",
+			"Docker: 1.1 GiB",
+			"Recovery: 0.2 GiB",
+		]);
+		// Terms of their own, in the panel's list, and nothing to hover.
+		for (const term of ["CPU by window", "Network by window", "Disk pool"]) {
+			await expect(panel.locator("dt", { hasText: term })).toBeVisible();
+		}
+		await panel.getByTestId("detail-disk-pool").scrollIntoViewIfNeeded();
+		await page.screenshot({ path: `screenshots/detail-usage-${scheme}.png` });
+		await expectNoViolations(page);
+	});
+}
 
 test("a window that a restart cut short is marked shorter", async ({
 	page,

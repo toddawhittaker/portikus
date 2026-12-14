@@ -79,3 +79,19 @@ export function windowOf(
 export function isWindowMinutes(value: string): value is UsageWindowMinutes {
 	return (USAGE_WINDOW_MINUTES as readonly string[]).includes(value);
 }
+
+/** The marker on a figure averaged over less than its full window. */
+export const SHORTER_WINDOW = "Shorter window";
+
+/** All three windows, one line each, the cut-short ones marked and the unmeasured ones said so. */
+export function windowItems(
+	workspace: AdminWorkspaceSummary,
+	text: (window: UsageWindow) => string | null,
+): string[] {
+	return USAGE_WINDOW_MINUTES.map((minutes) => {
+		const window = windowOf(workspace, minutes);
+		const figure = window ? text(window) : null;
+		const marker = window?.short ? ` (${SHORTER_WINDOW.toLowerCase()})` : "";
+		return `${windowLabel(minutes)}: ${figure ?? "not measured"}${marker}`;
+	});
+}

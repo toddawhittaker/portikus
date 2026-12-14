@@ -186,3 +186,93 @@ test("the Limits dialog's site value comes from these settings, not the workspac
 	);
 	await expect(upload).not.toHaveAccessibleDescription(/Site value: 3 Mbit\/s/);
 });
+
+const OVER_MEMORY = "This host has only 8192 MiB of memory.";
+const UNKNOWN_HOST =
+	"The host has not reported its CPUs and memory yet, so this limit cannot be checked. Try again in a minute.";
+
+test("a memory above the host's is refused at the Memory box on the Settings tab, and the edit stays", async ({
+	page,
+}) => {
+	await page.emulateMedia({ colorScheme: "dark" });
+	// The host's size is not what the test machine reports, so the API's answer is served.
+	await routeApi(page, "**/admin/settings", async (route, request) => {
+		if (request.method() !== "PUT") return route.fallback();
+		return route.fulfill({
+			status: 400,
+			json: { code: "VALIDATION_FAILED", message: OVER_MEMORY },
+		});
+	});
+	const section = await openSection(page);
+	const memory = section.getByRole("textbox", { name: "Memory", exact: true });
+	const start = await saved();
+	await memory.fill("16384");
+	await section.getByRole("button", { name: "Save workspace limits" }).click();
+	await expect(memory).toHaveAttribute("aria-invalid", "true");
+	await expect(memory).toHaveAccessibleDescription(new RegExp(OVER_MEMORY));
+	await expect(memory).toBeFocused();
+	await expect(memory).toHaveValue("16384");
+	await expect(
+		section.getByRole("textbox", { name: "CPUs", exact: true }),
+	).not.toHaveAttribute("aria-invalid", "true");
+	await section.scrollIntoViewIfNeeded();
+	await page.screenshot({ path: "screenshots/limits-memory-refused-dark.png" });
+	await expectNoViolations(page);
+	expect(await saved()).toEqual(start);
+});
+
+test("a refusal while the host's size is unknown is marked at the box the save changed", async ({
+	page,
+}) => {
+	await routeApi(page, "**/admin/settings", async (route, request) => {
+		if (request.method() !== "PUT") return route.fallback();
+		return route.fulfill({
+			status: 409,
+			json: { code: "HOST_CAPACITY_UNKNOWN", message: UNKNOWN_HOST },
+		});
+	});
+	const section = await openSection(page);
+	const cpus = section.getByRole("textbox", { name: "CPUs", exact: true });
+	await expect(cpus).not.toHaveValue("");
+	await cpus.fill("3");
+	await section.getByRole("button", { name: "Save workspace limits" }).click();
+	await expect(cpus).toHaveAttribute("aria-invalid", "true");
+	await expect(cpus).toHaveAccessibleDescription(
+		/has not reported its CPUs and memory/,
+	);
+	await expect(cpus).toBeFocused();
+});
+
+test("the Limits dialog shows the memory refusal at the Memory box and clears it on edit", async ({
+	page,
+	browser,
+}) => {
+	await page.emulateMedia({ colorScheme: "dark" });
+	const student = await studentIn(browser, "MemRefused");
+	await routeApi(page, "**/admin/workspaces/*/limits", async (route, request) => {
+		if (request.method() !== "PUT") return route.fallback();
+		return route.fulfill({
+			status: 400,
+			json: { code: "VALIDATION_FAILED", message: OVER_MEMORY },
+		});
+	});
+	await openAdmin(page);
+	const panel = await openDetail(page, student.name, { readyRegion: "Resources" });
+	await panel
+		.getByRole("button", { name: `Edit limits for ${student.name}'s workspace` })
+		.click();
+	const dialog = page.getByRole("dialog", {
+		name: `Limits for ${student.name}'s workspace`,
+	});
+	const memory = dialog.getByRole("textbox", { name: "Memory", exact: true });
+	await memory.fill("16384");
+	await dialog.getByRole("button", { name: "Save" }).click();
+	await expect(memory).toHaveAttribute("aria-invalid", "true");
+	await expect(memory).toHaveAccessibleDescription(new RegExp(OVER_MEMORY));
+	await page.screenshot({ path: "screenshots/limits-dialog-memory-refused-dark.png" });
+	await expectNoViolations(page);
+	// A corrected box stops showing the refusal.
+	await memory.fill("4096");
+	await expect(memory).not.toHaveAttribute("aria-invalid", "true");
+	await expect(dialog.getByRole("alert")).toHaveCount(0);
+});

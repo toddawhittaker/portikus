@@ -15,6 +15,7 @@ import {
 import type { z } from "zod";
 import { graceMinutes, parseGraceMinutes } from "../graceText.js";
 import { GUARD_FIELDS, type GuardKey, parseGuardValue } from "../guardFields.js";
+import { hostLimitRefused, hostUnknownRefused } from "../hostRefusal.js";
 
 /**
  * The platform settings the When workspaces stop, Resource guard, Network
@@ -399,6 +400,25 @@ export function networkRefusalField(message: string): NumberKey | null {
 	if (message.startsWith("The download throttle rate"))
 		return "networkThrottleDownMbit";
 	return null;
+}
+
+/**
+ * The Workspace limits box a server refusal is about. A refusal while the host
+ * is unknown names no box, so it marks the first of CPUs and memory that this
+ * save changed, the ones the API checks.
+ */
+export function limitsRefusalField(
+	message: string,
+	changed: readonly string[],
+): NumberKey | null {
+	const limit = hostLimitRefused(message);
+	if (limit !== null) return limit === "cpu" ? "workspaceCpu" : "workspaceMemoryMiB";
+	if (!hostUnknownRefused(message)) return null;
+	return changed.includes("workspaceCpu")
+		? "workspaceCpu"
+		: changed.includes("workspaceMemoryMiB")
+			? "workspaceMemoryMiB"
+			: null;
 }
 
 /** A value with its unit: "80%", "1 hour", "45 minutes". */

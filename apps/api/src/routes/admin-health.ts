@@ -106,7 +106,7 @@ export function registerAdminHealthRoutes(
 				}),
 			);
 
-			// Throttled or memory-flagged workspaces (ADR 0032).
+			// Throttled, network-slowed or memory-flagged workspaces (ADR 0032, ADR 0089).
 			const guarded = await db
 				.selectFrom("workspaces")
 				.innerJoin("users", "users.id", "workspaces.owner_user_id")
@@ -114,6 +114,7 @@ export function registerAdminHealthRoutes(
 					"workspaces.id",
 					"workspaces.cpu_throttle",
 					"workspaces.memory_flag",
+					"workspaces.network_throttle",
 					"users.id as owner_id",
 					"users.display_name",
 				])
@@ -121,6 +122,7 @@ export function registerAdminHealthRoutes(
 					eb.or([
 						eb("workspaces.cpu_throttle", "is not", null),
 						eb("workspaces.memory_flag", "is not", null),
+						eb("workspaces.network_throttle", "is not", null),
 					]),
 				)
 				.orderBy("users.display_name")
@@ -183,6 +185,7 @@ export function registerAdminHealthRoutes(
 					owner: { id: row.owner_id, displayName: row.display_name },
 					cpuThrottle: row.cpu_throttle,
 					memoryFlag: row.memory_flag,
+					networkThrottle: row.network_throttle,
 				})),
 			};
 			return reply.header("cache-control", "no-store").send(body);

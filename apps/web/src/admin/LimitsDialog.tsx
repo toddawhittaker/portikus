@@ -6,6 +6,7 @@ import type {
 import { Button, Dialog, DialogRoot } from "@portikus/ui";
 import { useState } from "react";
 import { DraftFields } from "./DraftFields.js";
+import { hostLimitRefused } from "./hostRefusal.js";
 
 /** The terminals unit's own TasksMax, which a higher process limit does not raise (SPEC.md section 19.3). */
 const TERMINALS_TASKS_MAX = 1700;
@@ -178,8 +179,16 @@ export function LimitsDialog({
 }) {
 	const [drafts, setDrafts] = useState<LimitDrafts>(() => limitDrafts(current));
 	const [errors, setErrors] = useState<Partial<Record<LimitKey, string>>>({});
+	// The refusal an edit has answered, so a corrected box stops showing it.
+	const [answered, setAnswered] = useState<string | null>(null);
+	const refused = serverError === null ? null : hostLimitRefused(serverError);
+	const refusal: Partial<Record<LimitKey, string>> =
+		serverError !== null && refused !== null && serverError !== answered
+			? { [refused]: serverError }
+			: {};
 
 	function save() {
+		setAnswered(null);
 		const result = limitsRequest(drafts);
 		if ("errors" in result) {
 			setErrors(result.errors);
@@ -213,8 +222,11 @@ export function LimitsDialog({
 					idPrefix="limits"
 					fields={LIMIT_FIELDS}
 					drafts={drafts}
-					setDrafts={setDrafts}
-					errors={errors}
+					setDrafts={(update) => {
+						setDrafts(update);
+						setAnswered(serverError);
+					}}
+					errors={{ ...errors, ...refusal }}
 					hint={(key) =>
 						[siteHint(key, site), LIMIT_FIELDS.find((f) => f.key === key)?.hint]
 							.filter(Boolean)
@@ -223,7 +235,7 @@ export function LimitsDialog({
 					// Only the input is narrow; the label and hint use the dialog's width.
 					fieldClassName="[&_input]:w-40"
 					layoutClassName="flex flex-col gap-4"
-					serverError={serverError}
+					serverError={refused === null ? serverError : null}
 				/>
 			</Dialog>
 		</DialogRoot>

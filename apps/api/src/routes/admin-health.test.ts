@@ -337,11 +337,60 @@ dbTest("lists throttled and memory-flagged workspaces with their owners", async 
 	expect(body.guard).toHaveLength(2);
 	const alice = body.guard.find((row) => row.workspaceId === ids.alice);
 	const bob = body.guard.find((row) => row.workspaceId === ids.bob);
-	expect(alice).toMatchObject({ cpuThrottle: throttle, memoryFlag: null });
+	expect(alice).toMatchObject({
+		cpuThrottle: throttle,
+		memoryFlag: null,
+		networkThrottle: null,
+	});
 	expect(alice?.owner.displayName).toMatch(/Alice/);
 	expect(bob).toMatchObject({ cpuThrottle: null, memoryFlag: flag });
 	expect(body.guard.some((row) => row.workspaceId === ids.dave)).toBe(false);
 });
+
+dbTest(
+	"a workspace the network guard has slowed is listed with its throttle",
+	async () => {
+		const throttle = {
+			at: "2026-09-25T12:00:00.000Z",
+			windowMinutes: 15,
+			up: {
+				at: "2026-09-25T12:10:00.000Z",
+				averageMbit: 7.5,
+				thresholdMbit: 5,
+				rateMbit: 2,
+			},
+			down: null,
+		};
+		const jar = new CookieJar();
+		await loginAs(world.app, "alice", jar);
+		const id = (
+			await world.app.inject({
+				method: "POST",
+				url: "/workspaces",
+				headers: csrfHeaders(jar, PUBLIC_URL),
+			})
+		).json().id;
+		await world.db
+			.updateTable("workspaces")
+			.set({ network_throttle: JSON.stringify(throttle) })
+			.where("id", "=", id)
+			.execute();
+
+		const res = await world.app.inject({
+			method: "GET",
+			url: "/admin/health",
+			headers: { cookie: carol.cookieHeader() },
+		});
+		const body = HealthReport.parse(res.json());
+		expect(body.guard).toHaveLength(1);
+		expect(body.guard[0]).toMatchObject({
+			workspaceId: id,
+			cpuThrottle: null,
+			memoryFlag: null,
+			networkThrottle: throttle,
+		});
+	},
+);
 
 dbTest("the guard list is empty when nothing is marked", async () => {
 	const res = await world.app.inject({

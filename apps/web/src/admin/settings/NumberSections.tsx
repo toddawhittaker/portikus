@@ -9,6 +9,7 @@ import { GuardPreview, NetworkPreview } from "./GuardPreview.js";
 import {
 	FLAG_SETTINGS,
 	type FlagKey,
+	limitsRefusalField,
 	NUMBER_SETTINGS,
 	type NumberKey,
 	networkRateErrors,
@@ -162,7 +163,7 @@ function NumberSection<K extends NumberKey, F extends FlagKey = never>({
 	announceLoadFailure: boolean;
 	check?: (value: (key: K) => string | undefined) => Partial<Record<K, string>>;
 	/** The box a server refusal is about, so it is marked there instead of only in the footer. */
-	fieldOfRefusal?: (message: string) => K | null;
+	fieldOfRefusal?: (message: string, changed: readonly string[]) => K | null;
 	layout: (parts: LayoutParts<K, F>) => ReactNode;
 }) {
 	const settings = usePlatformSettings();
@@ -198,7 +199,7 @@ function NumberSection<K extends NumberKey, F extends FlagKey = never>({
 		save.send(body as unknown as UpdatePlatformSettingsRequest, {
 			...draft,
 			fail(message: string) {
-				const key = fieldOfRefusal?.(message) ?? null;
+				const key = fieldOfRefusal?.(message, draft.changed) ?? null;
 				if (key === null) return draft.fail(message);
 				draft.refuse({ [key]: message } as Partial<Record<K, string>>);
 				focusFirstError();
@@ -389,9 +390,7 @@ export function WorkspaceLimitsSection() {
 			keys={LIMIT_KEYS}
 			saveLabel="Save workspace limits"
 			announceLoadFailure={false}
-			fieldOfRefusal={(message) =>
-				message.startsWith("This host has only") ? "workspaceCpu" : null
-			}
+			fieldOfRefusal={limitsRefusalField}
 			check={(value) => {
 				const cpus = Number(value("workspaceCpu"));
 				return hostCpus !== null && cpus > hostCpus

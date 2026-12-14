@@ -134,6 +134,48 @@ test("a server refusal shows in the dialog", () => {
 	expect((screen.getByLabelText("CPUs") as HTMLInputElement).value).toBe("2");
 });
 
+function refused(serverError: string) {
+	return (
+		<LimitsDialog
+			open
+			onOpenChange={() => undefined}
+			current={{ cpu: 2, memoryMiB: 99999 }}
+			ownerName="Alice Example"
+			site={null}
+			pending={false}
+			serverError={serverError}
+			onSave={() => undefined}
+		/>
+	);
+}
+
+test("a host-size refusal is shown at its own field, and its box names it", () => {
+	const view = render(refused("This host has only 8192 MiB of memory."));
+	const memory = screen.getByLabelText("Memory");
+	expect(memory.getAttribute("aria-invalid")).toBe("true");
+	expect(memory.getAttribute("aria-describedby")).toContain("limits-memoryMiB-err");
+	expect(document.getElementById("limits-memoryMiB-err")?.textContent).toContain(
+		"This host has only 8192 MiB of memory.",
+	);
+	// At the field, not repeated as a second alert under the form.
+	expect(screen.getAllByRole("alert")).toHaveLength(1);
+	expect(screen.getByLabelText("CPUs").getAttribute("aria-invalid")).not.toBe("true");
+
+	view.rerender(refused("This host has only 4 CPUs."));
+	expect(screen.getByLabelText("CPUs").getAttribute("aria-invalid")).toBe("true");
+	expect(screen.getByLabelText("Memory").getAttribute("aria-invalid")).not.toBe("true");
+});
+
+test("editing the refused box clears its refusal; another refusal stays in the footer", () => {
+	const view = render(refused("This host has only 8192 MiB of memory."));
+	fireEvent.change(screen.getByLabelText("Memory"), { target: { value: "4096" } });
+	expect(screen.queryByRole("alert")).toBeNull();
+	expect(screen.getByLabelText("Memory").getAttribute("aria-invalid")).not.toBe("true");
+
+	view.rerender(refused("The worker is busy."));
+	expect(screen.getByRole("alert").textContent).toBe("The worker is busy.");
+});
+
 test("the site values come from the Workspace limits settings, not the profile", () => {
 	expect(memoryText(4096)).toBe("4,096 MiB (4 GiB)");
 	expect(memoryText(3815)).toBe("3,815 MiB (3.7 GiB)");
