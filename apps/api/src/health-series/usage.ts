@@ -3,7 +3,7 @@ import {
 	GUARD_PLATFORM_COLUMNS,
 	GUARD_SAMPLE_SECONDS,
 	type HealthSeries,
-	restartedBetween,
+	newRunBetween,
 	SAMPLE_RETENTION_MINUTES,
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
@@ -18,6 +18,8 @@ interface Sample {
 	cpuUsageNs: bigint;
 	bootMarker: string | null;
 	cpuLimit: number;
+	rxBytes: bigint | null;
+	txBytes: bigint | null;
 	memoryBytes: number;
 	memoryLimitBytes: number;
 }
@@ -25,14 +27,14 @@ interface Sample {
 /**
  * CPU % between two consecutive samples with the guard's arithmetic: the CPU
  * time used over the limit's allowance for the elapsed time. Across a
- * restart the later counter counts in full, plus up to one interval of full
- * use, as the guard counts it.
+ * restart (newRunBetween, the guard's rule) the later counter counts in full,
+ * plus up to one interval of full use, as the guard counts it.
  */
 export function pairCpuPercent(prev: Sample, cur: Sample): number | null {
 	const elapsedMs = cur.observedAt.getTime() - prev.observedAt.getTime();
 	if (elapsedMs <= 0 || cur.cpuLimit <= 0) return null;
 	let usedNs: bigint;
-	if (restartedBetween(prev, cur)) {
+	if (newRunBetween(prev, cur)) {
 		const tailMs = Math.min(elapsedMs, GUARD_SAMPLE_SECONDS * 1000);
 		usedNs = cur.cpuUsageNs + BigInt(tailMs) * 1_000_000n * BigInt(cur.cpuLimit);
 	} else {
@@ -111,6 +113,8 @@ export async function usageSeries(
 			"s.cpu_usage_ns",
 			"s.boot_marker",
 			"s.cpu_limit",
+			"s.rx_bytes",
+			"s.tx_bytes",
 			"s.memory_bytes",
 			"s.memory_limit_bytes",
 			"w.guard_config",
@@ -158,6 +162,8 @@ export async function usageSeries(
 			cpuUsageNs: BigInt(r.cpu_usage_ns),
 			bootMarker: r.boot_marker,
 			cpuLimit: r.cpu_limit,
+			rxBytes: r.rx_bytes === null ? null : BigInt(r.rx_bytes),
+			txBytes: r.tx_bytes === null ? null : BigInt(r.tx_bytes),
 			memoryBytes: Number(r.memory_bytes),
 			memoryLimitBytes: Number(r.memory_limit_bytes),
 		};

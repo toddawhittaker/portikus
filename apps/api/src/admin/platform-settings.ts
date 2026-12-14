@@ -219,34 +219,25 @@ function applyGroupedSettings(
 }
 
 /**
- * Why the network guard or site limits in a request cannot be saved, or null:
- * a throttle rate must stay below its threshold (the database refuses it
- * otherwise), and the site's CPU count cannot exceed the host's, which the
- * limits sync could never apply.
+ * Why a throttle rate in the request cannot be saved over this row, or null:
+ * each rate must stay below its threshold, as the database requires. Checked
+ * against the locked row, so two saves at once get a 400, not a 500.
  */
-export function settingsRefusal(
-	before: SettingsRow,
+export function throttleRefusal(
+	current: SettingsRow,
 	body: UpdatePlatformSettingsRequest,
-	hostCpus: number | null,
 ): string | null {
-	const upRate = body.networkThrottleUpMbit ?? before.network_throttle_up_mbit;
+	const upRate = body.networkThrottleUpMbit ?? current.network_throttle_up_mbit;
 	const upThreshold =
-		body.networkGuardUpThresholdMbit ?? before.network_guard_up_threshold_mbit;
+		body.networkGuardUpThresholdMbit ?? current.network_guard_up_threshold_mbit;
 	if (upRate >= upThreshold) {
 		return "The upload throttle rate must be below the upload threshold.";
 	}
-	const downRate = body.networkThrottleDownMbit ?? before.network_throttle_down_mbit;
+	const downRate = body.networkThrottleDownMbit ?? current.network_throttle_down_mbit;
 	const downThreshold =
-		body.networkGuardDownThresholdMbit ?? before.network_guard_down_threshold_mbit;
+		body.networkGuardDownThresholdMbit ?? current.network_guard_down_threshold_mbit;
 	if (downRate >= downThreshold) {
 		return "The download throttle rate must be below the download threshold.";
-	}
-	if (
-		body.workspaceCpu !== undefined &&
-		hostCpus !== null &&
-		body.workspaceCpu > hostCpus
-	) {
-		return `This host has only ${hostCpus} CPUs.`;
 	}
 	return null;
 }

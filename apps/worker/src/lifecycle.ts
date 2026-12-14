@@ -137,54 +137,58 @@ export async function clearGuardAtStop(
 	db: Kysely<Database>,
 	id: string,
 ): Promise<void> {
-	const before = await db
-		.selectFrom("workspaces")
-		.select(["cpu_throttle", "memory_flag", "network_throttle"])
-		.where("id", "=", id)
-		.executeTakeFirst();
-	const held = before?.cpu_throttle?.held !== undefined;
-	await db
-		.updateTable("workspaces")
-		.set({
-			...(held ? {} : { cpu_throttle: null }),
-			memory_flag: null,
-			network_throttle: null,
-			idle_stop_at: null,
-		})
-		.where("id", "=", id)
-		.execute();
-	if (before?.network_throttle) {
-		await recordAudit(db, {
-			actor: "worker",
-			target: id,
-			action: "workspace.network_throttle_lifted",
-			result: "ok",
-			metadata: { reason: "stopped" },
-		});
-	}
-	if (before?.cpu_throttle && !held) {
-		await db
-			.deleteFrom("workspace_usage_samples")
-			.where("workspace_id", "=", id)
-			.where("observed_at", "<=", new Date(before.cpu_throttle.at))
+	// The read is locked and each mark clears with its audit row, together (SPEC.md 24.11).
+	await db.transaction().execute(async (trx) => {
+		const before = await trx
+			.selectFrom("workspaces")
+			.select(["cpu_throttle", "memory_flag", "network_throttle"])
+			.where("id", "=", id)
+			.forUpdate()
+			.executeTakeFirst();
+		const held = before?.cpu_throttle?.held !== undefined;
+		await trx
+			.updateTable("workspaces")
+			.set({
+				...(held ? {} : { cpu_throttle: null }),
+				memory_flag: null,
+				network_throttle: null,
+				idle_stop_at: null,
+			})
+			.where("id", "=", id)
 			.execute();
-		await recordAudit(db, {
-			actor: "worker",
-			target: id,
-			action: "workspace.cpu_throttle_lifted",
-			result: "ok",
-			metadata: { reason: "stopped" },
-		});
-	}
-	if (before?.memory_flag) {
-		await recordAudit(db, {
-			actor: "worker",
-			target: id,
-			action: "workspace.memory_flag_cleared",
-			result: "ok",
-			metadata: { reason: "stopped" },
-		});
-	}
+		if (before?.network_throttle) {
+			await recordAudit(trx, {
+				actor: "worker",
+				target: id,
+				action: "workspace.network_throttle_lifted",
+				result: "ok",
+				metadata: { reason: "stopped" },
+			});
+		}
+		if (before?.cpu_throttle && !held) {
+			await trx
+				.deleteFrom("workspace_usage_samples")
+				.where("workspace_id", "=", id)
+				.where("observed_at", "<=", new Date(before.cpu_throttle.at))
+				.execute();
+			await recordAudit(trx, {
+				actor: "worker",
+				target: id,
+				action: "workspace.cpu_throttle_lifted",
+				result: "ok",
+				metadata: { reason: "stopped" },
+			});
+		}
+		if (before?.memory_flag) {
+			await recordAudit(trx, {
+				actor: "worker",
+				target: id,
+				action: "workspace.memory_flag_cleared",
+				result: "ok",
+				metadata: { reason: "stopped" },
+			});
+		}
+	});
 }
 
 /** A held throttle's allowance, so a start never runs at full speed (SPEC.md §19.4). */

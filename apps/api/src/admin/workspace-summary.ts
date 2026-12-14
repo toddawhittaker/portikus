@@ -85,12 +85,6 @@ export function toImageVersion(
 	return { label, fingerprint, current };
 }
 
-/** The host's CPU count from the newest health sample, or null without one. */
-export async function loadHostCpuCount(db: Kysely<Database>): Promise<number | null> {
-	const host = await loadNewestHost(db);
-	return host?.cpuCount ?? null;
-}
-
 export function iso(value: Date | null): string | null {
 	return value ? value.toISOString() : null;
 }

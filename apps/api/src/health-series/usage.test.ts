@@ -13,12 +13,15 @@ function sample(
 	cpuSeconds: number,
 	memoryGiB = 1,
 	bootMarker: number | null = 7,
+	txBytes: bigint | null = null,
 ) {
 	return {
 		observedAt: new Date(at),
 		cpuUsageNs: BigInt(cpuSeconds * 1e9),
 		bootMarker: bootMarker === null ? null : String(bootMarker),
 		cpuLimit: 2,
+		rxBytes: null,
+		txBytes,
 		memoryBytes: memoryGiB * GiB,
 		memoryLimitBytes: 4 * GiB,
 	};
@@ -48,6 +51,16 @@ describe("pairCpuPercent", () => {
 			pairCpuPercent(
 				sample("2026-09-26T14:00:00Z", 10, 1, 7),
 				sample("2026-09-26T14:01:00Z", 12, 1, 8),
+			),
+		).toBeCloseTo(110);
+	});
+
+	// The guard's restart rule: eth0's counters reset at boot too.
+	test("a byte counter going down is a restart, as the guard counts it", () => {
+		expect(
+			pairCpuPercent(
+				sample("2026-09-26T14:00:00Z", 10, 1, 7, 5000n),
+				sample("2026-09-26T14:01:00Z", 12, 1, 7, 100n),
 			),
 		).toBeCloseTo(110);
 	});

@@ -245,7 +245,7 @@ dbTest(
 
 // A throttle the worker cannot read must not hold back every other limit (SPEC.md 19.4).
 dbTest(
-	"an unreadable network throttle is logged and the limits apply without it",
+	"an unreadable network throttle is logged once and the limits apply without it",
 	async () => {
 		const ws = await insertWorkspace({
 			config: { cpu: 1 },
@@ -255,8 +255,10 @@ dbTest(
 		const { tick, sets, lines } = build();
 		await tick();
 		expect(sets().map((c) => c.args)).toEqual([[ws.instance, site({ cpu: 1 })]]);
-		const logged = lines.find((l) => l.errorCode === "NETWORK_THROTTLE_INVALID");
-		expect(logged).toMatchObject({ workspaceId: ws.id });
+		// Once per workspace, not on every tick.
+		await tick();
+		const logged = lines.filter((l) => l.errorCode === "NETWORK_THROTTLE_INVALID");
+		expect(logged).toEqual([expect.objectContaining({ workspaceId: ws.id })]);
 		expect(JSON.stringify(logged)).not.toContain("fast");
 	},
 );

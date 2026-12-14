@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { latestRun, type UsageSample, usageOverWindow } from "./usage-window.js";
+import {
+	latestRun,
+	newRunBetween,
+	type UsageSample,
+	usageOverWindow,
+} from "./usage-window.js";
+import { NetworkThrottle } from "./workspace.js";
 
 const T0 = Date.parse("2026-12-13T10:00:00.000Z");
 const MBIT = 1e6 / 8;
@@ -136,5 +142,56 @@ describe("latestRun", () => {
 	test("starts at the sample after the last restart", () => {
 		const run = latestRun([...steady(0, 3, "1"), ...steady(4, 6, "2")]);
 		expect(run.map((s) => s.bootMarker)).toEqual(["2", "2", "2"]);
+	});
+});
+
+describe("newRunBetween", () => {
+	test("a new boot, the CPU counter or a byte counter going down is a new run", () => {
+		const prev = sample(0, { cpuSeconds: 10, rx: 10, tx: 10 });
+		expect(newRunBetween(prev, sample(1, { cpuSeconds: 11, rx: 11, tx: 11 }))).toBe(
+			false,
+		);
+		expect(newRunBetween(prev, sample(1, { cpuSeconds: 11, bootMarker: "101" }))).toBe(
+			true,
+		);
+		expect(newRunBetween(prev, sample(1, { cpuSeconds: 9, rx: 11, tx: 11 }))).toBe(
+			true,
+		);
+		expect(newRunBetween(prev, sample(1, { cpuSeconds: 11, rx: 1, tx: 11 }))).toBe(
+			true,
+		);
+		expect(newRunBetween(prev, sample(1, { cpuSeconds: 11, rx: 11, tx: 1 }))).toBe(
+			true,
+		);
+	});
+
+	test("a gap with no samples is not a new run here, though latestRun splits on it", () => {
+		const prev = sample(0, { cpuSeconds: 10 });
+		const cur = sample(10, { cpuSeconds: 20 });
+		expect(newRunBetween(prev, cur)).toBe(false);
+		expect(latestRun([prev, cur])).toEqual([cur]);
+	});
+});
+
+describe("NetworkThrottle", () => {
+	const direction = { averageMbit: 9, thresholdMbit: 5, rateMbit: 2 };
+	const at = "2026-12-13T10:00:00.000Z";
+	test("a direction carries its own trip time; older rows without one still parse", () => {
+		expect(
+			NetworkThrottle.parse({
+				at,
+				windowMinutes: 15,
+				up: direction,
+				down: { ...direction, at: "2026-12-13T10:20:00.000Z" },
+			}).down?.at,
+		).toBe("2026-12-13T10:20:00.000Z");
+		expect(
+			NetworkThrottle.safeParse({
+				at,
+				windowMinutes: 15,
+				up: { ...direction, at: "soon" },
+				down: null,
+			}).success,
+		).toBe(false);
 	});
 });

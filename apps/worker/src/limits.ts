@@ -1,7 +1,6 @@
 import {
 	type InstanceLimits,
 	instanceLimits,
-	NetworkThrottle,
 	SITE_LIMIT_COLUMNS,
 	sameInstanceLimits,
 	WorkspaceLimits,
@@ -11,6 +10,7 @@ import { errorMessage, type Logger } from "@portikus/observability";
 import type { Kysely } from "kysely";
 import { type ControllerClient, controllerErrorCode } from "./controller-client.js";
 import { startLoop } from "./loop.js";
+import { createThrottleReader } from "./network-guard.js";
 import { createRetryGate } from "./retry-gate.js";
 
 /** How often the worker looks for limits an administrator changed. */
@@ -46,6 +46,7 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 	const { db, controller, logger } = options;
 	const now = options.now ?? (() => new Date());
 	const gate = createRetryGate<string>({ now, restSeconds: LIMITS_RETRY_SECONDS });
+	const readThrottle = createThrottleReader(logger);
 
 	return async function tick(): Promise<void> {
 		try {
@@ -72,19 +73,9 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 			for (const row of rows) {
 				const config = WorkspaceLimits.safeParse(row.limits_config ?? {});
 				if (!config.success || !row.incus_instance_name) continue;
-				const throttle = NetworkThrottle.nullable().safeParse(row.network_throttle);
-				// A throttle that cannot be read must not stop every other limit reaching the instance.
-				if (!throttle.success) {
-					logger.error(
-						{ workspaceId: row.id, errorCode: "NETWORK_THROTTLE_INVALID" },
-						"network throttle unreadable, applying limits without it",
-					);
-				}
-				const wanted = instanceLimits(
-					config.data,
-					site,
-					throttle.success ? throttle.data : null,
-				);
+				// An unreadable throttle must not stop every other limit reaching the instance.
+				const throttle = readThrottle(row.id, row.network_throttle);
+				const wanted = instanceLimits(config.data, site, throttle);
 				if (sameInstanceLimits(row.limits_applied, wanted)) continue;
 				if (gate.isResting(row.id, JSON.stringify(wanted))) continue;
 				await applyOne(row.id, row.incus_instance_name, wanted, row.limits_applied);
