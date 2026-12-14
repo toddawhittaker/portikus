@@ -28,6 +28,13 @@ test("Mbit/s has one decimal under 100 and none above, and a trace says so", () 
 test("the Network text names both directions, and is null without byte counters", () => {
 	expect(networkText(usageWindow())).toBe("12.4 down, 0.8 up");
 	expect(networkText(usageWindow({ downMbit: null, upMbit: null }))).toBeNull();
+	// One direction missing: the other's figure shows, as the sort counts it.
+	expect(networkText(usageWindow({ downMbit: null, upMbit: 0.8 }))).toBe(
+		"— down, 0.8 up",
+	);
+	expect(networkText(usageWindow({ downMbit: 12.4, upMbit: null }))).toBe(
+		"12.4 down, — up",
+	);
 });
 
 test("a size is GiB with one decimal, or MiB when it is under a tenth of a GiB", () => {
