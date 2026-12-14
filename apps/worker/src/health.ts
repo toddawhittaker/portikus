@@ -136,12 +136,17 @@ async function storeSample(
 		.values({ observed_at: at.toISOString(), sample: JSON.stringify(sample) })
 		.returning("id")
 		.executeTakeFirstOrThrow();
-	// Only the newest sample keeps the per-instance list, so the series stays small.
+	// Only the newest sample keeps the per-instance list and volume use, so the
+	// series stays small.
 	await db
 		.updateTable("health_samples")
-		.set({ sample: sql`jsonb_set(sample, '{host,instances}', '[]'::jsonb)` })
+		.set({
+			sample: sql`jsonb_set(jsonb_set(sample, '{host,instances}', '[]'::jsonb), '{host,volumes}', 'null'::jsonb)`,
+		})
 		.where("id", "<>", inserted.id)
-		.where(sql<boolean>`jsonb_array_length(sample->'host'->'instances') > 0`)
+		.where(
+			sql<boolean>`(jsonb_array_length(sample->'host'->'instances') > 0 OR jsonb_typeof(sample->'host'->'volumes') = 'object')`,
+		)
 		.execute();
 	const cutoff = new Date(at.getTime() - HEALTH_RETENTION_DAYS * 86_400_000);
 	await db.deleteFrom("health_samples").where("observed_at", "<", cutoff).execute();
