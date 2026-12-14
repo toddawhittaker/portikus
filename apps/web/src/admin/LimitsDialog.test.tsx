@@ -236,6 +236,69 @@ test("a refusal while the host's size is unknown marks the first of CPUs and Mem
 	expect(screen.getByLabelText("Memory").getAttribute("aria-invalid")).not.toBe("true");
 });
 
+test("an unknown-host refusal stays on its box through other edits and a revert, and clears only when that box is edited", () => {
+	const unknown =
+		"The host has not reported its CPUs and memory yet. Try again in a minute.";
+	const dialog = (serverError: string | null) => (
+		<LimitsDialog
+			open
+			onOpenChange={() => undefined}
+			current={{ cpu: 2 }}
+			ownerName="Alice Example"
+			site={null}
+			pending={false}
+			serverError={serverError}
+			onSave={() => undefined}
+		/>
+	);
+	const view = render(dialog(null));
+	fireEvent.change(screen.getByLabelText("CPUs"), { target: { value: "3" } });
+	view.rerender(dialog(unknown));
+	const cpus = screen.getByLabelText("CPUs");
+	expect(cpus.getAttribute("aria-invalid")).toBe("true");
+	// An edit to another box leaves the refusal where it is.
+	fireEvent.change(screen.getByLabelText("Processes"), { target: { value: "800" } });
+	expect(cpus.getAttribute("aria-invalid")).toBe("true");
+	// Putting CPUs back to its opening value does not move the message to the footer.
+	// The edit is to the refused box, so it is answered and nothing is announced again.
+	fireEvent.change(cpus, { target: { value: "2" } });
+	expect(cpus.getAttribute("aria-invalid")).not.toBe("true");
+	expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("moving a refused box back never re-announces the message in the footer", () => {
+	const unknown =
+		"The host has not reported its CPUs and memory yet. Try again in a minute.";
+	const view = render(
+		<LimitsDialog
+			open
+			onOpenChange={() => undefined}
+			current={{ cpu: 2 }}
+			ownerName="Alice Example"
+			site={null}
+			pending={false}
+			serverError={null}
+			onSave={() => undefined}
+		/>,
+	);
+	fireEvent.change(screen.getByLabelText("CPUs"), { target: { value: "3" } });
+	view.rerender(
+		<LimitsDialog
+			open
+			onOpenChange={() => undefined}
+			current={{ cpu: 2 }}
+			ownerName="Alice Example"
+			site={null}
+			pending={false}
+			serverError={unknown}
+			onSave={() => undefined}
+		/>,
+	);
+	expect(screen.getAllByRole("alert")).toHaveLength(1);
+	fireEvent.change(screen.getByLabelText("CPUs"), { target: { value: "2" } });
+	expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("editing the refused box clears its refusal; another refusal stays in the footer", () => {
 	const view = render(refused("This host has only 8192 MiB of memory."));
 	fireEvent.change(screen.getByLabelText("Memory"), { target: { value: "4096" } });

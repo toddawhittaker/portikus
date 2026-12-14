@@ -63,7 +63,7 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 				.select(SITE_LIMIT_COLUMNS)
 				.where("id", "=", 1)
 				.executeTakeFirst();
-			// The API writes the settings row at its first start; until then nothing is known.
+			// The worker seeds the settings row before its loop; until then nothing is known.
 			if (!site) return;
 			const profile = await loadProfileCaps();
 			const rows = await db

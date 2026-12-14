@@ -199,10 +199,22 @@ export function LimitsDialog({
 }) {
 	const [drafts, setDrafts] = useState<LimitDrafts>(() => limitDrafts(current));
 	const [errors, setErrors] = useState<Partial<Record<LimitKey, string>>>({});
-	// The refusal an edit has answered, so a corrected box stops showing it.
+	// The refusal an edit to its own box has answered, so a corrected box stops showing it.
 	const [answered, setAnswered] = useState<string | null>(null);
-	const refused =
-		serverError === null ? null : refusedField(serverError, current, drafts);
+	// The box a refusal belongs to is fixed when it arrives, so later edits to other
+	// boxes, or putting this one back, neither clear it nor move it to the footer.
+	const [attached, setAttached] = useState<{
+		message: string;
+		key: LimitKey | null;
+	} | null>(null);
+	if (serverError !== (attached?.message ?? null)) {
+		setAttached(
+			serverError === null
+				? null
+				: { message: serverError, key: refusedField(serverError, current, drafts) },
+		);
+	}
+	const refused = attached?.message === serverError ? (attached?.key ?? null) : null;
 	const refusal: Partial<Record<LimitKey, string>> =
 		serverError !== null && refused !== null && serverError !== answered
 			? { [refused]: serverError }
@@ -244,8 +256,11 @@ export function LimitsDialog({
 					fields={LIMIT_FIELDS}
 					drafts={drafts}
 					setDrafts={(update) => {
-						setDrafts(update);
-						setAnswered(serverError);
+						const next = typeof update === "function" ? update(drafts) : update;
+						setDrafts(next);
+						if (refused !== null && next[refused] !== drafts[refused]) {
+							setAnswered(serverError);
+						}
 					}}
 					errors={{ ...errors, ...refusal }}
 					hint={(key) =>

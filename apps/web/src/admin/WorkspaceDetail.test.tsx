@@ -304,8 +304,8 @@ test("the panel gives the Users table's hover figures in full, for keyboard user
 		"15 minutes: not measured",
 	]);
 	expect(lines("detail-network-windows")).toEqual([
-		"1 minute: 12.4 down, 0.8 up Mbit/s (shorter window)",
-		"5 minutes: 12.4 down, 0.8 up Mbit/s",
+		"1 minute: 12.4 Mbit/s down, 0.8 Mbit/s up (shorter window)",
+		"5 minutes: 12.4 Mbit/s down, 0.8 Mbit/s up",
 		"15 minutes: not measured",
 	]);
 	expect(lines("detail-disk-pool")).toEqual([

@@ -35,6 +35,14 @@ test("the Network text names both directions, and is null without byte counters"
 	expect(networkText(usageWindow({ downMbit: 12.4, upMbit: null }))).toBe(
 		"12.4 down, up not measured",
 	);
+	// A unit goes on each measured figure, never on the whole sentence.
+	expect(networkText(usageWindow({ downMbit: 12.4, upMbit: null }), " Mbit/s")).toBe(
+		"12.4 Mbit/s down, up not measured",
+	);
+	expect(networkText(usageWindow({ downMbit: null, upMbit: 0.8 }), " Mbit/s")).toBe(
+		"down not measured, 0.8 Mbit/s up",
+	);
+	expect(networkText(usageWindow(), " Mbit/s")).toBe("12.4 Mbit/s down, 0.8 Mbit/s up");
 });
 
 test("a size is GiB with one decimal, or MiB when it is under a tenth of a GiB", () => {

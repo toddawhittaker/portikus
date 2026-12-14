@@ -230,10 +230,7 @@ function usageFigureRows(workspace: AdminWorkspaceSummary) {
 			<dt>Network by window</dt>
 			<FigureList
 				testId="detail-network-windows"
-				items={windowItems(workspace, (window) => {
-					const text = networkText(window);
-					return text === null ? null : `${text} Mbit/s`;
-				})}
+				items={windowItems(workspace, (window) => networkText(window, " Mbit/s"))}
 			/>
 			<dt>Disk pool</dt>
 			<FigureList

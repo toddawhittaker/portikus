@@ -31,6 +31,11 @@ const cfg: ReconcileConfig = {
 
 beforeEach(async () => {
 	if (skip) return;
+	// The worker seeds the settings row before any job runs.
+	await tdb.db
+		.insertInto("settings")
+		.values({ id: 1, shutdown_grace_seconds: 600 })
+		.execute();
 	fake.calls = [];
 	fake.createResult = {
 		created: true,

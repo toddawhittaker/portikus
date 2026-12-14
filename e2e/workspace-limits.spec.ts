@@ -316,3 +316,43 @@ test("the Limits dialog shows the memory refusal at the Memory box and clears it
 	await expect(memory).not.toHaveAttribute("aria-invalid", "true");
 	await expect(dialog.getByRole("alert")).toHaveCount(0);
 });
+
+test("the Limits dialog keeps an unknown-host refusal at the CPUs box until that box is edited", async ({
+	page,
+	browser,
+}) => {
+	await page.emulateMedia({ colorScheme: "dark" });
+	const student = await studentIn(browser, "HostUnknown");
+	await routeApi(page, "**/admin/workspaces/*/limits", async (route, request) => {
+		if (request.method() !== "PUT") return route.fallback();
+		return route.fulfill({
+			status: 409,
+			json: { code: "HOST_CAPACITY_UNKNOWN", message: UNKNOWN_HOST },
+		});
+	});
+	await openAdmin(page);
+	const panel = await openDetail(page, student.name, { readyRegion: "Resources" });
+	await panel
+		.getByRole("button", { name: `Edit limits for ${student.name}'s workspace` })
+		.click();
+	const dialog = page.getByRole("dialog", {
+		name: `Limits for ${student.name}'s workspace`,
+	});
+	const cpus = dialog.getByRole("textbox", { name: "CPUs", exact: true });
+	await cpus.fill("3");
+	await dialog.getByRole("button", { name: "Save" }).click();
+	await expect(cpus).toHaveAttribute("aria-invalid", "true");
+	await expect(cpus).toHaveAccessibleDescription(
+		/has not reported its CPUs and memory/,
+	);
+	await page.screenshot({ path: "screenshots/limits-dialog-host-unknown-dark.png" });
+	await expectNoViolations(page);
+	// An edit to another box leaves the refusal on CPUs.
+	await dialog.getByRole("textbox", { name: "Processes", exact: true }).fill("800");
+	await expect(cpus).toHaveAttribute("aria-invalid", "true");
+	// Putting CPUs back to where the dialog opened answers it, and it does not
+	// reappear as a second message under the form.
+	await cpus.fill("");
+	await expect(cpus).not.toHaveAttribute("aria-invalid", "true");
+	await expect(dialog.getByRole("alert")).toHaveCount(0);
+});
