@@ -506,8 +506,12 @@ own_gib() {
   size=$(numfmt --from=auto "${size%B}" 2>/dev/null) || return 0
   echo $(((size + 1073741823) / 1073741824))
 }
-# Each row is checked on its own: one with no usable size is skipped and
-# counted, and the rows after it are still recreated.
+# The rows are read first, so a failed query stops the step instead of
+# reading as no workspaces. Each row is then handled on its own: one with no
+# usable size, or one the controller refuses, is skipped and counted, and the
+# rows after it are still recreated.
+rows=$(runuser -u postgres -- psql -X -q -t -A -F '|' -d portikus -c \
+  "SELECT id, incus_instance_name, COALESCE(quota_config->>'homeGiB', ''), COALESCE(quota_config->>'dockerGiB', ''), COALESCE(quota_config->>'recoveryGiB', '') FROM workspaces WHERE incus_instance_name IS NOT NULL ORDER BY 2")
 recreated=0 skipped=0
 while IFS='|' read -r id name home docker recovery; do
   [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || id="(not a workspace id)"
@@ -529,12 +533,15 @@ while IFS='|' read -r id name home docker recovery; do
   fi
   if incus info "$name" --project portikus </dev/null >/dev/null 2>&1; then continue; fi
   body=$(printf '{"name":"%s","homeGiB":%s,"dockerGiB":%s,"recoveryGiB":%s}' "$name" "$home" "$docker" "$recovery")
-  curl -sf --max-time 300 -H @<(printf 'Authorization: Bearer %s\n' "$token") \
-    -H 'Content-Type: application/json' -d "$body" http://127.0.0.1:3001/instances </dev/null >/dev/null
+  if ! curl -sf --max-time 300 -H @<(printf 'Authorization: Bearer %s\n' "$token") \
+    -H 'Content-Type: application/json' -d "$body" http://127.0.0.1:3001/instances </dev/null >/dev/null; then
+    echo "skipped workspace ${id}: the controller refused to create ${name}" >&2
+    skipped=$((skipped + 1))
+    continue
+  fi
   echo "recreated ${name}"
   recreated=$((recreated + 1))
-done < <(runuser -u postgres -- psql -X -q -t -A -F '|' -d portikus -c \
-  "SELECT id, incus_instance_name, COALESCE(quota_config->>'homeGiB', ''), COALESCE(quota_config->>'dockerGiB', ''), COALESCE(quota_config->>'recoveryGiB', '') FROM workspaces WHERE incus_instance_name IS NOT NULL ORDER BY 2")
+done < <([ -z "$rows" ] || printf '%s\n' "$rows")
 echo "recreated ${recreated} instances, skipped ${skipped}"
 EOF
 step "instances recreated"
