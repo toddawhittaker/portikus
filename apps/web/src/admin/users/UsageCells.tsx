@@ -108,7 +108,7 @@ export function NetworkCell({
 					heading="Mbit/s, down and up"
 					items={[
 						...windowItems(workspace, networkText),
-						caps
+						caps?.upMbit != null && caps.downMbit != null
 							? `Caps in force: ${caps.downMbit.toLocaleString("en-US")} down, ${caps.upMbit.toLocaleString("en-US")} up`
 							: "Caps in force: not known",
 					]}

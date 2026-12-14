@@ -9,6 +9,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { json, renderApp, renderWithQuery, stubFetch } from "../../test-utils.js";
+import type { SiteLimits } from "../LimitsDialog.js";
 import { guardRows, healthProblems, isNearlyFull, usedPercent } from "./attention.js";
 import { HealthTab, HealthView, sampleAge, stateRows } from "./HealthTab.js";
 
@@ -213,7 +214,7 @@ test("shaping shows use against each class's rate, off, or a dash, and nothing w
 		/>,
 	);
 	expect(screen.getByTestId("health-shaping-workspaces").textContent).toBe(
-		"— of 100 Mbit/s",
+		"not measured, rate 100 Mbit/s",
 	);
 	expect(screen.getByTestId("health-shaping-tunnel").textContent).toBe(
 		"0.5 of 20 Mbit/s",
@@ -340,6 +341,41 @@ const GUARDED = {
 	},
 	networkThrottle: null,
 };
+
+test("the Workspace limits line shows the Settings tab's site values, not the profile's", async () => {
+	const site = { cpu: 3, memoryMiB: 6144, processes: 2500 } as SiteLimits;
+	const view = await renderView(
+		<HealthView report={report()} limits={{ pending: false, site }} now={NOW} />,
+	);
+	// The report's profile says 2 CPUs, 4GiB and 2000: it is only the starting value.
+	expect(screen.getByTestId("health-workspace-limits").textContent).toBe(
+		"3 CPUs · 6 GiB memory · 2,500 processes",
+	);
+	view.unmount();
+
+	const pending = await renderView(
+		<HealthView report={report()} limits={{ pending: true, site: null }} now={NOW} />,
+	);
+	expect(screen.getByTestId("health-workspace-limits").textContent).toBe("");
+	pending.unmount();
+
+	await renderView(
+		<HealthView report={report()} limits={{ pending: false, site: null }} now={NOW} />,
+	);
+	expect(screen.getByTestId("health-workspace-limits").textContent).toBe(
+		"Could not read the settings",
+	);
+});
+
+test("a site value that is not set says so by name", async () => {
+	const site = { cpu: null, memoryMiB: 4096, processes: null } as SiteLimits;
+	await renderView(
+		<HealthView report={report()} limits={{ pending: false, site }} now={NOW} />,
+	);
+	expect(screen.getByTestId("health-workspace-limits").textContent).toBe(
+		"CPUs not set · 4 GiB memory · processes not set",
+	);
+});
 
 test("with nothing to act on, the attention list is one all-clear row", async () => {
 	await renderView(<HealthView report={report(HEALTHY)} now={NOW} />);

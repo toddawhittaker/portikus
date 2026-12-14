@@ -291,6 +291,7 @@ describe("admin contracts", () => {
 						windowMinutes: 15,
 						up: {
 							at: "2026-09-25T12:10:00.000Z",
+							windowMinutes: 10,
 							averageMbit: 7.5,
 							thresholdMbit: 5,
 							rateMbit: 2,

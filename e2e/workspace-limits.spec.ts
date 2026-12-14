@@ -187,6 +187,46 @@ test("the Limits dialog's site value comes from these settings, not the workspac
 	await expect(upload).not.toHaveAccessibleDescription(/Site value: 3 Mbit\/s/);
 });
 
+test("the Health tab's Workspace limits line shows these settings, not the profile's starting values", async ({
+	page,
+}) => {
+	await page.emulateMedia({ colorScheme: "dark" });
+	await openAdmin(page);
+	// A Health report whose profile says other numbers than the settings do.
+	await routeApi(page, "**/admin/health", async (route) => {
+		const response = await route.fetch();
+		const report = await response.json();
+		if (report.host) {
+			report.host.profileLimits = { cpu: "1", memory: "1GiB", processes: "999" };
+		}
+		await route.fulfill({ response, json: report });
+	});
+	const [row] = await query<{
+		workspace_cpu: number;
+		workspace_memory_mib: number;
+		workspace_processes: number;
+	}>(
+		"select workspace_cpu, workspace_memory_mib, workspace_processes from settings limit 1",
+	);
+	if (!row) throw new Error("no settings row");
+	await page.goto("/admin/health");
+	const line = page.getByTestId("health-workspace-limits");
+	await expect(line).toBeVisible({ timeout: 15_000 });
+	const cpus = `${row.workspace_cpu} ${row.workspace_cpu === 1 ? "CPU" : "CPUs"}`;
+	await expect(line).toContainText(cpus);
+	await expect(line).toContainText(
+		`${row.workspace_processes.toLocaleString("en-US")} processes`,
+	);
+	await expect(line).not.toContainText("999");
+	await expect(line).not.toContainText("1GiB");
+	await line.scrollIntoViewIfNeeded();
+	await page.screenshot({ path: "screenshots/health-site-limits-dark.png" });
+	for (const colorScheme of ["dark", "light"] as const) {
+		await page.emulateMedia({ colorScheme });
+		await expectNoViolations(page);
+	}
+});
+
 const OVER_MEMORY = "This host has only 8192 MiB of memory.";
 const UNKNOWN_HOST =
 	"The host has not reported its CPUs and memory yet, so this limit cannot be checked. Try again in a minute.";

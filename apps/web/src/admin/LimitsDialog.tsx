@@ -6,7 +6,7 @@ import type {
 import { Button, Dialog, DialogRoot } from "@portikus/ui";
 import { useState } from "react";
 import { DraftFields } from "./DraftFields.js";
-import { hostLimitRefused } from "./hostRefusal.js";
+import { hostLimitRefused, hostUnknownRefused } from "./hostRefusal.js";
 
 /** The terminals unit's own TasksMax, which a higher process limit does not raise (SPEC.md section 19.3). */
 const TERMINALS_TASKS_MAX = 1700;
@@ -156,6 +156,26 @@ export function limitDrafts(config: WorkspaceLimits | null): LimitDrafts {
 	};
 }
 
+/**
+ * The box a server refusal is about: the limit the host refused, or for a
+ * refusal while the host's size is unknown, the first of CPUs and Memory the
+ * person has changed from what the dialog opened with.
+ */
+function refusedField(
+	message: string,
+	current: WorkspaceLimits | null,
+	drafts: LimitDrafts,
+): LimitKey | null {
+	const limit = hostLimitRefused(message);
+	if (limit !== null) return limit;
+	if (!hostUnknownRefused(message)) return null;
+	const opened = limitDrafts(current);
+	return (
+		(["cpu", "memoryMiB"] as const).find((key) => drafts[key].trim() !== opened[key]) ??
+		null
+	);
+}
+
 /** Set one workspace's CPU, memory, process and network limits (SPEC.md sections 19.4, 20.1). */
 export function LimitsDialog({
 	open,
@@ -181,7 +201,8 @@ export function LimitsDialog({
 	const [errors, setErrors] = useState<Partial<Record<LimitKey, string>>>({});
 	// The refusal an edit has answered, so a corrected box stops showing it.
 	const [answered, setAnswered] = useState<string | null>(null);
-	const refused = serverError === null ? null : hostLimitRefused(serverError);
+	const refused =
+		serverError === null ? null : refusedField(serverError, current, drafts);
 	const refusal: Partial<Record<LimitKey, string>> =
 		serverError !== null && refused !== null && serverError !== answered
 			? { [refused]: serverError }

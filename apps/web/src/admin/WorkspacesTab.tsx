@@ -463,8 +463,8 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 									>
 										<Toggletip label="CPU">
 											Percent of the workspace's CPU limit, averaged over the usage
-											window. A dash means the workspace is not running. Hover or focus
-											a figure to see all three windows.
+											window. A dash means the workspace is not running. Open the
+											account's panel to see all three windows.
 										</Toggletip>
 									</SortHeader>
 									<SortHeader
@@ -476,7 +476,7 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 									>
 										<Toggletip label="Network">
 											Download and upload in Mbit/s, averaged over the usage window;
-											sorting adds the two. Hover or focus a figure to see all three
+											sorting adds the two. Open the account's panel to see all three
 											windows and the caps in force. Change the caps in Edit limits.
 										</Toggletip>
 									</SortHeader>

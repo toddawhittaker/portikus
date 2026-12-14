@@ -9,11 +9,22 @@ import type {
 import { Button, Icon, useToast } from "@portikus/ui";
 import { useRef, useState } from "react";
 import { errorText } from "../../api/request.js";
-import { directionAt, throttledSince } from "../../monitor/networkThrottle.js";
+import {
+	directionAt,
+	directionWindow,
+	throttledSince,
+} from "../../monitor/networkThrottle.js";
 import { shortTime } from "../../text.js";
 import { GuardDialog } from "../GuardDialog.js";
 import { useGuardClear, usePlatformSettings, useUpdateGuard } from "../queries.js";
 import { PANEL_HELP, SECTION_HEADING, TipTerm } from "./shared.js";
+
+/** What the toast says once an action has worked, naming which throttle went. */
+const LIFTED_TITLE = {
+	"lift-throttle": "CPU throttle lifted",
+	"lift-network-throttle": "Network throttle lifted",
+	"clear-memory-flag": "Memory flag cleared",
+} as const;
 
 /** "Throttled since Sep 25, 14:02: …", or "Normal" (ADR 0032). */
 export function throttleText(throttle: CpuThrottle | null): string {
@@ -23,13 +34,13 @@ export function throttleText(throttle: CpuThrottle | null): string {
 	)}% over ${throttle.windowMinutes} minutes, above ${throttle.thresholdPercent}%, and now gets ${throttle.sharePercent}% of its CPU.`;
 }
 
-/** One direction of a network throttle: "Upload since Sep 25, 14:02 averaged 7 Mbit/s, above 5, and is held to 2." */
+/** One direction of a network throttle: "Upload since Sep 25, 14:02 averaged 7 Mbit/s over 15 minutes, above 5, and is held to 2." */
 function directionText(
 	name: string,
 	throttle: NetworkThrottle,
 	direction: NonNullable<NetworkThrottle["up"]>,
 ): string {
-	return `${name} since ${shortTime(directionAt(throttle, direction))} averaged ${Math.round(direction.averageMbit * 10) / 10} Mbit/s, above ${direction.thresholdMbit}, and is held to ${direction.rateMbit} Mbit/s.`;
+	return `${name} since ${shortTime(directionAt(throttle, direction))} averaged ${Math.round(direction.averageMbit * 10) / 10} Mbit/s over ${directionWindow(throttle, direction)} minutes, above ${direction.thresholdMbit} Mbit/s, and is held to ${direction.rateMbit} Mbit/s.`;
 }
 
 /** "Throttled (network) since Sep 25, 14:02. Upload averaged …", or "Normal" (ADR 0089). */
@@ -39,7 +50,7 @@ export function networkThrottleText(throttle: NetworkThrottle | null): string {
 		throttle.up ? directionText("Upload", throttle, throttle.up) : null,
 		throttle.down ? directionText("Download", throttle, throttle.down) : null,
 	].filter((part) => part !== null);
-	return `Throttled (network) since ${shortTime(throttledSince(throttle))}, over ${throttle.windowMinutes} minutes. ${parts.join(" ")}`;
+	return `Throttled (network) since ${shortTime(throttledSince(throttle))}. ${parts.join(" ")}`;
 }
 
 export function memoryFlagText(flag: MemoryFlag | null): string {
@@ -112,10 +123,7 @@ export function GuardSection({
 				onSuccess: () => {
 					toast.show({
 						tone: "success",
-						title:
-							action === "clear-memory-flag"
-								? "Memory flag cleared"
-								: "Throttle lifted",
+						title: LIFTED_TITLE[action],
 					});
 					// The button goes with the state, so focus moves to the heading.
 					headingRef.current?.focus();
@@ -139,7 +147,7 @@ export function GuardSection({
 				id="detail-guard"
 				ref={headingRef}
 				tabIndex={-1}
-				className={`${SECTION_HEADING} outline-none`}
+				className={`${SECTION_HEADING} pk-focus-ring`}
 			>
 				Resource guard
 			</h4>

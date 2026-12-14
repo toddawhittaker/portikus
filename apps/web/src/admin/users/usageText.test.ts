@@ -30,10 +30,10 @@ test("the Network text names both directions, and is null without byte counters"
 	expect(networkText(usageWindow({ downMbit: null, upMbit: null }))).toBeNull();
 	// One direction missing: the other's figure shows, as the sort counts it.
 	expect(networkText(usageWindow({ downMbit: null, upMbit: 0.8 }))).toBe(
-		"— down, 0.8 up",
+		"down not measured, 0.8 up",
 	);
 	expect(networkText(usageWindow({ downMbit: 12.4, upMbit: null }))).toBe(
-		"12.4 down, — up",
+		"12.4 down, up not measured",
 	);
 });
 

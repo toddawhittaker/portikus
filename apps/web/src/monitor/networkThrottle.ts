@@ -8,6 +8,14 @@ export function directionAt(throttle: NetworkThrottle, direction: Direction): st
 	return direction.at ?? throttle.at;
 }
 
+/** The window this direction was judged over: its own, or the throttle's in an older row. */
+export function directionWindow(
+	throttle: NetworkThrottle,
+	direction: Direction,
+): number {
+	return direction.windowMinutes ?? throttle.windowMinutes;
+}
+
 /**
  * When the slowdown now in force began: the earliest of the directions still
  * slowed, since the throttle's own `at` is the first one to trip and that one
@@ -28,14 +36,14 @@ function part(
 	direction: Direction,
 	way: { to: string; verb: string },
 ): string {
-	return `${mbit(direction.rateMbit)} ${way.to} since ${shortTime(directionAt(throttle, direction))} because it ${way.verb} over ${mbit(direction.thresholdMbit)} for ${throttle.windowMinutes} minutes`;
+	return `${mbit(direction.rateMbit)} ${way.to} since ${shortTime(directionAt(throttle, direction))} because it ${way.verb} over ${mbit(direction.thresholdMbit)} for ${directionWindow(throttle, direction)} minutes`;
 }
 
 /**
  * What the network guard did and why, in one sentence for the student:
  * "Slowed to 2 Mbit/s up since Sep 25, 14:02 because it uploaded over 5 Mbit/s
  * for 15 minutes". Both directions in one sentence when both tripped, each
- * with its own time (ADR 0089).
+ * with its own time and window (ADR 0089).
  */
 export function networkThrottleSummary(throttle: NetworkThrottle): string {
 	const parts = [

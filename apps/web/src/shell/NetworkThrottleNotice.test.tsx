@@ -145,6 +145,62 @@ test("a direction slowed after the notice was dismissed shows it again; one lift
 	expect(screen.getByTestId("network-throttle-notice")).toBeDefined();
 });
 
+test("a download that trips after an upload-only dismissal shows the notice, even with no time of its own", () => {
+	const view = render(<Page throttle={UP} />);
+	fireEvent.click(
+		screen.getByRole("button", { name: "Dismiss the network slowed-down notice" }),
+	);
+	expect(screen.queryByTestId("network-throttle-notice")).toBeNull();
+	// An older row: the download has no `at`, so it reads the throttle's, which the upload also has.
+	view.rerender(
+		<Page
+			throttle={{
+				...UP,
+				down: { averageMbit: 140, thresholdMbit: 100, rateMbit: 10 },
+			}}
+		/>,
+	);
+	expect(screen.getByTestId("network-throttle-notice").textContent).toContain(
+		"to 10 Mbit/s down",
+	);
+	expect(screen.getByTestId("network-throttle-announce").textContent).toContain(
+		"to 10 Mbit/s down",
+	);
+});
+
+test("the status region speaks for a new direction only; a direction lifting leaves it as it was", () => {
+	const both: NetworkThrottle = {
+		...UP,
+		down: {
+			at: "2026-09-26T12:30:00.000Z",
+			averageMbit: 140,
+			thresholdMbit: 100,
+			rateMbit: 10,
+		},
+	};
+	const view = render(<Page throttle={UP} />);
+	const region = () => screen.getByTestId("network-throttle-announce").textContent;
+	const first = region();
+	expect(first).toContain("to 2 Mbit/s up");
+	expect(first).not.toContain("Mbit/s down");
+	// A download trips: the region says both, once.
+	view.rerender(<Page throttle={both} />);
+	const second = region();
+	expect(second).toContain("to 10 Mbit/s down");
+	// The upload lifts: the notice shrinks, but the region is not rewritten.
+	view.rerender(<Page throttle={{ ...both, up: null }} />);
+	expect(region()).toBe(second);
+	expect(screen.getByTestId("network-throttle-notice").textContent).not.toContain(
+		"up since",
+	);
+	// A poll with the same throttle changes nothing either.
+	view.rerender(<Page throttle={{ ...both, up: null }} />);
+	expect(region()).toBe(second);
+	// Gone altogether: it empties.
+	view.rerender(<Page throttle={null} />);
+	expect(region()).toBe("");
+});
+
 test("nothing shows without a throttle, and the status region stays mounted and empty", () => {
 	render(<Page throttle={null} />);
 	expect(screen.queryByTestId("network-throttle-notice")).toBeNull();

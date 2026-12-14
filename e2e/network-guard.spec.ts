@@ -134,7 +134,7 @@ for (const scheme of SCHEMES) {
 		);
 		await expect(guard.getByTestId("detail-guard-network")).toContainText(
 			new RegExp(
-				`Upload ${SINCE} averaged 7.4 Mbit/s, above 5, and is held to 2 Mbit/s\\.`,
+				`Upload ${SINCE} averaged 7.4 Mbit/s over 15 minutes, above 5 Mbit/s, and is held to 2 Mbit/s\\.`,
 			),
 		);
 		await expect(guard.getByTestId("detail-guard-cpu")).toHaveText("Normal");
@@ -150,7 +150,12 @@ for (const scheme of SCHEMES) {
 		await guard
 			.getByRole("button", { name: `Lift throttle on ${student.name}'s workspace` })
 			.click();
-		await expect(toast(page, "Throttle lifted")).toBeVisible();
+		await expect(toast(page, "Network throttle lifted")).toBeVisible();
+		// The button went with the throttle, so focus lands on the heading and shows a ring.
+		const heading = guard.getByRole("heading", { name: "Resource guard" });
+		await expect(heading).toBeFocused();
+		await expect(heading).not.toHaveCSS("outline-style", "none");
+		await page.screenshot({ path: `screenshots/network-lifted-focus-${scheme}.png` });
 		await expect(guard.getByTestId("detail-guard-network")).toHaveText("Normal");
 		await expect(
 			page
@@ -195,7 +200,7 @@ test("each direction reads its own time: the student's notice, Monitor and the a
 		`${times[1]} because it downloaded`,
 	);
 
-	const admin = await browser.newContext();
+	const admin = await browser.newContext({ colorScheme: "dark" });
 	const adminPage = await admin.newPage();
 	await openAdmin(adminPage);
 	const panel = await openDetail(adminPage, name, {
@@ -207,6 +212,97 @@ test("each direction reads its own time: the student's notice, Monitor and the a
 	// The heading is the earlier of the two.
 	await expect(line).toContainText(`Throttled (network) since ${times[0]}`);
 	await admin.close();
+});
+
+/** Upload judged over 15 minutes, download over 5: each direction keeps its own window. */
+function mixedWindows(): string {
+	return JSON.stringify({
+		at: new Date().toISOString(),
+		windowMinutes: 15,
+		up: { averageMbit: 7.4, thresholdMbit: 5, rateMbit: 2 },
+		down: { windowMinutes: 5, averageMbit: 140, thresholdMbit: 100, rateMbit: 10 },
+	});
+}
+
+test("each direction quotes its own window: the notice, Monitor and the administrator's panel", async ({
+	page,
+	context,
+	browser,
+}) => {
+	await page.emulateMedia({ colorScheme: "dark" });
+	const student = await createStudent(context);
+	const name = `NetWindow ${student.userId.slice(0, 8)}`;
+	await query("update users set display_name = $2 where id = $1", [
+		student.userId,
+		name,
+	]);
+	await throttle(student.workspaceId, mixedWindows());
+	await page.goto(workspacePath(student.workspaceId));
+	const notice = page.getByTestId("network-throttle-notice");
+	await expect(notice).toBeVisible({ timeout: 15_000 });
+	await expect(notice).toContainText(/uploaded over 5 Mbit\/s for 15 minutes/);
+	await expect(notice).toContainText(/downloaded over 100 Mbit\/s for 5 minutes/);
+	await page.screenshot({ path: "screenshots/network-windows-notice-dark.png" });
+	await notice.getByRole("button", { name: "Open Monitor" }).click();
+	const slowed = page.getByTestId("monitor-network-throttle");
+	await expect(slowed).toContainText(/uploaded over 5 Mbit\/s for 15 minutes/);
+	await expect(slowed).toContainText(/downloaded over 100 Mbit\/s for 5 minutes/);
+
+	const admin = await browser.newContext({ colorScheme: "dark" });
+	const adminPage = await admin.newPage();
+	await openAdmin(adminPage);
+	const panel = await openDetail(adminPage, name, { readyRegion: "Resource guard" });
+	const line = panel.getByTestId("detail-guard-network");
+	await expect(line).toContainText(
+		"averaged 7.4 Mbit/s over 15 minutes, above 5 Mbit/s",
+	);
+	await expect(line).toContainText(
+		"averaged 140 Mbit/s over 5 minutes, above 100 Mbit/s",
+	);
+	await adminPage.screenshot({ path: "screenshots/network-windows-panel-dark.png" });
+	await expectNoViolations(adminPage);
+	await admin.close();
+});
+
+test("a download that trips after the student dismissed the upload notice shows it again; a lift does not", async ({
+	page,
+	context,
+}) => {
+	await page.emulateMedia({ colorScheme: "dark" });
+	const student = await createStudent(context);
+	const upOnly = {
+		at: new Date(Date.now() - 5 * 60_000).toISOString(),
+		windowMinutes: 15,
+		up: { averageMbit: 7.4, thresholdMbit: 5, rateMbit: 2 },
+		down: null,
+	};
+	await throttle(student.workspaceId, JSON.stringify(upOnly));
+	await page.goto(workspacePath(student.workspaceId));
+	const notice = page.getByTestId("network-throttle-notice");
+	await expect(notice).toBeVisible({ timeout: 15_000 });
+	await expect(notice).toContainText("Downloads are not affected.");
+	await notice.getByRole("button", { name: /^Dismiss the network/ }).click();
+	await expect(notice).toHaveCount(0);
+
+	// The download trips later, with its own time; the upload is still slowed.
+	const down = {
+		at: new Date().toISOString(),
+		averageMbit: 140,
+		thresholdMbit: 100,
+		rateMbit: 10,
+	};
+	await throttle(student.workspaceId, JSON.stringify({ ...upOnly, down }));
+	await expect(notice).toBeVisible({ timeout: 30_000 });
+	await expect(notice).toContainText("to 10 Mbit/s down");
+	await page.screenshot({ path: "screenshots/network-notice-added-dark.png" });
+	await expectNoViolations(page);
+	await notice.getByRole("button", { name: /^Dismiss the network/ }).click();
+	await expect(notice).toHaveCount(0);
+
+	// The upload lifts and the download stays: the notice does not come back.
+	await throttle(student.workspaceId, JSON.stringify({ ...upOnly, up: null, down }));
+	await page.waitForTimeout(8_000);
+	await expect(notice).toHaveCount(0);
 });
 
 test("a network slowdown is on the Health tab's Needs attention list, with the owner and the figures", async ({
@@ -233,6 +329,9 @@ test("a network slowdown is on the Health tab's Needs attention list, with the o
 	).toBeVisible();
 	await page.screenshot({ path: "screenshots/network-health-dark.png" });
 	await expectNoViolations(page);
+	await page.emulateMedia({ colorScheme: "light" });
+	await expectNoViolations(page);
+	await page.emulateMedia({ colorScheme: "dark" });
 	// Lifted, the row goes.
 	await throttle(student.workspaceId, null);
 	await page.reload();
@@ -265,7 +364,7 @@ test("an override the throttle holds lower is not shown as waiting, until the li
 	await panel
 		.getByRole("button", { name: `Lift throttle on ${student.name}'s workspace` })
 		.click();
-	await expect(toast(page, "Throttle lifted")).toBeVisible();
+	await expect(toast(page, "Network throttle lifted")).toBeVisible();
 	await expect(panel.getByTestId("detail-limits-pending")).toBeVisible();
 });
 

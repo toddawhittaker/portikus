@@ -166,6 +166,76 @@ test("a host-size refusal is shown at its own field, and its box names it", () =
 	expect(screen.getByLabelText("Memory").getAttribute("aria-invalid")).not.toBe("true");
 });
 
+test("a refusal while the host's size is unknown marks the first of CPUs and Memory that was changed", () => {
+	const unknown =
+		"The host has not reported its CPUs and memory yet. Try again in a minute.";
+	const view = render(
+		<LimitsDialog
+			open
+			onOpenChange={() => undefined}
+			current={{ cpu: 2 }}
+			ownerName="Alice Example"
+			site={null}
+			pending={false}
+			serverError={unknown}
+			onSave={() => undefined}
+		/>,
+	);
+	// Nothing changed yet: the message stays in the footer, on no field.
+	expect(screen.getByRole("alert").textContent).toBe(unknown);
+	expect(screen.getByLabelText("CPUs").getAttribute("aria-invalid")).not.toBe("true");
+	view.unmount();
+
+	const changed = render(
+		<LimitsDialog
+			open
+			onOpenChange={() => undefined}
+			current={{ cpu: 2 }}
+			ownerName="Alice Example"
+			site={null}
+			pending={false}
+			serverError={null}
+			onSave={() => undefined}
+		/>,
+	);
+	fireEvent.change(screen.getByLabelText("Memory"), { target: { value: "8192" } });
+	changed.rerender(
+		<LimitsDialog
+			open
+			onOpenChange={() => undefined}
+			current={{ cpu: 2 }}
+			ownerName="Alice Example"
+			site={null}
+			pending={false}
+			serverError={unknown}
+			onSave={() => undefined}
+		/>,
+	);
+	const memory = screen.getByLabelText("Memory");
+	expect(memory.getAttribute("aria-invalid")).toBe("true");
+	expect(memory.getAttribute("aria-describedby")).toContain("limits-memoryMiB-err");
+	expect(document.getElementById("limits-memoryMiB-err")?.textContent).toContain(
+		"has not reported",
+	);
+	expect(screen.getByLabelText("CPUs").getAttribute("aria-invalid")).not.toBe("true");
+	// CPUs also changed: it comes first.
+	fireEvent.change(screen.getByLabelText("CPUs"), { target: { value: "3" } });
+	changed.rerender(
+		<LimitsDialog
+			open
+			onOpenChange={() => undefined}
+			current={{ cpu: 2 }}
+			ownerName="Alice Example"
+			site={null}
+			pending={false}
+			serverError={`${unknown} `}
+			onSave={() => undefined}
+		/>,
+	);
+	expect(screen.getByLabelText("CPUs").getAttribute("aria-invalid")).toBe("true");
+	expect(screen.getByLabelText("Memory").getAttribute("aria-invalid")).not.toBe("true");
+});
+
 test("editing the refused box clears its refusal; another refusal stays in the footer", () => {
 	const view = render(refused("This host has only 8192 MiB of memory."));
 	fireEvent.change(screen.getByLabelText("Memory"), { target: { value: "4096" } });

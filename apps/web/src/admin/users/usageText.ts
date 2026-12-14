@@ -28,11 +28,19 @@ export function mbitText(mbit: number): string {
 	return mbit >= 100 ? String(Math.round(mbit)) : mbit.toFixed(1);
 }
 
-/** "12.4 down, 0.8 up" in Mbit/s; a direction with no counters shows a dash, and null when neither has any. */
+/**
+ * "12.4 down, 0.8 up" in Mbit/s; a direction with no counters says so in
+ * words ("12.4 down, up not measured"), and null when neither has any.
+ */
 export function networkText(window: UsageWindow): string | null {
 	if (window.downMbit === null && window.upMbit === null) return null;
-	const part = (mbit: number | null) => (mbit === null ? "—" : mbitText(mbit));
-	return `${part(window.downMbit)} down, ${part(window.upMbit)} up`;
+	const down =
+		window.downMbit === null
+			? "down not measured"
+			: `${mbitText(window.downMbit)} down`;
+	const up =
+		window.upMbit === null ? "up not measured" : `${mbitText(window.upMbit)} up`;
+	return `${down}, ${up}`;
 }
 
 function gibNumber(bytes: number): string {
