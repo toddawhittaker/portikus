@@ -159,6 +159,19 @@ test("a network slowdown is its own row: both directions' averages, since the ea
 	});
 });
 
+test("directions judged over different windows each say their own", () => {
+	const mixed = {
+		...SLOWED,
+		networkThrottle: {
+			...SLOWED.networkThrottle,
+			down: { averageMbit: 140, thresholdMbit: 100, rateMbit: 20, windowMinutes: 5 },
+		},
+	} as HealthReport["guard"][number];
+	expect(guardRows([mixed]).map((row) => row.average)).toEqual([
+		"Network upload 7.3 Mbit/s over 15 minutes, download 140 Mbit/s over 5 minutes",
+	]);
+});
+
 test("the time is the earliest direction still slowed, not the first that tripped and has lifted", () => {
 	const upOnly = {
 		...SLOWED,

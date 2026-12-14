@@ -4,7 +4,7 @@ import {
 	poolFillPercent,
 } from "@portikus/contracts";
 import { WARN_AT } from "../../monitor/format.js";
-import { throttledSince } from "../../monitor/networkThrottle.js";
+import { directionWindow, throttledSince } from "../../monitor/networkThrottle.js";
 import { mbitText } from "../users/usageText.js";
 
 export function usedPercent(used: number, total: number): number {
@@ -93,16 +93,30 @@ export function healthProblems(report: HealthReport): HealthProblem[] {
 	return problems;
 }
 
-/** "Upload 7.2, download 0.4 Mbit/s over 15 minutes": the averages that tripped, each direction slowed. */
+/**
+ * "Network upload 7.2, download 0.4 Mbit/s over 15 minutes": the averages that
+ * tripped, each direction slowed. Directions judged over different windows say
+ * each its own: "Network upload 7.2 Mbit/s over 15 minutes, download 0.4 Mbit/s over 5 minutes".
+ */
 function networkAverage(
 	throttle: NonNullable<HealthReport["guard"][number]["networkThrottle"]>,
 ) {
-	const parts = [
-		throttle.up ? `upload ${mbitText(throttle.up.averageMbit)}` : null,
-		throttle.down ? `download ${mbitText(throttle.down.averageMbit)}` : null,
-	].filter((part) => part !== null);
-	const text = `${parts.join(", ")} Mbit/s`;
-	return `Network ${text} over ${throttle.windowMinutes} minutes`;
+	const directions = [
+		throttle.up ? { name: "upload", direction: throttle.up } : null,
+		throttle.down ? { name: "download", direction: throttle.down } : null,
+	].filter((item) => item !== null);
+	const windows = directions.map((item) => directionWindow(throttle, item.direction));
+	if (new Set(windows).size > 1) {
+		const parts = directions.map(
+			(item, index) =>
+				`${item.name} ${mbitText(item.direction.averageMbit)} Mbit/s over ${windows[index]} minutes`,
+		);
+		return `Network ${parts.join(", ")}`;
+	}
+	const text = directions
+		.map((item) => `${item.name} ${mbitText(item.direction.averageMbit)}`)
+		.join(", ");
+	return `Network ${text} Mbit/s over ${windows[0] ?? throttle.windowMinutes} minutes`;
 }
 
 /** One row per throttle, network slowdown or memory flag, a workspace with several getting one each. */

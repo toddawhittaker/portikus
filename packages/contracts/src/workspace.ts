@@ -109,6 +109,8 @@ export const LimitNetworkMbit = z.number().int().min(1).max(10000);
 export const NetworkThrottleDirection = z.object({
 	/** When this direction tripped; absent in older rows, which use the throttle's `at`. */
 	at: z.string().datetime().optional(),
+	/** The guard window this direction was judged over; absent in older rows, which use the throttle's. */
+	windowMinutes: z.number().int().positive().optional(),
 	/** The average over the guard window that tripped it, in Mbit/s. */
 	averageMbit: z.number().nonnegative(),
 	thresholdMbit: LimitNetworkMbit,

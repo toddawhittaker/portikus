@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { shortTime } from "../text.js";
 import {
 	directionAt,
+	directionWindow,
 	networkThrottleSummary,
 	throttledSince,
 } from "./networkThrottle.js";
@@ -59,6 +60,17 @@ const BOTH: NetworkThrottle = {
 test("a direction's time is its own, or the throttle's in an older row", () => {
 	expect(directionAt(BOTH, BOTH.up ?? never())).toBe(LATER);
 	expect(directionAt(BOTH, BOTH.down ?? never())).toBe(AT);
+});
+
+test("each direction is quoted over its own window, or the throttle's in an older row", () => {
+	expect(directionWindow(BOTH, BOTH.up ?? never())).toBe(15);
+	expect(directionWindow(BOTH, { ...(BOTH.up ?? never()), windowMinutes: 5 })).toBe(5);
+	const text = networkThrottleSummary({
+		...BOTH,
+		up: { ...(BOTH.up ?? never()), windowMinutes: 5 },
+	});
+	expect(text).toContain("because it uploaded over 5 Mbit/s for 5 minutes");
+	expect(text).toContain("because it downloaded over 100 Mbit/s for 15 minutes");
 });
 
 test("the slowdown began when the earliest direction still slowed did, not when one that has lifted did", () => {

@@ -145,6 +145,29 @@ test("a direction slowed after the notice was dismissed shows it again; one lift
 	expect(screen.getByTestId("network-throttle-notice")).toBeDefined();
 });
 
+test("a download that trips after an upload-only dismissal shows the notice, even with no time of its own", () => {
+	const view = render(<Page throttle={UP} />);
+	fireEvent.click(
+		screen.getByRole("button", { name: "Dismiss the network slowed-down notice" }),
+	);
+	expect(screen.queryByTestId("network-throttle-notice")).toBeNull();
+	// An older row: the download has no `at`, so it reads the throttle's, which the upload also has.
+	view.rerender(
+		<Page
+			throttle={{
+				...UP,
+				down: { averageMbit: 140, thresholdMbit: 100, rateMbit: 10 },
+			}}
+		/>,
+	);
+	expect(screen.getByTestId("network-throttle-notice").textContent).toContain(
+		"to 10 Mbit/s down",
+	);
+	expect(screen.getByTestId("network-throttle-announce").textContent).toContain(
+		"to 10 Mbit/s down",
+	);
+});
+
 test("nothing shows without a throttle, and the status region stays mounted and empty", () => {
 	render(<Page throttle={null} />);
 	expect(screen.queryByTestId("network-throttle-notice")).toBeNull();
