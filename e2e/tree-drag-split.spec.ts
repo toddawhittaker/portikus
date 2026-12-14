@@ -104,6 +104,11 @@ test.describe("tree file dragged onto a pane edge", () => {
 			.poll(() => panesIn(page, terminalId))
 			.toEqual([`terminal-leaf-${terminalId}`, "file-frame-notes.md"]);
 		await expect(page.getByTestId("drop-zone-file:notes.md")).toHaveCount(0);
+		// Let notes.md's editor finish loading: a drop while Monaco mounts under
+		// the pointer can be lost.
+		await expect(
+			page.getByTestId("file-frame-notes.md").locator(".monaco-editor").first(),
+		).toBeVisible({ timeout: 60_000 });
 
 		await carryRow(page, "other.md", await bottomEdgeOf(page, "file-frame-notes.md"));
 		await expect(page.getByTestId("drop-zone-file:notes.md")).toHaveAttribute(
