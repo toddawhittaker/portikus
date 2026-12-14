@@ -18,6 +18,7 @@ import { REMOVED_NAMESPACE } from "../site/removed-namespace.js";
 import {
 	countActiveByWorkspace,
 	loadWorkspaceSettings,
+	siteVolumeSizes,
 } from "../workspaces/workspace-view.js";
 import { accountFlags, groupByEmail } from "./markers.js";
 import { loadUsageSamples, workspaceUsage } from "./usage-columns.js";
@@ -157,10 +158,7 @@ export async function listAdminUsers({
 	const now = new Date();
 	const samples = await loadUsageSamples(db, now);
 	const settings = await loadWorkspaceSettings(db);
-	const defaults = {
-		homeGiB: config.WORKSPACE_HOME_SIZE_GIB,
-		dockerGiB: config.WORKSPACE_DOCKER_SIZE_GIB,
-	};
+	const defaults = siteVolumeSizes(settings, config);
 	const flags = accountFlags(
 		users.map((user) => ({
 			id: user.id,

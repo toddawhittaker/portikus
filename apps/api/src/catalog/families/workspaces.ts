@@ -111,6 +111,15 @@ export const operations: OperationRecords = {
 		tool: false,
 		input: { params: UuidParam },
 	},
+	"POST /admin/workspaces/:id/lift-network-throttle": {
+		name: "workspaces.lift_network_throttle",
+		description:
+			"Removes the network limit placed on a workspace for heavy network use, and tells its owner.",
+		risk: "destructive",
+		audience: "administrator",
+		tool: false,
+		input: { params: UuidParam },
+	},
 	"POST /admin/workspaces/:id/clear-memory-flag": {
 		name: "workspaces.clear_memory_flag",
 		description: "Clears the warning that marks a workspace as using too much memory.",

@@ -56,7 +56,8 @@ export type WorkspaceRow = Selectable<Database["workspaces"]>;
 
 /**
  * The settings columns a Workspace view needs: when a throttle lifts, the cap
- * on a hold, when the controller last answered, and the site's limits.
+ * on a hold, when the controller last answered, and the site's limits and
+ * volume sizes.
  */
 export type WorkspaceSettings = Pick<
 	Selectable<Database["settings"]>,
@@ -64,6 +65,8 @@ export type WorkspaceSettings = Pick<
 	| "cpu_idle_lift_percent"
 	| "keep_running_max_hours"
 	| "controller_checked_at"
+	| "workspace_home_gib"
+	| "workspace_docker_gib"
 > &
 	SiteLimits;
 
@@ -78,10 +81,29 @@ export async function loadWorkspaceSettings(
 			"cpu_idle_lift_percent",
 			"keep_running_max_hours",
 			"controller_checked_at",
+			"workspace_home_gib",
+			"workspace_docker_gib",
 			...SITE_LIMIT_COLUMNS,
 		])
 		.where("id", "=", 1)
 		.executeTakeFirst();
+}
+
+/**
+ * The home and Docker sizes a workspace with none stored has: the site's
+ * settings (SPEC.md section 19.4), or the environment's before the settings
+ * row exists.
+ */
+export function siteVolumeSizes(
+	settings:
+		| Pick<WorkspaceSettings, "workspace_home_gib" | "workspace_docker_gib">
+		| undefined,
+	config: ApiConfig,
+): { homeGiB: number; dockerGiB: number } {
+	return {
+		homeGiB: settings?.workspace_home_gib ?? config.WORKSPACE_HOME_SIZE_GIB,
+		dockerGiB: settings?.workspace_docker_gib ?? config.WORKSPACE_DOCKER_SIZE_GIB,
+	};
 }
 
 function iso(value: Date | null): string | null {
@@ -127,8 +149,7 @@ export function toWorkspace(
 		incusInstanceName: row.incus_instance_name,
 		imageVersion: row.image_version,
 		quotaConfig: row.quota_config ?? {
-			homeGiB: config.WORKSPACE_HOME_SIZE_GIB,
-			dockerGiB: config.WORKSPACE_DOCKER_SIZE_GIB,
+			...siteVolumeSizes(settings, config),
 			recoveryGiB: config.WORKSPACE_RECOVERY_SIZE_GIB,
 		},
 		pendingOperation: row.pending_operation,

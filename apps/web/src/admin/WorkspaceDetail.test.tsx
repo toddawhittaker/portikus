@@ -17,6 +17,7 @@ import {
 } from "./GraceDialog.js";
 import { quotaError } from "./QuotaDialog.js";
 import { ADMIN_REFRESH_MS } from "./queries.js";
+import { LIMIT_SETTINGS } from "./test-limit-settings.js";
 import { isUsersList, usersBody } from "./users/test-rows.js";
 import { overviewOrder } from "./WorkspaceDetail.js";
 import {
@@ -193,6 +194,7 @@ const SETTINGS = {
 	acceptableUseVersion: 1,
 	studentRetentionMonths: 24,
 	retentionUnwarnedCount: 0,
+	...LIMIT_SETTINGS,
 	updatedAt: null,
 };
 

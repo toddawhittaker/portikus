@@ -71,9 +71,20 @@ export function createLimitsSync(options: LimitsSyncOptions): () => Promise<void
 
 			for (const row of rows) {
 				const config = WorkspaceLimits.safeParse(row.limits_config ?? {});
+				if (!config.success || !row.incus_instance_name) continue;
 				const throttle = NetworkThrottle.nullable().safeParse(row.network_throttle);
-				if (!config.success || !throttle.success || !row.incus_instance_name) continue;
-				const wanted = instanceLimits(config.data, site, throttle.data);
+				// A throttle that cannot be read must not stop every other limit reaching the instance.
+				if (!throttle.success) {
+					logger.error(
+						{ workspaceId: row.id, errorCode: "NETWORK_THROTTLE_INVALID" },
+						"network throttle unreadable, applying limits without it",
+					);
+				}
+				const wanted = instanceLimits(
+					config.data,
+					site,
+					throttle.success ? throttle.data : null,
+				);
 				if (sameInstanceLimits(row.limits_applied, wanted)) continue;
 				if (gate.isResting(row.id, JSON.stringify(wanted))) continue;
 				await applyOne(row.id, row.incus_instance_name, wanted, row.limits_applied);

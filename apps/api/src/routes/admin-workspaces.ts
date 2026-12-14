@@ -9,7 +9,6 @@ import {
 	type GuardConfig,
 	isQuotaGrowOnly,
 	QUOTA_SHRINK_MESSAGE,
-	type QuotaConfig,
 	type StorageFigure,
 	THROTTLE_LIFTED_TITLE,
 	UpdateGuardRequest,
@@ -36,7 +35,12 @@ import {
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError, sendWorkspaceNotFound, UuidParam } from "../http.js";
 import type { ListeningRegistry } from "../preview/registry.js";
-import { type WorkspaceRow, workspaceView } from "../workspaces/workspace-view.js";
+import {
+	loadWorkspaceSettings,
+	siteVolumeSizes,
+	type WorkspaceRow,
+	workspaceView,
+} from "../workspaces/workspace-view.js";
 
 const adminOnly = { preHandler: requireRole("administrator") };
 
@@ -161,11 +165,6 @@ export function registerAdminWorkspaceRoutes(
 	app: FastifyInstance,
 	{ db, config, registry }: ServerDeps & { registry: ListeningRegistry },
 ): void {
-	const defaults: QuotaConfig = {
-		homeGiB: config.WORKSPACE_HOME_SIZE_GIB,
-		dockerGiB: config.WORKSPACE_DOCKER_SIZE_GIB,
-	};
-
 	async function loadRow(id: string): Promise<WorkspaceRow | null> {
 		const row = await db
 			.selectFrom("workspaces")
@@ -338,7 +337,7 @@ export function registerAdminWorkspaceRoutes(
 		const stored = row.quota_config;
 		const from = stored
 			? { homeGiB: stored.homeGiB, dockerGiB: stored.dockerGiB }
-			: defaults;
+			: siteVolumeSizes(await loadWorkspaceSettings(db), config);
 		const to = body;
 		if (!isQuotaGrowOnly(from, to)) {
 			return sendError(reply, 400, "VALIDATION_FAILED", QUOTA_SHRINK_MESSAGE);
@@ -433,19 +432,44 @@ export function registerAdminWorkspaceRoutes(
 	});
 
 	/**
-	 * Lift a throttle or clear a memory flag. The samples go too, so the
-	 * workspace gets a full new window before it can be judged again; the
-	 * worker removes the allowance on its next tick (ADR 0032).
+	 * What lifting each guard mark does. A CPU lift or a cleared memory flag
+	 * drops the samples, so the workspace gets a full new window before it
+	 * is judged again (ADR 0032). A network lift keeps them, as the CPU guard
+	 * reads the same table; the network guard judges only samples after the
+	 * lift (ADR 0089). The worker brings the instance in line on its next tick.
 	 */
+	const GUARD_MARKS = {
+		cpu_throttle: {
+			action: "workspace.cpu_throttle_lifted",
+			deletesSamples: true,
+			notice: "An administrator lifted its processor limit.",
+			notSet: ["NOT_THROTTLED", "This workspace is not throttled."],
+		},
+		network_throttle: {
+			action: "workspace.network_throttle_lifted",
+			deletesSamples: false,
+			notice: "An administrator lifted its network limit.",
+			notSet: ["NOT_THROTTLED", "This workspace's network is not throttled."],
+		},
+		memory_flag: {
+			action: "workspace.memory_flag_cleared",
+			deletesSamples: true,
+			notice: null,
+			notSet: ["NOT_FLAGGED", "This workspace is not flagged."],
+		},
+	} as const;
+
+	/** Lift a throttle or clear a memory flag, audited, telling the owner of a lift. */
 	async function clearGuardMark(
 		request: FastifyRequest,
 		reply: FastifyReply,
-		mark: "cpu_throttle" | "memory_flag",
+		mark: keyof typeof GUARD_MARKS,
 	) {
 		const actor = requireUser(request);
 		const params = parseOr400(UuidParam, request.params, reply);
 		if (!params) return;
 		const id = params.id;
+		const how = GUARD_MARKS[mark];
 		const outcome = await db.transaction().execute(async (trx) => {
 			const cleared = await trx
 				.updateTable("workspaces")
@@ -457,26 +481,25 @@ export function registerAdminWorkspaceRoutes(
 			if (!cleared) {
 				return (await workspaceExists(trx, id)) ? "not_set" : "not_found";
 			}
-			await trx
-				.deleteFrom("workspace_usage_samples")
-				.where("workspace_id", "=", id)
-				.execute();
+			if (how.deletesSamples) {
+				await trx
+					.deleteFrom("workspace_usage_samples")
+					.where("workspace_id", "=", id)
+					.execute();
+			}
 			await recordAudit(trx, {
 				actor: `user:${actor.id}`,
 				target: id,
-				action:
-					mark === "cpu_throttle"
-						? "workspace.cpu_throttle_lifted"
-						: "workspace.memory_flag_cleared",
+				action: how.action,
 				result: "ok",
 				metadata: { reason: "administrator" },
 			});
 			// Written whether or not a page is open (SPEC.md 19.4).
-			if (mark === "cpu_throttle") {
+			if (how.notice) {
 				await recordNotification(trx, cleared.owner_user_id, {
 					tone: "success",
 					title: THROTTLE_LIFTED_TITLE,
-					body: "An administrator lifted its processor limit.",
+					body: how.notice,
 				});
 			}
 			return "cleared";
@@ -485,15 +508,19 @@ export function registerAdminWorkspaceRoutes(
 			return sendWorkspaceNotFound(reply);
 		}
 		if (outcome === "not_set") {
-			return mark === "cpu_throttle"
-				? sendError(reply, 409, "NOT_THROTTLED", "This workspace is not throttled.")
-				: sendError(reply, 409, "NOT_FLAGGED", "This workspace is not flagged.");
+			return sendError(reply, 409, how.notSet[0], how.notSet[1]);
 		}
 		return reply.status(204).send();
 	}
 
 	app.post("/admin/workspaces/:id/lift-throttle", adminOnly, async (request, reply) =>
 		clearGuardMark(request, reply, "cpu_throttle"),
+	);
+
+	app.post(
+		"/admin/workspaces/:id/lift-network-throttle",
+		adminOnly,
+		async (request, reply) => clearGuardMark(request, reply, "network_throttle"),
 	);
 
 	app.post(
