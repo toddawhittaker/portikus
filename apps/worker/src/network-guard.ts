@@ -83,7 +83,8 @@ function trippedAt(throttle: NetworkThrottle, direction: Direction): string {
  * (SPEC.md section 19.4, ADR 0089). Each direction is judged on its own: a
  * slowed one lifts once it has been quiet, and one not slowed is throttled
  * when its average over the guard window is above its threshold, even while
- * the other is slowed. Never deletes samples: the CPU guard reads the same
+ * the other is slowed. With the guard off, a throttle is lifted, as its
+ * setting promises. Never deletes samples: the CPU guard reads the same
  * table.
  */
 export async function judgeNetwork(
@@ -100,12 +101,46 @@ export async function judgeNetwork(
 ): Promise<void> {
 	const { id, caps } = workspace;
 	const throttle = workspace.network_throttle;
-	if (throttle) await judgeNetworkLift(db, logger, id, caps, throttle, settings, at);
-	if (settings.network_guard_enabled) {
-		const free = DIRECTIONS.filter((d) => !throttle?.[d]);
-		if (free.length > 0)
-			await judgeNetworkTrip(db, logger, id, caps, free, settings, at);
+	if (!settings.network_guard_enabled) {
+		if (throttle) await liftDisabled(db, logger, id, throttle);
+		return;
 	}
+	if (throttle) await judgeNetworkLift(db, logger, id, caps, throttle, settings, at);
+	const free = DIRECTIONS.filter((d) => !throttle?.[d]);
+	if (free.length > 0) await judgeNetworkTrip(db, logger, id, caps, free, settings, at);
+}
+
+/** Lift a throttle once the guard is turned off, as its setting promises. */
+async function liftDisabled(
+	db: Kysely<Database>,
+	logger: Logger,
+	id: string,
+	throttle: NetworkThrottle,
+): Promise<void> {
+	const lifted = await db.transaction().execute(async (trx) => {
+		const updated = await trx
+			.updateTable("workspaces")
+			.set({ network_throttle: null })
+			.where("id", "=", id)
+			.where(sql<string>`network_throttle->>'at'`, "=", throttle.at)
+			.returning("owner_user_id")
+			.executeTakeFirst();
+		if (!updated) return false;
+		await recordAudit(trx, {
+			actor: "worker",
+			target: id,
+			action: "workspace.network_throttle_lifted",
+			result: "ok",
+			metadata: { reason: "guard_disabled" },
+		});
+		await recordNotification(trx, updated.owner_user_id, {
+			tone: "success",
+			title: THROTTLE_LIFTED_TITLE,
+			body: "The network guard was turned off, so its network limit was lifted.",
+		});
+		return true;
+	});
+	if (lifted) logger.info({ workspaceId: id }, "network throttle lifted, guard off");
 }
 
 /**
@@ -210,6 +245,7 @@ async function judgeNetworkTrip(
 		if (average === null || !(average > thresholdMbit)) continue;
 		tripping[direction] = {
 			at: at.toISOString(),
+			windowMinutes,
 			averageMbit: round1(average),
 			thresholdMbit,
 			rateMbit,

@@ -168,7 +168,13 @@ test.skipIf(skip)(
 		expect(await throttleOf(ws.id)).toEqual({
 			at: h.at(15).toISOString(),
 			windowMinutes: 15,
-			up: { at: h.at(15).toISOString(), averageMbit: 8, thresholdMbit: 5, rateMbit: 2 },
+			up: {
+				at: h.at(15).toISOString(),
+				windowMinutes: 15,
+				averageMbit: 8,
+				thresholdMbit: 5,
+				rateMbit: 2,
+			},
 			down: null,
 		});
 		expect(await audits(ws.id)).toEqual([
@@ -179,6 +185,7 @@ test.skipIf(skip)(
 					windowMinutes: 15,
 					up: {
 						at: h.at(15).toISOString(),
+						windowMinutes: 15,
 						averageMbit: 8,
 						thresholdMbit: 5,
 						rateMbit: 2,
@@ -211,6 +218,7 @@ test.skipIf(skip)("a heavy download throttles only the download", async () => {
 	expect(throttle?.up).toBeNull();
 	expect(throttle?.down).toEqual({
 		at: expect.any(String),
+		windowMinutes: 15,
 		averageMbit: 150,
 		thresholdMbit: 100,
 		rateMbit: 10,
@@ -531,3 +539,57 @@ test.skipIf(skip)(
 		});
 	},
 );
+
+// The settings text promises that turning the guard off lifts what it slowed.
+test.skipIf(skip)(
+	"turning the guard off lifts a throttle at the next check",
+	async () => {
+		const ws = await insertWorkspace();
+		const h = harness({ instance: ws.instance, up: () => 8 });
+		await h.tick();
+		await h.steps(15);
+		expect(await throttleOf(ws.id)).not.toBeNull();
+		const before = await sampleCount(ws.id);
+
+		await tdb.db
+			.updateTable("settings")
+			.set({ network_guard_enabled: false })
+			.execute();
+		await h.steps(1);
+
+		expect(await throttleOf(ws.id)).toBeNull();
+		expect(await sampleCount(ws.id)).toBe(before + 1);
+		expect((await audits(ws.id)).at(-1)).toEqual({
+			actor: "worker",
+			action: "workspace.network_throttle_lifted",
+			metadata: { reason: "guard_disabled" },
+		});
+		expect((await notices(ws.owner)).map((n) => n.title)).toContain(
+			THROTTLE_LIFTED_TITLE,
+		);
+		// Still heavy, but the guard is off: nothing trips again.
+		await h.steps(16);
+		expect(await throttleOf(ws.id)).toBeNull();
+	},
+);
+
+// A direction added later carries the window it was judged over, not the first trip's.
+test.skipIf(skip)("each direction keeps the window it tripped over", async () => {
+	const ws = await insertWorkspace();
+	const h = harness({
+		instance: ws.instance,
+		up: () => 8,
+		down: (m) => (m < 20 ? 0 : 150),
+	});
+	await h.tick();
+	await h.steps(15);
+	await tdb.db
+		.updateTable("settings")
+		.set({ network_guard_window_minutes: 5 })
+		.execute();
+	await h.steps(10);
+	const throttle = await throttleOf(ws.id);
+	expect(throttle?.windowMinutes).toBe(15);
+	expect(throttle?.up?.windowMinutes).toBe(15);
+	expect(throttle?.down?.windowMinutes).toBe(5);
+});
