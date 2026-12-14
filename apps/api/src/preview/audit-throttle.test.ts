@@ -1,30 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { createTestDb, dbTest, type TestDb } from "@portikus/db/testing";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { dbTest } from "@portikus/db/testing";
+import { expect } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import {
 	createPreviewDeniedAudit,
 	PREVIEW_DENIED_WINDOW_MS,
 } from "./audit-throttle.js";
 
-let testDb: TestDb;
+const world = useApiWorld({ mock: false, server: false });
 
 /** The only keys a preview.denied row may carry (STACK.md §15, ADR 0012). */
 const ALLOWED_METADATA_KEYS = ["count", "reason", "workspaceId"];
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	await testDb.close();
-});
-
-beforeEach(async () => {
-	await testDb.truncate();
-});
-
 async function deniedRows() {
-	return testDb.db
+	return world.db
 		.selectFrom("audit_events")
 		.selectAll()
 		.where("action", "=", "preview.denied")
@@ -34,7 +23,7 @@ async function deniedRows() {
 
 dbTest("ten refusals in a minute give one row with count 10", async () => {
 	let now = 1_000_000;
-	const audit = createPreviewDeniedAudit(testDb.db, () => now);
+	const audit = createPreviewDeniedAudit(world.db, () => now);
 	const workspaceId = randomUUID();
 	const userId = randomUUID();
 	// Half of them at once, as a page's burst of subresources would arrive.
@@ -62,7 +51,7 @@ dbTest("ten refusals in a minute give one row with count 10", async () => {
 
 dbTest("a new minute, reason or workspace starts a new row", async () => {
 	let now = 1_000_000;
-	const audit = createPreviewDeniedAudit(testDb.db, () => now);
+	const audit = createPreviewDeniedAudit(world.db, () => now);
 	const first = randomUUID();
 	const second = randomUUID();
 	const userId = randomUUID();
@@ -85,7 +74,7 @@ dbTest("a new minute, reason or workspace starts a new row", async () => {
 });
 
 dbTest("another user's refusal gets its own row and actor", async () => {
-	const audit = createPreviewDeniedAudit(testDb.db, () => 1_000_000);
+	const audit = createPreviewDeniedAudit(world.db, () => 1_000_000);
 	const workspaceId = randomUUID();
 	const alice = randomUUID();
 	const mallory = randomUUID();
