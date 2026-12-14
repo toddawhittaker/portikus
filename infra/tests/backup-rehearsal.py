@@ -25,6 +25,9 @@ because a session ends after 30 minutes without use.  Steps:
                  second factor, and the student, the Dex account, the
                  workspace, the marker and the folder's owners and modes are
                  all back
+  remove-seed    stop the seeded workspace, then delete its row, its
+                 instance and its volumes, so a kept VM holds only what
+                 the smoke test expects
 
 Never run it on a host with real users: it makes a throwaway student.
 """
@@ -476,10 +479,47 @@ def check_restored(args):
               tree(expect["instance"], HOME_DIR), expect["tree"])
 
 
+def names():
+    return sh("incus", "list", "--project", PROJECT, "--format", "csv", "--columns", "n").split()
+
+
+def volume_names():
+    return sh("incus", "storage", "volume", "list", POOL, "--project", PROJECT,
+              "--format", "csv", "--columns", "n").split()
+
+
+def remove_seed(args):
+    expect = json.load(open(args.expect))
+    instance, workspace = expect["instance"], expect["workspace"]
+    # A workspace mid-start or mid-stop can come back after its instance is deleted.
+    code, _ = student_api(args.public_host, expect["student"]).call("POST", f"/workspaces/{workspace}/stop")
+    must("the student stops the seeded workspace", code in (200, 202), str(code))
+    deadline = time.time() + 300
+    while time.time() < deadline:
+        state = psql(f"SELECT state FROM workspaces WHERE id = '{workspace}'")
+        if state in ("stopped", "error", ""):
+            break
+        time.sleep(3)
+    must("the seeded workspace settles before its removal", state in ("stopped", "error", ""), state)
+    # Instance and volumes first: if a delete fails, the row still names what is left.
+    volumes = [f"{instance}-{suffix}" for suffix in ("home", "docker", "recovery")]
+    if instance in names():
+        sh("incus", "delete", "--force", instance, "--project", PROJECT)
+    present = volume_names()
+    for volume in volumes:
+        if volume in present:
+            sh("incus", "storage", "volume", "delete", POOL, volume, "--project", PROJECT)
+    psql(f"DELETE FROM workspace_connections WHERE workspace_id = '{workspace}'")
+    psql(f"DELETE FROM workspaces WHERE id = '{workspace}'")
+    check("the seeded workspace's row is gone",
+          psql(f"SELECT count(*) FROM workspaces WHERE id = '{workspace}'") == "0")
+    check("its instance and volumes are gone",
+          instance not in names() and not set(volumes) & set(volume_names()))
+
 def main():
     steps = {"seed": seed, "backup-now": backup_now, "download-key": download_key, "upload-key": upload_key,
              "wait-set": wait_set, "side-copy": side_copy, "replace-home": replace_home,
-             "check-restored": check_restored}
+             "check-restored": check_restored, "remove-seed": remove_seed}
     parser = argparse.ArgumentParser()
     parser.add_argument("step", choices=list(steps))
     parser.add_argument("--public-host", required=True)

@@ -167,14 +167,9 @@ throttle_result() {
   throttle_statuses | awk -v n="$((password_limit + 1))" \
     'NR < n && $1 == 429 { early++ } NR == n { last = $1 } END { print (early ? "early 429" : "last " last) }'
 }
-check_output "the password form refuses attempt $((password_limit + 1)) from one address" \
-  "last 429" throttle_result
-check_output "the refusal is audited once for that address" "1" \
-  ssh_cmd "sudo -u postgres psql -t -A -d portikus -c \"SELECT count(*) FROM audit_events WHERE action = 'auth.throttled' AND metadata::jsonb->>'ip' = '${throttle_source}'\""
 
 # The count lives in PostgreSQL, so a restart of the API hands out no fresh
-# guesses (ADR 0053).  A restart drops every open socket, so it runs only on
-# the rehearsal VM, never on a live server.
+# guesses (ADR 0053).
 api_ready() {
   ssh_cmd "for i in \$(seq 1 60); do test \"\$(${CURL} -o /dev/null -w '%{http_code}' '${API}/health')\" = 200 && exit 0; sleep 1; done; exit 1"
 }
@@ -186,10 +181,18 @@ throttle_after_restart() {
   ssh_cmd "${CURL_LOOPBACK} --interface ${throttle_source} -b ${SIGNIN_JAR} -o /dev/null -w '%{http_code}' -H 'Origin: ${API}' \
       --data 'login=smoke-throttle-restart%40example.invalid&password=x' '${form_url}'; rm -f ${SIGNIN_JAR}"
 }
+# The throttle check posts more wrong passwords than the worker's failed
+# sign-in alert allows, so it would page the administrator on a live server.
+# The restart drops every open socket.  Both run only on the rehearsal VM.
 if on_rehearsal_vm; then
+  check_output "the password form refuses attempt $((password_limit + 1)) from one address" \
+    "last 429" throttle_result
+  check_output "the refusal is audited once for that address" "1" \
+    ssh_cmd "sudo -u postgres psql -t -A -d portikus -c \"SELECT count(*) FROM audit_events WHERE action = 'auth.throttled' AND metadata::jsonb->>'ip' = '${throttle_source}'\""
   check_output "the password count for that address survives an API restart" "429" \
     throttle_after_restart
 else
+  echo "Not the rehearsal VM: skipping the password throttle check, which would set off the failed sign-in alert."
   echo "Not the rehearsal VM: skipping the check that the password count survives an API restart."
 fi
 
