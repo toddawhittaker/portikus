@@ -17,7 +17,7 @@ export function throttledSince(throttle: NetworkThrottle): string {
 	const times = [throttle.up, throttle.down]
 		.filter((direction) => direction !== null)
 		.map((direction) => directionAt(throttle, direction));
-	return times.length === 0 ? throttle.at : times.reduce((a, b) => (a <= b ? a : b));
+	return times.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? throttle.at;
 }
 
 const mbit = (n: number) => `${n.toLocaleString("en-US")} Mbit/s`;

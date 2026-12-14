@@ -9,6 +9,7 @@ import {
 	USER,
 	WORKSPACE,
 } from "./test-utils.js";
+import { shortTime } from "./text.js";
 
 const THROTTLE = {
 	at: "2026-09-25T12:00:00.000Z",
@@ -88,7 +89,7 @@ test("a network throttle shows its own notice and says so when it lifts", async 
 		},
 	});
 	expect((await screen.findByTestId("network-throttle-notice")).textContent).toContain(
-		"Slowed to 2 Mbit/s up because it uploaded over 5 Mbit/s for 15 minutes",
+		`Slowed to 2 Mbit/s up since ${shortTime("2026-09-25T12:00:00.000Z")} because it uploaded over 5 Mbit/s for 15 minutes`,
 	);
 	// The CPU notice is its own; this slowdown does not raise it.
 	expect(screen.queryByTestId("throttle-notice")).toBeNull();
