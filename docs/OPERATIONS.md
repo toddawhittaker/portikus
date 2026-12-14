@@ -2528,6 +2528,12 @@ the page.
   was made in the last 30 minutes (docs/SPEC.md section 5.3). Sending a
   test alert changes nothing and asks for none.
 
+**Uptime check for previews.** Point an external uptime check at
+`https://<any name>.<preview suffix>/__portikus/ping` and expect 200 with the
+body `ok`. It covers the wildcard DNS record, the tunnel's wildcard rule,
+the preview certificate and Caddy's preview block, but not the API's
+preview sign-in. Do not use `clear.<suffix>`: it answers 404.
+
 ## Logs
 
 The platform never logs secrets, prompts, source code or terminal bytes
