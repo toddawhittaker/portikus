@@ -1,7 +1,7 @@
 import { type RefObject, useEffect, useState } from "react";
 
 /** The table width, in rem, below which the usage columns are hidden; the same value as the container query in admin-frame.css. */
-export const USAGE_HIDDEN_BELOW_REM = 56;
+const USAGE_HIDDEN_BELOW_REM = 56;
 
 /**
  * Whether the Users table is too narrow to draw CPU, Network and Storage

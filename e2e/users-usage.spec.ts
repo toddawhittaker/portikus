@@ -399,7 +399,7 @@ test("the usage columns have help, and the usage headers sort from the keyboard"
 }) => {
 	await page.emulateMedia({ colorScheme: "dark" });
 	await page.setViewportSize({ width: 1600, height: 900 });
-	const { cell } = await openUsage(page, browser);
+	await openUsage(page, browser);
 
 	const storageHelp = page.getByRole("button", { name: "About Storage" });
 	await storageHelp.focus();
