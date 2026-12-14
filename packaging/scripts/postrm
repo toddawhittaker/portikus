@@ -112,6 +112,19 @@ if [ "$1" = "purge" ]; then
 			rm -f "$tmp"
 		fi
 	fi
+	# The same line, and the comment above it, in cloud-init's hosts template.
+	tmpl=/etc/cloud/templates/hosts.debian.tmpl
+	if grep -q '# portikus site address$' "$tmpl" 2>/dev/null; then
+		tmp=$(mktemp) || tmp=
+		if [ -n "$tmp" ]; then
+			rc=0
+			grep -v -e '# portikus site address$' -e '^{# Portikus pins its site to loopback' "$tmpl" >"$tmp" || rc=$?
+			if [ "$rc" -le 1 ]; then
+				cat "$tmp" >"$tmpl" || true
+			fi
+			rm -f "$tmp"
+		fi
+	fi
 fi
 
 if [ -d /run/systemd/system ]; then

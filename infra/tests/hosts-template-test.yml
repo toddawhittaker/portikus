@@ -1,0 +1,84 @@
+---
+# The caddy role's cloud-init hosts template edit with no VM: the marked line
+# goes last when cloud-init manages /etc/hosts, a new site address replaces
+# it, and nothing changes when cloud-init is absent or leaves the file alone.
+# `make infra-check` runs it.
+- name: Check the hosts template pin
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+
+  vars:
+    marker: "# portikus site address"
+    base_template: |
+      127.0.1.1 {{ '{{fqdn}}' }} {{ '{{hostname}}' }}
+      127.0.0.1 localhost
+
+  tasks:
+    - name: Make a scratch root
+      ansible.builtin.tempfile:
+        state: directory
+      register: root
+
+    - name: Run every case
+      vars:
+        caddy_cloud_init_dir: "{{ root.path }}/etc/cloud"
+        caddy_cloud_init_instance_config: "{{ root.path }}/instance/cloud-config.txt"
+        caddy_hosts_template: "{{ caddy_cloud_init_dir }}/templates/hosts.debian.tmpl"
+        portikus_public_host: portikus.example.edu
+      block:
+        - name: Absent cloud-init changes nothing
+          ansible.builtin.include_tasks: hosts-template-case.yml
+          vars:
+            case_cfg: null
+            case_expect: untouched
+
+        - name: A cloud-init that leaves /etc/hosts alone changes nothing
+          ansible.builtin.include_tasks: hosts-template-case.yml
+          vars:
+            case_cfg: "manage_etc_hosts: false"
+            case_expect: untouched
+
+        - name: The localhost mode is not the template, so nothing changes
+          ansible.builtin.include_tasks: hosts-template-case.yml
+          vars:
+            case_cfg: "manage_etc_hosts: localhost"
+            case_expect: untouched
+
+        - name: A managed hosts file gets the line, last
+          ansible.builtin.include_tasks: hosts-template-case.yml
+          vars:
+            case_cfg: "manage_etc_hosts: true"
+            case_expect: pinned
+
+        - name: The template mode is managed too
+          ansible.builtin.include_tasks: hosts-template-case.yml
+          vars:
+            case_cfg: "manage_etc_hosts: template"
+            case_expect: pinned
+
+        - name: A later setting overrides an earlier one
+          ansible.builtin.include_tasks: hosts-template-case.yml
+          vars:
+            case_cfg: "manage_etc_hosts: false"
+            case_late_cfg: "manage_etc_hosts: true"
+            case_expect: pinned
+
+        - name: A second run changes nothing and a new address replaces the line
+          ansible.builtin.include_tasks: hosts-template-case.yml
+          vars:
+            case_cfg: "manage_etc_hosts: true"
+            case_expect: replaced
+
+        - name: A missing template is left missing
+          ansible.builtin.include_tasks: hosts-template-case.yml
+          vars:
+            case_cfg: "manage_etc_hosts: true"
+            case_no_template: true
+            case_expect: missing
+      always:
+        - name: Remove the scratch root
+          ansible.builtin.file:
+            path: "{{ root.path }}"
+            state: absent
