@@ -1,6 +1,8 @@
 import {
 	ADMIN_USERS_PAGE_SIZE,
 	type AdminUser,
+	USAGE_WINDOW_MINUTES,
+	type UsageWindowMinutes,
 	WorkspaceState,
 } from "@portikus/contracts";
 import {
@@ -48,6 +50,8 @@ import {
 	type AccountColumn,
 	DEFAULT_ACCOUNT_SORT,
 } from "./users/sort.js";
+import { isWindowMinutes, windowLabel } from "./users/usageText.js";
+import { useUsageColumnsHidden } from "./users/useUsageColumnsHidden.js";
 import { WorkspaceDetail } from "./WorkspaceDetail.js";
 
 /** How long typing pauses before the search is sent to the server. */
@@ -64,6 +68,9 @@ const ROLE_OPTION: Record<(typeof ROLE_FILTERS)[number], string> = {
 	instructor: "Instructor",
 	student: "Student",
 };
+
+/** The sort columns that need the usage columns on screen. */
+const USAGE_SORTS: ReadonlySet<AccountColumn> = new Set(["cpu", "network", "storage"]);
 
 const NEW_ACCOUNT = { one: "account", other: "accounts" };
 
@@ -83,6 +90,9 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 	);
 	const [page, setPage] = useState(0);
 	const [pageAnnouncement, setPageAnnouncement] = useState("");
+	const [windowAnnouncement, setWindowAnnouncement] = useState("");
+	const tableBox = useRef<HTMLElement>(null);
+	const usageHidden = useUsageColumnsHidden(tableBox);
 	const [searchText, setSearchText] = useState(filters.text);
 	useEffect(() => {
 		const timer = setTimeout(() => setSearchText(filters.text), SEARCH_DELAY_MS);
@@ -135,6 +145,22 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 	// Only rows on screen are acted on, so a filter or page change never hides a target.
 	const checkedRows = rows.filter((user) => checked.has(user.id));
 	const allChecked = rows.length > 0 && checkedRows.length === rows.length;
+
+	// A narrow table hides CPU, Network and Storage; sorting by one would reorder unseen figures.
+	useEffect(() => {
+		if (usageHidden && USAGE_SORTS.has(sort.column)) {
+			setSort(DEFAULT_ACCOUNT_SORT);
+			setPage(0);
+		}
+	}, [usageHidden, sort.column, setSort]);
+
+	function changeWindow(minutes: UsageWindowMinutes) {
+		set({ window: minutes });
+		const resorted = sort.column === "cpu" || sort.column === "network";
+		setWindowAnnouncement(
+			`Usage averaged over the last ${windowLabel(minutes)}${resorted ? ", re-sorted" : ""}`,
+		);
+	}
 
 	function set(patch: Partial<AccountFilters>) {
 		setFilters((current) => ({ ...current, ...patch }));
@@ -310,6 +336,27 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 							</Toggletip>
 						</div>
 					</div>
+					<div className={SELECT_FIELD_CLASS}>
+						<label className={LABEL_CLASS} htmlFor="admin-filter-window">
+							Usage window
+						</label>
+						<select
+							id="admin-filter-window"
+							className={SELECT_CLASS}
+							data-testid="admin-filter-window"
+							value={filters.window}
+							onChange={(event) => {
+								if (isWindowMinutes(event.target.value))
+									changeWindow(event.target.value);
+							}}
+						>
+							{USAGE_WINDOW_MINUTES.map((minutes) => (
+								<option key={minutes} value={minutes}>
+									Last {windowLabel(minutes)}
+								</option>
+							))}
+						</select>
+					</div>
 					{/* Centred on the controls' row, not on the labelled fields. */}
 					<div className="flex h-[var(--pk-control)] items-center gap-1">
 						<Checkbox
@@ -343,6 +390,7 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 					{/* Not a scroll container, so the header sticks against <main> (SPEC.md section 20.1). */}
 					{/* A focusable region, so the keyboard can scroll a narrow box to columns with no control in them (SPEC.md section 25.8). */}
 					<section
+						ref={tableBox}
 						className="pk-table-wrap pk-users-wrap min-w-0 flex-1 overflow-clip"
 						aria-labelledby="admin-accounts-caption"
 						// biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region must take focus to scroll by keyboard
@@ -406,9 +454,47 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 											home stay.
 										</Toggletip>
 									</SortHeader>
-									<th scope="col" data-testid="admin-network-heading">
-										Network
-									</th>
+									<SortHeader
+										column="cpu"
+										label={`CPU, ${filters.window} min`}
+										sort={sort}
+										onSort={sortBy}
+										first="descending"
+									>
+										<Toggletip label="CPU">
+											Percent of the workspace's CPU limit, averaged over the usage
+											window. A dash means the workspace is not running. Open the
+											account's panel to see all three windows.
+										</Toggletip>
+									</SortHeader>
+									<SortHeader
+										column="network"
+										label={`Network, ${filters.window} min`}
+										sort={sort}
+										onSort={sortBy}
+										first="descending"
+									>
+										<Toggletip label="Network">
+											Download and upload in Mbit/s, averaged over the usage window;
+											sorting adds the two. Open the account's panel to see all three
+											windows and the caps in force. Change the caps in Edit limits.
+										</Toggletip>
+									</SortHeader>
+									<SortHeader
+										column="storage"
+										label="Storage"
+										sort={sort}
+										onSort={sortBy}
+										first="descending"
+									>
+										<Toggletip label="Storage">
+											Disk blocks in the pool that the student's volumes use, with the
+											Docker share in brackets. It counts stopped workspaces too, and
+											space shared with the image and with recovery snapshots, so the
+											totals can add up to more than the pool really uses. It can differ
+											a little from the sizes Monitor shows.
+										</Toggletip>
+									</SortHeader>
 									<SortHeader
 										column="activity"
 										label="Activity"
@@ -434,6 +520,7 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 										user={user}
 										now={now}
 										currentUserId={currentUserId}
+										usageWindow={filters.window}
 										selected={user.id === selectedId}
 										checked={checked.has(user.id)}
 										onCheck={(on) => toggle(user.id, on)}
@@ -497,6 +584,7 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 			</div>
 			<TableAnnouncement text={announcement} testId="admin-sort-announce" />
 			<TableAnnouncement text={pageAnnouncement} testId="admin-page-announce" />
+			<TableAnnouncement text={windowAnnouncement} testId="admin-window-announce" />
 			<TableAnnouncement text={newRows} testId="admin-new-rows" />
 		</AdminSection>
 	);

@@ -6,8 +6,10 @@ import { AupSection } from "./settings/AupSection.js";
 import { IncidentSection } from "./settings/IncidentSection.js";
 import {
 	GuardSection,
+	NetworkGuardSection,
 	RetentionSection,
 	StopSection,
+	WorkspaceLimitsSection,
 } from "./settings/NumberSections.js";
 import { SectionIndex } from "./settings/SectionIndex.js";
 import { ToolsSection } from "./settings/ToolsSection.js";
@@ -15,7 +17,7 @@ import { UnsavedChanges } from "./settings/unsaved.js";
 
 /**
  * The platform-wide settings (SPEC.md section 20.1): when workspaces stop
- * (section 6.4), the resource guard (section 19.4), what students get in the
+ * (section 6.4), the resource guard, network guard and workspace limits (section 19.4), what students get in the
  * editor (sections 13.6 and 25.10), the acceptable-use statement (ADR 0032),
  * how long student data is kept (section 25.10), mail and alerts (ADR 0052),
  * and the incident controls (sections 5.3 and 24.11). Each section saves on
@@ -42,6 +44,8 @@ export function SettingsTab() {
 						<div className="grid min-w-0 gap-4" data-testid="settings-sections">
 							<StopSection />
 							<GuardSection />
+							<NetworkGuardSection />
+							<WorkspaceLimitsSection />
 							<ToolsSection />
 							<AupSection />
 							<RetentionSection />

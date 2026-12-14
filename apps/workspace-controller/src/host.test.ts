@@ -92,7 +92,7 @@ beforeEach(() => {
 						nictype: "bridged",
 						parent: "portikus-ws",
 						"limits.ingress": "200Mbit",
-						"limits.egress": "200Mbit",
+						"limits.egress": "10Mbit",
 					},
 				},
 			}),
@@ -168,6 +168,8 @@ test("the snapshot reads the host, pool, profile, image and instances", async ()
 		rates: async () => rates,
 		now: () => new Date("2026-09-22T12:00:00Z"),
 		thinPoolStatusPath: writeStatus("2026-09-22T11:59:30Z", 12.5),
+		volumesStatusPath: path.join(dir, "absent-volumes.json"),
+		shapingStatusPath: path.join(dir, "absent-shaping.json"),
 	});
 
 	expect(HostSnapshot.parse(snap)).toEqual(snap);
@@ -182,7 +184,14 @@ test("the snapshot reads the host, pool, profile, image and instances", async ()
 			totalBytes: 96439631872,
 			metadataPercent: 12.5,
 		},
-		profileLimits: { cpu: "2", memory: "4GB", processes: "2000", network: "200Mbit" },
+		// Upload is the profile eth0's egress, download its ingress.
+		profileLimits: {
+			cpu: "2",
+			memory: "4GB",
+			processes: "2000",
+			networkUp: "10Mbit",
+			networkDown: "200Mbit",
+		},
 		image: { fingerprint: FP, serial: "2026.09.9" },
 		instances: [
 			{ name: "ws-aaaaaaaaaaaa", imageFingerprint: FP, imageSerial: "2026.09.9" },
@@ -190,8 +199,54 @@ test("the snapshot reads the host, pool, profile, image and instances", async ()
 			{ name: "ws-bbbbbbbbbbbb", imageFingerprint: OLD_FP, imageSerial: null },
 		],
 		rates,
+		volumes: null,
+		shaping: null,
 	});
 	expect(requests.every((r) => r.method === "GET")).toBe(true);
+});
+
+test("the snapshot carries the volume figures and shaping classes from the host's files", async () => {
+	const volumesFile = path.join(dir, "thin-volumes.json");
+	fs.writeFileSync(
+		volumesFile,
+		JSON.stringify({
+			observedAt: "2026-09-22T11:59:30Z",
+			volumes: {
+				"containers_portikus_ws--aaaaaaaaaaaaaaaaaaaaaaaa": 1_000,
+				"custom_portikus_ws--aaaaaaaaaaaaaaaaaaaaaaaa--home": 2_000,
+			},
+		}),
+	);
+	const shaping = {
+		observedAt: "2026-09-22T11:59:40Z",
+		classes: {
+			tunnel: null,
+			workspaces: { rateMbit: 100, sentBytes: 5_000, drops: 1 },
+		},
+	};
+	const shapingFile = path.join(dir, "shaping.json");
+	fs.writeFileSync(shapingFile, JSON.stringify(shaping));
+	const snap = await readHostSnapshot(client(), {
+		pool: "workspace-data",
+		profile: "workspace",
+		imageAlias: "portikus",
+		loadAverage: load,
+		rates: async () => rates,
+		now: () => new Date("2026-09-22T12:00:00Z"),
+		thinPoolStatusPath: writeStatus("2026-09-22T11:59:30Z", 12.5),
+		volumesStatusPath: volumesFile,
+		shapingStatusPath: shapingFile,
+	});
+	expect(snap.volumes).toEqual({
+		"ws-aaaaaaaaaaaaaaaaaaaaaaaa": {
+			rootBytes: 1_000,
+			homeBytes: 2_000,
+			dockerBytes: 0,
+			recoveryBytes: 0,
+		},
+	});
+	expect(snap.shaping).toEqual(shaping);
+	expect(HostSnapshot.parse(snap)).toEqual(snap);
 });
 
 test("a missing image alias gives null image facts, not an error", async () => {
@@ -215,7 +270,8 @@ test("missing profile limits and resource figures fall back safely", async () =>
 		cpu: null,
 		memory: null,
 		processes: null,
-		network: null,
+		networkUp: null,
+		networkDown: null,
 	});
 	expect(snap.cpuCount).toBe(1);
 	expect(snap.memory).toEqual({ usedBytes: 0, totalBytes: 0 });
@@ -380,6 +436,15 @@ describe("thin-pool metadata", () => {
 	test("a file older than five minutes is ignored", async () => {
 		expect(
 			await readThinPoolMetadata(now, writeStatus("2026-09-22T11:54:59Z", 71.2)),
+		).toBeNull();
+	});
+
+	test("a file stamped over a minute ahead is ignored", async () => {
+		expect(
+			await readThinPoolMetadata(now, writeStatus("2026-09-22T12:01:00Z", 71.2)),
+		).toBe(71.2);
+		expect(
+			await readThinPoolMetadata(now, writeStatus("2026-09-22T12:01:01Z", 71.2)),
 		).toBeNull();
 	});
 

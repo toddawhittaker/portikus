@@ -18,7 +18,7 @@ import { type Kysely, sql, type UpdateObject } from "kysely";
 import type { ControllerClient } from "./controller-client.js";
 import { ControllerClientError } from "./controller-client.js";
 import { dockerStartConfig } from "./docker-start.js";
-import { dockerGiBOf, recoveryGiBOf } from "./quota-defaults.js";
+import { recoveryGiBOf, volumeSizesOf } from "./quota-defaults.js";
 import type { ReconcileConfig, SweepContext } from "./reconcile.js";
 import { MAX_START_RETRIES } from "./start-backoff.js";
 
@@ -131,49 +131,64 @@ export async function endOpenTerminals(
  * before it, so a restart after a throttle starts fresh. A held throttle
  * (SPEC.md §19.4) is kept, with its samples, and the next start passes its
  * allowance; otherwise the controller removes the allowance at the next start.
+ * A network throttle never holds and deletes no samples (ADR 0089).
  */
 export async function clearGuardAtStop(
 	db: Kysely<Database>,
 	id: string,
 ): Promise<void> {
-	const before = await db
-		.selectFrom("workspaces")
-		.select(["cpu_throttle", "memory_flag"])
-		.where("id", "=", id)
-		.executeTakeFirst();
-	const held = before?.cpu_throttle?.held !== undefined;
-	await db
-		.updateTable("workspaces")
-		.set({
-			...(held ? {} : { cpu_throttle: null }),
-			memory_flag: null,
-			idle_stop_at: null,
-		})
-		.where("id", "=", id)
-		.execute();
-	if (before?.cpu_throttle && !held) {
-		await db
-			.deleteFrom("workspace_usage_samples")
-			.where("workspace_id", "=", id)
-			.where("observed_at", "<=", new Date(before.cpu_throttle.at))
+	// The read is locked and each mark clears with its audit row, together (SPEC.md 24.11).
+	await db.transaction().execute(async (trx) => {
+		const before = await trx
+			.selectFrom("workspaces")
+			.select(["cpu_throttle", "memory_flag", "network_throttle"])
+			.where("id", "=", id)
+			.forUpdate()
+			.executeTakeFirst();
+		const held = before?.cpu_throttle?.held !== undefined;
+		await trx
+			.updateTable("workspaces")
+			.set({
+				...(held ? {} : { cpu_throttle: null }),
+				memory_flag: null,
+				network_throttle: null,
+				idle_stop_at: null,
+			})
+			.where("id", "=", id)
 			.execute();
-		await recordAudit(db, {
-			actor: "worker",
-			target: id,
-			action: "workspace.cpu_throttle_lifted",
-			result: "ok",
-			metadata: { reason: "stopped" },
-		});
-	}
-	if (before?.memory_flag) {
-		await recordAudit(db, {
-			actor: "worker",
-			target: id,
-			action: "workspace.memory_flag_cleared",
-			result: "ok",
-			metadata: { reason: "stopped" },
-		});
-	}
+		if (before?.network_throttle) {
+			await recordAudit(trx, {
+				actor: "worker",
+				target: id,
+				action: "workspace.network_throttle_lifted",
+				result: "ok",
+				metadata: { reason: "stopped" },
+			});
+		}
+		if (before?.cpu_throttle && !held) {
+			await trx
+				.deleteFrom("workspace_usage_samples")
+				.where("workspace_id", "=", id)
+				.where("observed_at", "<=", new Date(before.cpu_throttle.at))
+				.execute();
+			await recordAudit(trx, {
+				actor: "worker",
+				target: id,
+				action: "workspace.cpu_throttle_lifted",
+				result: "ok",
+				metadata: { reason: "stopped" },
+			});
+		}
+		if (before?.memory_flag) {
+			await recordAudit(trx, {
+				actor: "worker",
+				target: id,
+				action: "workspace.memory_flag_cleared",
+				result: "ok",
+				metadata: { reason: "stopped" },
+			});
+		}
+	});
 }
 
 /** A held throttle's allowance, so a start never runs at full speed (SPEC.md §19.4). */
@@ -245,8 +260,7 @@ export async function createWorkspace(
 	// larger existing volume and reports it back (SPEC.md §20.1).
 	const request = {
 		name: ws.incus_instance_name,
-		homeGiB: ws.quota_config?.homeGiB ?? config.WORKSPACE_HOME_SIZE_GIB,
-		dockerGiB: dockerGiBOf(ws.quota_config, config),
+		...(await volumeSizesOf(db, ws.quota_config)),
 		recoveryGiB: recoveryGiBOf(ws.quota_config, config),
 	};
 	for (let attempt = 0; ; attempt++) {
@@ -435,7 +449,7 @@ export async function startInstance(
 			hostname: ws.label,
 			previewHostSuffix: config.PREVIEW_SUFFIX,
 			timezone: await ownerTimezone(db, ws.id),
-			dockerGiB: dockerGiBOf(ws.quota_config, config),
+			dockerGiB: (await volumeSizesOf(db, ws.quota_config)).dockerGiB,
 			recoveryGiB: recoveryGiBOf(ws.quota_config, config),
 			cpuAllowance: await heldAllowance(db, ws.id),
 			docker: await dockerStartConfig(db),

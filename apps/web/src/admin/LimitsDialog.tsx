@@ -1,13 +1,12 @@
-import {
-	countIncusCpus,
-	type HealthReport,
-	incusMbit,
-	type UpdateLimitsRequest,
-	type WorkspaceLimits,
+import type {
+	PlatformSettings,
+	UpdateLimitsRequest,
+	WorkspaceLimits,
 } from "@portikus/contracts";
 import { Button, Dialog, DialogRoot } from "@portikus/ui";
 import { useState } from "react";
 import { DraftFields } from "./DraftFields.js";
+import { hostLimitRefused, hostUnknownRefused } from "./hostRefusal.js";
 
 /** The terminals unit's own TasksMax, which a higher process limit does not raise (SPEC.md section 19.3). */
 const TERMINALS_TASKS_MAX = 1700;
@@ -39,51 +38,51 @@ const LIMIT_FIELDS: {
 		hint: `Above ${TERMINALS_TASKS_MAX.toLocaleString("en-US")}, terminals keep their own limit of ${TERMINALS_TASKS_MAX.toLocaleString("en-US")}.`,
 	},
 	{
-		key: "networkMbit",
-		label: "Network",
+		key: "networkUpMbit",
+		label: "Upload",
 		unit: "Mbit/s",
 		min: 1,
 		max: 10000,
-		hint: "Up to this much each way. Cached Docker pulls count too.",
+		hint: "Previews the student shares count too.",
+	},
+	{
+		key: "networkDownMbit",
+		label: "Download",
+		unit: "Mbit/s",
+		min: 1,
+		max: 10000,
+		hint: "Cached Docker pulls count too.",
 	},
 ];
 
 export type LimitDrafts = Record<LimitKey, string>;
 
-/** The shared profile's limits in the dialog's units; null where unset or unreadable. */
+/** The site's limits in the dialog's units; null where unset or unreadable. */
 export type SiteLimits = Record<LimitKey, number | null>;
 
-const BYTES_PER_UNIT: Record<string, number> = {
-	"": 1,
-	B: 1,
-	kB: 1e3,
-	KB: 1e3,
-	KiB: 1024,
-	MB: 1e6,
-	MiB: 1024 ** 2,
-	GB: 1e9,
-	GiB: 1024 ** 3,
-	TB: 1e12,
-	TiB: 1024 ** 4,
-};
-
-/** Incus's `limits.memory` ("4GB", "4096MiB") in MiB; null for a percentage or nonsense. */
-export function incusMemoryMiB(value: string | null): number | null {
-	const match = /^(\d+(?:\.\d+)?)\s*([A-Za-z]*)$/.exec(value?.trim() ?? "");
-	const unit = match ? BYTES_PER_UNIT[match[2] ?? ""] : undefined;
-	if (!match || unit === undefined) return null;
-	return Math.round((Number(match[1]) * unit) / 1024 ** 2);
-}
-
-/** The site values a blank field falls back to, from the Health report's host sample. */
-export function siteLimits(host: HealthReport["host"] | undefined): SiteLimits | null {
-	if (!host) return null;
-	const { cpu, memory, processes, network } = host.profileLimits;
+/**
+ * The site values a blank field falls back to, from the Workspace limits on
+ * the Settings tab (SPEC.md section 19.4); null until the settings load.
+ */
+export function siteLimits(
+	settings:
+		| Pick<
+				PlatformSettings,
+				| "workspaceCpu"
+				| "workspaceMemoryMiB"
+				| "workspaceProcesses"
+				| "workspaceNetworkUpMbit"
+				| "workspaceNetworkDownMbit"
+		  >
+		| undefined,
+): SiteLimits | null {
+	if (!settings) return null;
 	return {
-		cpu: countIncusCpus(cpu),
-		memoryMiB: incusMemoryMiB(memory),
-		processes: processes && /^\d+$/.test(processes.trim()) ? Number(processes) : null,
-		networkMbit: incusMbit(network),
+		cpu: settings.workspaceCpu,
+		memoryMiB: settings.workspaceMemoryMiB,
+		processes: settings.workspaceProcesses,
+		networkUpMbit: settings.workspaceNetworkUpMbit,
+		networkDownMbit: settings.workspaceNetworkDownMbit,
 	};
 }
 
@@ -99,24 +98,27 @@ export function memoryText(mib: number): string {
 	return mib < 1024 ? `${count(mib)} MiB` : `${count(mib)} MiB (${gibText(mib)})`;
 }
 
-/** One limit as a phrase: "2 CPUs", "4 GiB memory", "2,000 processes", "200 Mbit/s network". */
+/** One limit as a phrase: "2 CPUs", "4 GiB memory", "2,000 processes", "10 Mbit/s upload". */
 export function limitPhrase(key: LimitKey, value: number): string {
 	if (key === "cpu") return `${count(value)} ${value === 1 ? "CPU" : "CPUs"}`;
 	if (key === "memoryMiB") return `${gibText(value)} memory`;
-	if (key === "networkMbit") return `${count(value)} Mbit/s network`;
+	if (key === "networkUpMbit") return `${count(value)} Mbit/s upload`;
+	if (key === "networkDownMbit") return `${count(value)} Mbit/s download`;
 	return `${count(value)} processes`;
 }
 
 function siteHint(key: LimitKey, site: SiteLimits | null): string | null {
 	const value = site?.[key] ?? null;
 	if (value === null) return null;
-	if (key === "networkMbit") return `Site value: ${count(value)} Mbit/s.`;
+	if (key === "networkUpMbit" || key === "networkDownMbit") {
+		return `Site value: ${count(value)} Mbit/s.`;
+	}
 	return `Site value: ${key === "memoryMiB" ? memoryText(value) : count(value)}.`;
 }
 
 /**
  * The request body for the drafts, or the errors by field. A blank field
- * sends null, so the workspace uses the platform value from the profile.
+ * sends null, so the workspace uses the site's value.
  */
 export function limitsRequest(
 	drafts: LimitDrafts,
@@ -141,14 +143,37 @@ export function limitsRequest(
 	return { body };
 }
 
-/** The drafts a dialog opens with: each limit, blank where the profile applies. */
+/** The drafts a dialog opens with: each limit, blank where the site's value applies. */
 export function limitDrafts(config: WorkspaceLimits | null): LimitDrafts {
 	return {
 		cpu: config?.cpu === undefined ? "" : String(config.cpu),
 		memoryMiB: config?.memoryMiB === undefined ? "" : String(config.memoryMiB),
 		processes: config?.processes === undefined ? "" : String(config.processes),
-		networkMbit: config?.networkMbit === undefined ? "" : String(config.networkMbit),
+		networkUpMbit:
+			config?.networkUpMbit === undefined ? "" : String(config.networkUpMbit),
+		networkDownMbit:
+			config?.networkDownMbit === undefined ? "" : String(config.networkDownMbit),
 	};
+}
+
+/**
+ * The box a server refusal is about: the limit the host refused, or for a
+ * refusal while the host's size is unknown, the first of CPUs and Memory the
+ * person has changed from what the dialog opened with.
+ */
+function refusedField(
+	message: string,
+	current: WorkspaceLimits | null,
+	drafts: LimitDrafts,
+): LimitKey | null {
+	const limit = hostLimitRefused(message);
+	if (limit !== null) return limit;
+	if (!hostUnknownRefused(message)) return null;
+	const opened = limitDrafts(current);
+	return (
+		(["cpu", "memoryMiB"] as const).find((key) => drafts[key].trim() !== opened[key]) ??
+		null
+	);
 }
 
 /** Set one workspace's CPU, memory, process and network limits (SPEC.md sections 19.4, 20.1). */
@@ -174,8 +199,31 @@ export function LimitsDialog({
 }) {
 	const [drafts, setDrafts] = useState<LimitDrafts>(() => limitDrafts(current));
 	const [errors, setErrors] = useState<Partial<Record<LimitKey, string>>>({});
+	// The refusal an edit to its own box has answered, so a corrected box stops showing it.
+	const [answered, setAnswered] = useState<string | null>(null);
+	// The box a refusal belongs to is fixed when it arrives, so later edits to other
+	// boxes, or putting this one back, neither clear it nor move it to the footer.
+	const [attached, setAttached] = useState<{
+		message: string;
+		key: LimitKey | null;
+	} | null>(null);
+	if (serverError !== (attached?.message ?? null)) {
+		// A new error is a new refusal, whatever an edit answered before it.
+		setAnswered(null);
+		setAttached(
+			serverError === null
+				? null
+				: { message: serverError, key: refusedField(serverError, current, drafts) },
+		);
+	}
+	const refused = attached?.message === serverError ? (attached?.key ?? null) : null;
+	const refusal: Partial<Record<LimitKey, string>> =
+		serverError !== null && refused !== null && serverError !== answered
+			? { [refused]: serverError }
+			: {};
 
 	function save() {
+		setAnswered(null);
 		const result = limitsRequest(drafts);
 		if ("errors" in result) {
 			setErrors(result.errors);
@@ -190,7 +238,7 @@ export function LimitsDialog({
 			<Dialog
 				testId="limits-dialog"
 				title={`Limits for ${ownerName}'s workspace`}
-				description="The most CPU, memory, processes and network this workspace may use. Leave a field blank to use the site value."
+				description="The most CPU, memory, processes, upload and download this workspace may use. Leave a field blank to use the site value."
 				footer={
 					<>
 						<Button onClick={() => onOpenChange(false)}>Cancel</Button>
@@ -209,8 +257,14 @@ export function LimitsDialog({
 					idPrefix="limits"
 					fields={LIMIT_FIELDS}
 					drafts={drafts}
-					setDrafts={setDrafts}
-					errors={errors}
+					setDrafts={(update) => {
+						const next = typeof update === "function" ? update(drafts) : update;
+						setDrafts(next);
+						if (refused !== null && next[refused] !== drafts[refused]) {
+							setAnswered(serverError);
+						}
+					}}
+					errors={{ ...errors, ...refusal }}
 					hint={(key) =>
 						[siteHint(key, site), LIMIT_FIELDS.find((f) => f.key === key)?.hint]
 							.filter(Boolean)
@@ -219,7 +273,7 @@ export function LimitsDialog({
 					// Only the input is narrow; the label and hint use the dialog's width.
 					fieldClassName="[&_input]:w-40"
 					layoutClassName="flex flex-col gap-4"
-					serverError={serverError}
+					serverError={refused === null ? serverError : null}
 				/>
 			</Dialog>
 		</DialogRoot>

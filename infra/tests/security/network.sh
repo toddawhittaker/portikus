@@ -405,28 +405,67 @@ else
   # The flow must be one the firewall forwards, or it is never set up either:
   # 198.18.0.0/15 (RFC 2544) goes into a dummy link for the flood, so the
   # packets are forwarded yet never leave the VM.
-  # One UDP flow, 50,000 packets as fast as Python sends them.
+  #
+  # Two limits stand in the flood's way, in this order: Incus' upload cap on
+  # the workspace's port (10 Mbit/s by default, ADR 0034), which drops what is
+  # over it before nftables sees it, then this table's per-address packet
+  # meter, which drops what is over its rate and burst and counts and logs it.
+  # So the meter's own count depends on how much the cap lets through, and is
+  # no measure of the flood.  What must hold is that the flood does not leave
+  # the VM at full rate: the dummy link receives no more than the meter lets
+  # through in the time the flood ran (its burst plus its rate for that time),
+  # whichever of the two limits did the dropping.  A flood that neither limit
+  # held would put every packet it sent on the link, far above that figure, so
+  # this fails then.  It runs four seconds, as fast as one UDP socket sends,
+  # long enough that what the cap lets through (at 10 Mbit/s, tens of
+  # thousands of tiny packets a second) is well over the meter's rate, so the
+  # meter must count and log.
+  net_packet_limit=$(printf '%s\n' "$net_limits_table" \
+    | grep -o 'update @packet_rate { ip saddr limit rate over [0-9]*/second burst [0-9]* packets' | head -n 1)
+  net_packet_rate=$(printf '%s\n' "$net_packet_limit" | sed -n 's|.* over \([0-9]*\)/second.*|\1|p')
+  net_packet_burst=$(printf '%s\n' "$net_packet_limit" | sed -n 's|.* burst \([0-9]*\) packets|\1|p')
   net_packet_before=$(net_meter packet_over)
   net_packet_after=$net_packet_before
+  net_flood_out=""
+  net_flood_arrived=""
   if sec_ssh "sudo ip link del ${SEC_SINK_LINK} 2>/dev/null; sudo ip link add ${SEC_SINK_LINK} type dummy \
       && sudo ip link set ${SEC_SINK_LINK} up && sudo ip route add 198.18.0.0/15 dev ${SEC_SINK_LINK} \
       && ip -4 route get 198.18.0.9 | grep -q 'dev ${SEC_SINK_LINK}'"; then
-    sec_exec a student "python3 -c '
-import socket
+    net_flood_out=$(sec_exec a student "python3 -c '
+import socket, time
 u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-for _ in range(50000):
-    u.sendto(b\"x\", (\"198.18.0.9\", 9))
-'" >/dev/null 2>&1
+sent = 0
+start = time.monotonic()
+while time.monotonic() - start < 4:
+    for _ in range(1000):
+        try:
+            u.sendto(b\"x\", (\"198.18.0.9\", 9))
+            sent += 1
+        except OSError:
+            pass
+print(sent, int(time.monotonic() - start))
+'" 2>/dev/null | tail -n 1)
+    net_flood_arrived=$(sec_ssh "cat /sys/class/net/${SEC_SINK_LINK}/statistics/tx_packets" 2>/dev/null)
     net_packet_after=$(net_meter packet_over)
   else
     echo "The flood's dummy link could not be set up, so the flood is not sent."
   fi
   sec_ssh "sudo ip link del ${SEC_SINK_LINK} 2>/dev/null; true"
-  if [ $((net_packet_after - net_packet_before)) -ge 10000 ]; then
-    ok "a flood of 50,000 UDP packets from a is cut at the per-workspace limit (meter ${net_packet_before} to ${net_packet_after})"
+  net_flood_sent=${net_flood_out%% *}
+  net_flood_secs=${net_flood_out##* }
+  # The seconds are truncated, so one is added; 200 packets cover the link's own IPv6 chatter.
+  net_flood_allowed=$((net_packet_burst + net_packet_rate * (net_flood_secs + 1) + 200))
+  net_flood_note="${net_flood_sent:-?} sent in ${net_flood_secs:-?} s, ${net_flood_arrived:-?} reached the link, at most ${net_flood_allowed:-?} allowed; meter ${net_packet_before} to ${net_packet_after}"
+  if [[ "${net_flood_sent:-}" =~ ^[0-9]+$ && "${net_flood_secs:-}" =~ ^[0-9]+$ && "${net_flood_arrived:-}" =~ ^[0-9]+$ \
+      && "${net_packet_rate:-}" =~ ^[0-9]+$ && "${net_packet_burst:-}" =~ ^[0-9]+$ ]] \
+    && [ "$net_flood_sent" -gt "$net_flood_allowed" ] && [ "$net_flood_arrived" -le "$net_flood_allowed" ]; then
+    ok "a UDP flood from a does not leave the VM faster than the per-workspace packet limit (${net_flood_note})"
   else
-    bad "a flood of 50,000 UDP packets from a is cut at the per-workspace limit (meter ${net_packet_before} to ${net_packet_after})"
+    bad "a UDP flood from a does not leave the VM faster than the per-workspace packet limit (${net_flood_note})"
   fi
+  # This log check is what proves the flood reached the meter: the meter's own
+  # count is no longer asserted (Incus' upload cap may drop packets first), so
+  # without this line a flood that never got that far would still pass. Keep it.
   check "the packet limit logs the workspace's address" test "$(net_logged portikus-ws-packet-limit)" -ge 1
 
   # New connections: 600 at once to distinct ports, three times the burst.

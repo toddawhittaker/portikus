@@ -29,6 +29,7 @@ import {
 	useRevokeInvitation,
 } from "../queries.js";
 import type { AccountFilters } from "./filters.js";
+import { Dash } from "./UsageCells.js";
 
 /** Invitations in the Users view: the only way an SSO account is made (SPEC.md section 24.13). */
 
@@ -322,32 +323,40 @@ function InvitationRow({ invitation }: { invitation: Invitation }) {
 			<td className="py-2">
 				<span className="pk-muted">No workspace</span>
 			</td>
-			<td className="py-2 text-sm text-ink-muted">—</td>
+			{/* CPU, Network and Storage: nothing to measure before the first sign-in. */}
+			{[0, 1, 2].map((n) => (
+				<td key={n} className="py-2 text-sm text-ink-muted">
+					<Dash meaning="Not signed in yet" />
+				</td>
+			))}
 			<td className="py-2 whitespace-normal">Not signed in yet</td>
 			<td className="pk-cell-actions py-2">
-				{accountEmail ? (
+				{/* Stacked, so Resend does not widen the column and push Revoke out of the table. */}
+				<div className="flex flex-col items-end">
+					{accountEmail ? (
+						<Button
+							size="sm"
+							variant="quiet"
+							className="pk-row-action"
+							aria-label={`Resend the invitation email to ${name}`}
+							data-testid="invitation-resend"
+							loading={resend.isPending}
+							onClick={() => void runResend()}
+						>
+							Resend
+						</Button>
+					) : null}
 					<Button
 						size="sm"
 						variant="quiet"
 						className="pk-row-action"
-						aria-label={`Resend the invitation email to ${name}`}
-						data-testid="invitation-resend"
-						loading={resend.isPending}
-						onClick={() => void runResend()}
+						aria-label={`Revoke the invitation for ${name}`}
+						data-testid="invitation-revoke"
+						onClick={() => change(true)}
 					>
-						Resend
+						Revoke…
 					</Button>
-				) : null}
-				<Button
-					size="sm"
-					variant="quiet"
-					className="pk-row-action"
-					aria-label={`Revoke the invitation for ${name}`}
-					data-testid="invitation-revoke"
-					onClick={() => change(true)}
-				>
-					Revoke…
-				</Button>
+				</div>
 				<ConfirmDialogRoot open={open} onOpenChange={change}>
 					<ConfirmDialog
 						id={`invitation-revoke-${invitation.id}`}

@@ -35,6 +35,9 @@ storage            portikus_storage                     setting
 storage_confirm    portikus_storage_confirm             setting
 storage_size       portikus_storage_size                setting
 registry_cache_gib portikus_registry_cache_gib          setting
+workspace_upload_budget portikus_shaping_workspace_upload_mbit setting
+tunnel_upload_rate portikus_shaping_tunnel_mbit         setting
+backup_keep        portikus_backup_keep                 setting
 cloudflare_api_token portikus_cloudflare_api_token      secret
 cloudflare_preview_api_token portikus_cloudflare_preview_api_token secret
 client_secret      portikus_dex_upstream_client_secret  secret

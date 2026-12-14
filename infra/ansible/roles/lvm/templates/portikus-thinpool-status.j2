@@ -1,15 +1,64 @@
 #!/bin/sh
 # Managed by Ansible (lvm role).  Writes the thin pool's data and metadata
-# use for the controller, which runs unprivileged and cannot run lvs itself.
+# use, and each thin volume's mapped bytes, for the controller, which runs
+# unprivileged and cannot run lvs or thin_ls itself (ADR 0034).
 set -eu
 out=/run/portikus-thinpool.json
 use=$(LC_ALL=C lvs --noheadings --nosuffix --separator , \
   -o data_percent,metadata_percent {{ lvm_vg_name }}/{{ lvm_thinpool_name }} | tr -d ' ')
 tmp=$(mktemp /run/portikus-thinpool.json.XXXXXX)
 trap 'rm -f "$tmp"' EXIT
+# dash runs no EXIT trap when a signal kills it, so exit on one.
+trap 'exit 143' INT TERM
 # --argjson only refuses text that is not JSON; the controller checks for numbers.
 jq -n --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --argjson data "${use%%,*}" --argjson meta "${use#*,}" \
   '{observedAt: $at, dataPercent: $data, metadataPercent: $meta}' >"$tmp"
 chmod 0644 "$tmp"
 mv "$tmp" "$out"
+
+# Each thin volume's mapped bytes, the blocks it holds in the pool, read from
+# a metadata snapshot so the live pool is never read while it changes and no
+# volume is activated.  This runs in its own subshell after the pool file is
+# written: a failure here leaves that file current and only this one stale.
+# set +e out here so a failure in the subshell does not stop this script,
+# while set -e still applies inside it.
+set +e
+(
+  set -eu
+  pool={{ (lvm_vg_name | replace('-', '--')) ~ '-' ~ (lvm_thinpool_name | replace('-', '--')) }}
+  # The thin-pool target sits in a -tpool layer only while the pool holds
+  # thin volumes; a pool with none, as on a fresh install, is the target itself.
+  tpool="${pool}-tpool"
+  dmsetup info "$tpool" >/dev/null 2>&1 || tpool="$pool"
+  vout=/run/portikus-thin-volumes.json
+  vtmp=$(mktemp /run/portikus-thin-volumes.json.XXXXXX)
+  # The traps release our metadata snapshot, also when the unit's start
+  # timeout sends SIGTERM; releasing one not held does nothing.
+  trap 'dmsetup message "$tpool" 0 release_metadata_snap 2>/dev/null || true; rm -f "$vtmp"' EXIT
+  trap 'exit 143' INT TERM
+  # Names first, so the snapshot is held only while thin_ls reads it.
+  names=$(LC_ALL=C lvs --noheadings -o lv_name,thin_id \
+    --select 'pool_lv={{ lvm_thinpool_name }}' {{ lvm_vg_name }})
+  # Only one metadata snapshot can exist, and one a killed run left would
+  # make the reserve fail forever, so it is released first.
+  dmsetup message "$tpool" 0 release_metadata_snap 2>/dev/null || true
+  dmsetup message "$tpool" 0 reserve_metadata_snap
+  mapped=$(thin_ls --metadata-snap --no-headers -o DEV,MAPPED_BYTES "/dev/mapper/${pool}_tmeta")
+  # Both listings are "<key> <number>" lines; a thin id with no LV (one being
+  # created or removed) and an LV with no mapping are left out.
+  jq -n --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg mapped "$mapped" --arg names "$names" '
+    def pairs: split("\n") | map(split(" ") | map(select(. != "")) | select(length == 2));
+    ($mapped | pairs | map({key: .[0], value: (.[1] | tonumber)}) | from_entries) as $byId
+    | {observedAt: $at,
+       volumes: ($names | pairs | map(select($byId[.[1]] != null) | {key: .[0], value: $byId[.[1]]})
+                 | from_entries)}' >"$vtmp"
+  chmod 0644 "$vtmp"
+  mv "$vtmp" "$vout"
+)
+volumes=$?
+set -e
+if [ "$volumes" -ne 0 ]; then
+  echo "portikus-thinpool-status: thin volume use not written (exit ${volumes}); pool use was written" >&2
+  exit "$volumes"
+fi

@@ -136,6 +136,7 @@ test("the panel shows its actions at once, keeps its sections in order, and stay
 		"About Disconnect grace",
 		`Edit disconnect grace for ${name}`,
 		"About CPU throttle",
+		"About Network throttle",
 		"About High memory",
 		"About Last input",
 		`Guard settings for ${name}'s workspace`,

@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ApiError } from "../../api/request.js";
 import { json, renderApp, stubFetch, USER } from "../../test-utils.js";
+import { LIMIT_SETTINGS } from "../test-limit-settings.js";
 import { isUsersList, usersBody } from "../users/test-rows.js";
 import { emptyText } from "./filters.js";
 import { linesText, partialText, refreshNote, shownColumns } from "./LogResults.js";
@@ -72,7 +73,10 @@ const ALICE_ROW = {
 		pendingOperation: null,
 		cpuThrottle: null,
 		memoryFlag: null,
-		networkMbit: 200,
+		networkThrottle: null,
+		networkUpMbit: 10,
+		networkDownMbit: 200,
+		usage: null,
 	},
 	dexLocal: false,
 	upstream: null,
@@ -100,6 +104,7 @@ const SETTINGS = {
 	acceptableUseVersion: 1,
 	studentRetentionMonths: 24,
 	retentionUnwarnedCount: 0,
+	...LIMIT_SETTINGS,
 	updatedAt: null,
 };
 

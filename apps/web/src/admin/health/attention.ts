@@ -4,6 +4,8 @@ import {
 	poolFillPercent,
 } from "@portikus/contracts";
 import { WARN_AT } from "../../monitor/format.js";
+import { directionWindow, throttledSince } from "../../monitor/networkThrottle.js";
+import { mbitText } from "../users/usageText.js";
 
 export function usedPercent(used: number, total: number): number {
 	return total > 0 ? Math.round((used / total) * 100) : 0;
@@ -91,7 +93,33 @@ export function healthProblems(report: HealthReport): HealthProblem[] {
 	return problems;
 }
 
-/** One row per throttle or memory flag, a workspace with both getting two. */
+/**
+ * "Network upload 7.2, download 0.4 Mbit/s over 15 minutes": the averages that
+ * tripped, each direction slowed. Directions judged over different windows say
+ * each its own: "Network upload 7.2 Mbit/s over 15 minutes, download 0.4 Mbit/s over 5 minutes".
+ */
+function networkAverage(
+	throttle: NonNullable<HealthReport["guard"][number]["networkThrottle"]>,
+) {
+	const directions = [
+		throttle.up ? { name: "upload", direction: throttle.up } : null,
+		throttle.down ? { name: "download", direction: throttle.down } : null,
+	].filter((item) => item !== null);
+	const windows = directions.map((item) => directionWindow(throttle, item.direction));
+	if (new Set(windows).size > 1) {
+		const parts = directions.map(
+			(item, index) =>
+				`${item.name} ${mbitText(item.direction.averageMbit)} Mbit/s over ${windows[index]} minutes`,
+		);
+		return `Network ${parts.join(", ")}`;
+	}
+	const text = directions
+		.map((item) => `${item.name} ${mbitText(item.direction.averageMbit)}`)
+		.join(", ");
+	return `Network ${text} Mbit/s over ${windows[0] ?? throttle.windowMinutes} minutes`;
+}
+
+/** One row per throttle, network slowdown or memory flag, a workspace with several getting one each. */
 export function guardRows(guard: HealthReport["guard"]) {
 	return guard.flatMap((entry) => [
 		...(entry.cpuThrottle
@@ -104,6 +132,19 @@ export function guardRows(guard: HealthReport["guard"]) {
 						held: entry.cpuThrottle.held !== undefined,
 						at: entry.cpuThrottle.at,
 						average: `CPU ${Math.round(entry.cpuThrottle.averagePercent)}% over ${entry.cpuThrottle.windowMinutes} minutes`,
+					},
+				]
+			: []),
+		...(entry.networkThrottle
+			? [
+					{
+						key: `${entry.workspaceId}-network`,
+						workspaceId: entry.workspaceId,
+						owner: entry.owner,
+						which: "Slowed (network)",
+						held: false,
+						at: throttledSince(entry.networkThrottle),
+						average: networkAverage(entry.networkThrottle),
 					},
 				]
 			: []),

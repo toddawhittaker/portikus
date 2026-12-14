@@ -658,12 +658,13 @@ describe("the start refuses a workspace whose isolation drifted", () => {
 			cpu: null,
 			memoryMiB: null,
 			processes: null,
-			networkMbit: 20,
+			networkUpMbit: 10,
+			networkDownMbit: 20,
 		});
 		expect(inst.devices.eth0).toEqual({
 			...PROFILE_DEVICES.eth0,
 			"limits.ingress": "20Mbit",
-			"limits.egress": "20Mbit",
+			"limits.egress": "10Mbit",
 		});
 		await expect(ws.start("ws-test", START)).resolves.toEqual({ ipv4: "127.0.0.1" });
 	});

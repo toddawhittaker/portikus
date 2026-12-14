@@ -351,6 +351,44 @@ Description: Size of the Docker image cache, in GiB:
  20. A different size later empties the cache. If the disk has too little
  room when setup runs, setup makes the cache smaller, or turns it off.
 
+Template: portikus/workspace_upload_budget
+Type: string
+Default:
+Description: Upload budget all workspaces share, in Mbit/s:
+ What students' workspaces upload, through the workspace proxy too, can
+ fill this server's uplink and slow the site for everyone. A budget keeps
+ their uploads together under this rate and shares it fairly between
+ workspaces. Each workspace also has its own upload cap, set on the admin
+ page.
+ .
+ Give a whole number of Mbit/s from 1 to 10000, a little below the
+ uplink's upload speed, or leave it blank for no budget. Below 5 Mbit/s,
+ git pushes and the coding agents become slow.
+
+Template: portikus/tunnel_upload_rate
+Type: string
+Default:
+Description: Upload rate for the tunnel, in Mbit/s:
+ Everything visitors receive leaves this server through the tunnel's
+ connector. A rate a little below the link's real upload speed keeps the
+ queue on this server, where short replies such as terminal keystrokes go
+ ahead of large downloads, instead of in a slower device's buffer.
+ .
+ Give a whole number of Mbit/s from 1 to 10000, or leave it blank to send
+ at full speed. Below 5 Mbit/s the site itself becomes slow.
+
+Template: portikus/backup_keep
+Type: string
+Default: 14
+Description: Number of backup sets to keep:
+ This server backs itself up every night. The nightly run keeps this many
+ of the newest complete sets and removes older ones. It never removes a
+ set younger than 14 days, nor any of the newest 3 complete sets, and when
+ the backup folder runs short of space it removes older sets first.
+ .
+ Give a whole number from 1 to 999, such as 14 for about two weeks or 30
+ for about a month. The Backups tab on the admin page shows it.
+
 Template: portikus/summary
 Type: boolean
 Default: true

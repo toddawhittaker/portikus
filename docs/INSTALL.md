@@ -650,6 +650,74 @@ shows popular pulled images to move into the seed. Existing workspaces take
 a new seed only when the student uses Reset Docker. The net disk cost of
 the cache is its one capped file.
 
+## Traffic shaping
+
+Each workspace already has its own upload and download cap, set on the
+admin page (docs/ADMIN-GUIDE.md, "Workspace limits"). Those caps do not
+bound what all workspaces send together. A few students uploading at once
+can fill a slow uplink, such as the 30 Mbit/s line at the Kitestring lab,
+and then every student's terminal, which reaches them through the same
+line, stalls. Traffic shaping puts a budget on the uplink itself. Both
+settings are off by default, and with both blank the server's network is
+left exactly as it was.
+
+Two answers turn it on. Both are asked at debconf's medium priority, so a
+plain `apt install portikus` does not show them: run
+`sudo dpkg-reconfigure portikus`, or set them in a preseed file (see
+"Unattended installs"). Each is a whole number of Mbit/s from 1 to 10000, or
+blank for off. Setup warns below 5, where git pushes, the coding agents and the
+site itself become slow.
+
+| Question | Setting in `portikus.yaml` | Preseed key | Asked |
+|---|---|---|---|
+| Upload budget all workspaces share, in Mbit/s | `portikus_shaping_workspace_upload_mbit` | `portikus/workspace_upload_budget` | always |
+| Upload rate for the tunnel, in Mbit/s | `portikus_shaping_tunnel_mbit` | `portikus/tunnel_upload_rate` | only behind a tunnel |
+
+The **upload budget** is what every workspace's uploads may use together,
+including the workspaces' traffic through the workspace proxy. It is
+shared fairly between workspaces, counted per workspace even though all
+their traffic leaves under the server's address, so one student cannot
+take the whole budget. The **tunnel rate** is what everything visitors
+receive may use when the site sits behind a tunnel (see "Behind a
+Cloudflare Tunnel"): terminal output, pages, previews and downloads. A
+rate a little below the line's real speed keeps the queue on this server,
+where a short reply such as a keystroke goes ahead of a large download,
+instead of in the modem's buffer, where it waits behind it.
+
+**Choosing values.** Start from the real upload speed of the line, which
+you can measure from the server with a speed-test tool. The two limits
+are separate and do not lend each other room: a class never uses what the
+other leaves idle, and traffic outside both (package updates, the Docker
+pull cache, certificate renewal) is not limited. So choose values that
+together stay under the line, with a little left over. For example, on a
+30 Mbit/s uplink behind a tunnel, a tunnel rate of 22 and an upload budget
+of 6 leave 2 Mbit/s for everything else. The example is arithmetic, not a
+measurement; check the Health tab under load and adjust. Without a tunnel
+only the budget is asked, and it must leave room for the site's own
+traffic, which is not shaped, so choose a value well under the line.
+
+**When the uplink changes**, set both answers again. Portikus does not
+measure the line, so a budget chosen for 30 Mbit/s keeps limiting after the
+line is upgraded, and one chosen for a faster line stops protecting after a
+move to a slower one. Change them with `sudo dpkg-reconfigure portikus`, or
+edit `portikus.yaml` and run `sudo portikus setup` (see "Changing your
+answers"). The shaping survives a reboot.
+
+**Seeing it work.** The Health tab's Platform card shows "Workspace uploads:
+X of Y Mbit/s" and "Tunnel: X of Y Mbit/s", the last minute's use against
+each limit. A dash for X means the last two readings could not be compared,
+and "off" means that limit is blank. A workspace upload figure at its
+budget means uploads are being slowed to fit.
+
+**What is and is not counted.** The budget counts traffic forwarded from the
+workspace network and the workspace proxy's own traffic. Preview traffic is
+not part of it: a student's preview is served by the site's web server
+(Caddy), not forwarded from the workspace, so it goes out in the tunnel's
+class or with everything else, outside the workspace upload budget. Each
+workspace is still held to its own upload cap while it serves a preview, as the
+cap applies at the workspace's network connection. Docker pull cache
+traffic is not shaped either.
+
 ## Encrypting the server's storage
 
 Portikus does not encrypt its live storage itself. Placing it on encrypted
@@ -721,6 +789,72 @@ recovery points, each file encrypted with age, a small file-encryption
 tool (docs/adr/0044-backups-on-the-server.md). The newest 14 complete sets
 are kept, and the nightly clean-up never removes a set less than 14 days
 old.
+
+**How many sets are kept.** The number is the `backup_keep` answer, from 1
+to 999 with 14 as the default, saved in `portikus.yaml` as
+`portikus_backup_keep` so it survives upgrades. It is asked at debconf's
+medium priority: change it with `sudo dpkg-reconfigure portikus`, or edit
+`portikus.yaml` and run `sudo portikus setup`. Setup writes it to
+`/etc/portikus/backup.env`, which both backup services read. It is not a
+setting on the admin page, because it drives a script that runs as root; the
+Backups tab shows it, read-only, as **Sets kept**. 14 suits about two weeks
+and 30 about a month. Whatever the number, the clean-up never removes a set
+younger than 14 days, nor one of the newest 3 complete sets.
+
+**When the folder runs short of space.** A nightly run that finds the backup
+folder too full, at the start or while it writes, removes some of this
+server's old sets and tries once more, instead of failing. It removes
+incomplete sets first, then the oldest complete ones, and only as many as
+the space needs. It never goes below the two limits above. If removing
+everything it may remove would still not be enough, it removes nothing and
+fails, and an alert tells you. Each removal is in `journalctl -u
+portikus-backup.service`. Make the folder big enough for the sets you mean
+to keep; this is a safety net, not a plan.
+
+**A backup folder on a share.** The sets always go to
+`/var/backups/portikus/local`. To keep them on a share from another host (an
+NFS or CIFS share, or a virtiofs share of a hypervisor), mount the share
+there, and make sure that a missing share fails the backup instead of
+quietly filling the server's own disk. Two steps do that.
+
+1. Make the empty mount point immutable, while nothing is mounted on it.
+   With the share missing, the folder cannot then be written to by anything,
+   not even root, so a backup that runs without the share fails:
+
+   ```
+   sudo umount /var/backups/portikus/local   # only if it is mounted
+   sudo mkdir -p /var/backups/portikus/local
+   sudo chattr +i /var/backups/portikus/local
+   ```
+
+   `chattr +i` belongs to the folder on the server's own disk, not the share:
+   once the share is mounted over it, the share's own folder is what you
+   write to.
+
+2. Tell both backup services that they need the mount, with a drop-in:
+
+   ```
+   sudo systemctl edit portikus-backup.service
+   sudo systemctl edit portikus-backup-channel.service
+   ```
+
+   Put the same two lines in each:
+
+   ```
+   [Unit]
+   RequiresMountsFor=/var/backups/portikus/local
+   ```
+
+   systemd then starts the mount first, and does not start the service at
+   all while the share cannot be mounted. Add the share to `/etc/fstab` with
+   `nofail`, so a missing share does not stop the server from booting, and
+   run `sudo systemctl daemon-reload`.
+
+Mount the share before the first setup, so setup makes its folders on the
+share, not on the server's disk. Check it with `findmnt
+/var/backups/portikus/local`. The sets are readable only by root and encrypted
+with the backup key, so the share needs root access to the files and does not
+need to be trusted with them.
 
 The Backups tab will not delete the newest three nightly sets (or, when
 no nightly set is complete, the newest complete set of any kind), so a

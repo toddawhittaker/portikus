@@ -16,7 +16,11 @@ INSTANCE_PATTERN="^${WS_NAME}\$"
 MANIFEST_LINE='^(portikus-backup 1|created [0-9]{8}T[0-9]{6}Z|vm [0-9.]+|package [0-9A-Za-z.+~:-]+|counts users [0-9]+ workspaces [0-9]+ projects [0-9]+|workspace [0-9a-f-]{36} ('"${WS_NAME}"'|-)|file (db\.dump|dex\.dump|users\.json|second-factor\.key|notify\.json) [0-9]+ [0-9a-f]{64}|volume '"${WS_NAME}"'-(home|recovery) [0-9]+ [0-9a-f]{64} (-|\[[][{}":,A-Za-z0-9]*\])|index '"${WS_NAME}"'-(home|recovery) [0-9]+ [0-9a-f]{64}|failed '"${WS_NAME}"'-(home|recovery)|skipped [0-9]{1,7}|seconds [0-9]+)$'
 
 # The backup limits (ADR 0039), here only, so the nightly run and the
-# channel always agree.  A unit's environment may override each one.
+# channel always agree.  A unit's environment may override each one.  KEEP
+# is setup's answer from /etc/portikus/backup.env unless the unit sets
+# PORTIKUS_BACKUP_KEEP itself, as an older drop-in does.
+KEEP="${PORTIKUS_BACKUP_KEEP:-${PORTIKUS_SETUP_BACKUP_KEEP:-14}}"
+[[ "$KEEP" =~ ^[0-9]{1,3}$ ]] || KEEP=14
 MIN_AGE_DAYS="${PORTIKUS_BACKUP_MIN_AGE_DAYS:-14}"
 [[ "$MIN_AGE_DAYS" =~ ^[0-9]{1,4}$ ]] || MIN_AGE_DAYS=14
 KEEP_COMPLETE="${PORTIKUS_BACKUP_KEEP_COMPLETE:-3}"
@@ -88,11 +92,11 @@ else:
     sys.stdout.write(line)' "$@"
 }
 
-# enough_free_space -- is there room in BACKUP_DIR for one more set: the
-# newest complete set's size plus a fifth, and at least MIN_FREE_MB? Reads
+# free_space_need -- the bytes BACKUP_DIR needs free for one more set: the
+# newest complete set's size plus a fifth, and at least MIN_FREE_MB. Reads
 # HOST_DIR, SET_PATTERN, MIN_FREE_MB and BACKUP_DIR from the caller (ADR 0039).
-enough_free_space() {
-  local s newest="" size need avail
+free_space_need() {
+  local s newest="" size need
   for s in $(find "$HOST_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | grep -E "$SET_PATTERN" | sort -r); do
     [ -e "${HOST_DIR}/${s}/FAILED" ] || { newest=$s; break; }
   done
@@ -101,8 +105,51 @@ enough_free_space() {
     size=$(du -sb "${HOST_DIR}/${newest}" | cut -f1)
     [ $((size * 6 / 5)) -le "$need" ] || need=$((size * 6 / 5))
   fi
-  avail=$(df -B1 --output=avail "$BACKUP_DIR" | tail -1 | tr -d ' ')
-  [ "$avail" -ge "$need" ]
+  echo "$need"
+}
+free_bytes() { df -B1 --output=avail "$BACKUP_DIR" | tail -1 | tr -d ' '; }
+enough_free_space() { [ "$(free_bytes)" -ge "$(free_space_need)" ]; }
+
+# prunable_sets KEYFILE -- this VM's sets that retention could remove anyway,
+# in the order a run short of space removes them: incomplete sets, then
+# complete ones, oldest first in each.  Never a set younger than
+# MIN_AGE_DAYS, nor one of the newest KEEP_COMPLETE complete sets, by the
+# credit rule retention uses (SPEC.md section 24.9).
+prunable_sets() {
+  local s now epoch kept=0 incomplete=() complete=()
+  now=$(date +%s)
+  for s in $(find "$HOST_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | grep -E "$SET_PATTERN" | sort -r); do
+    if [ ! -e "${HOST_DIR}/${s}/FAILED" ] && earns_credit "$1" "${HOST_DIR}/${s}"; then
+      kept=$((kept + 1))
+      [ "$kept" -gt "$KEEP_COMPLETE" ] || continue
+      epoch=$(date -u -d "${s:0:4}-${s:4:2}-${s:6:2}T${s:9:2}:${s:11:2}:${s:13:2}Z" +%s)
+      [ $((now - epoch)) -lt $((MIN_AGE_DAYS * 86400)) ] || complete=("$s" "${complete[@]}")
+    else
+      epoch=$(date -u -d "${s:0:4}-${s:4:2}-${s:6:2}T${s:9:2}:${s:11:2}:${s:13:2}Z" +%s)
+      [ $((now - epoch)) -lt $((MIN_AGE_DAYS * 86400)) ] || incomplete=("$s" "${incomplete[@]}")
+    fi
+  done
+  for s in "${incomplete[@]}" "${complete[@]}"; do echo "$s"; done
+}
+
+# make_room NEED KEYFILE -- remove prunable sets, in order, until NEED bytes
+# would be free.  When removing all of them would not free enough, it
+# removes none and fails.  Counts what it removed in pruned_sets.
+make_room() {
+  local need=$1 free s plan=() sets
+  free=$(free_bytes)
+  sets=$(prunable_sets "$2")
+  for s in $sets; do
+    [ "$free" -lt "$need" ] || break
+    plan+=("$s")
+    free=$((free + $(du -sb "${HOST_DIR}/${s}" | cut -f1)))
+  done
+  [ "$free" -ge "$need" ] || return 1
+  for s in "${plan[@]}"; do
+    printf '[backup] short of space: removing old set %s\n' "$s"
+    rm -rf "${HOST_DIR:?}/${s}"
+    pruned_sets=$((pruned_sets + 1))
+  done
 }
 
 # earns_credit KEYFILE SET-DIR -- whether a set counts as complete for

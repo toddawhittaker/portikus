@@ -34,6 +34,7 @@ import { seedSettings } from "./index.js";
 import { settleInFlight } from "./lifecycle.js";
 import { createLimitsSync } from "./limits.js";
 import { createLogLevelSync } from "./log-level.js";
+import { lastLiftAt } from "./network-guard.js";
 import { pruneNotifications } from "./notifications.js";
 import { createPackageSurvey } from "./package-survey.js";
 import { serveProcessSnapshots } from "./process-snapshots.js";
@@ -273,6 +274,18 @@ describe("worker-grants.sql", () => {
 			expect(updatable?.has(flag), flag).toBe(true);
 	});
 
+	test("lets the worker update the profile caps it last saw, and no other site limit (SPEC.md sections 23.6, 24.9)", () => {
+		const updatable = grantedColumns().get("settings")?.get("UPDATE");
+		expect(updatable?.has("profile_network_caps")).toBe(true);
+		for (const column of [
+			"workspace_cpu",
+			"workspace_network_up_mbit",
+			"network_guard_enabled",
+		])
+			expect(updatable?.has(column), column).toBe(false);
+		expect(writtenColumns()).toContain("UPDATE settings.profile_network_caps");
+	});
+
 	test("lets the worker mark a kept alert as forwarded, and nothing else of a notification (SPEC.md section 20.3)", () => {
 		const updatable = grantedColumns().get("notifications")?.get("UPDATE");
 		expect(updatable ? [...updatable] : updatable).toEqual([
@@ -324,13 +337,15 @@ beforeAll(async () => {
 		.raw(`DROP ROLE IF EXISTS "${role}"; CREATE ROLE "${role}" NOLOGIN`)
 		.execute(tdb.db);
 	// The owner stands in for portikus, which migrates and so owns the tables;
-	// the retention function deletes from audit_events and reads the hold in settings.
+	// the retention function deletes from audit_events and reads the hold in settings,
+	// and the network guard's function (migration 0095) reads audit_events.
 	await sql
 		.raw(
 			`DROP ROLE IF EXISTS "${owner}"; CREATE ROLE "${owner}" NOLOGIN;
 			GRANT CREATE ON SCHEMA public TO "${owner}";
 			ALTER TABLE audit_events OWNER TO "${owner}";
-			ALTER TABLE settings OWNER TO "${owner}"`,
+			ALTER TABLE settings OWNER TO "${owner}";
+			ALTER FUNCTION public.last_network_lift_at(uuid, text) OWNER TO "${owner}"`,
 		)
 		.execute(tdb.db);
 	for (const part of grantsFor(role, owner)) await sql.raw(part).execute(tdb.db);
@@ -386,8 +401,6 @@ describe.skipIf(skip)("the worker's role", () => {
 				START_TIMEOUT_SECONDS: 60,
 				STOP_TIMEOUT_SECONDS: 30,
 				STATUS_REFRESH_SECONDS: 15,
-				WORKSPACE_HOME_SIZE_GIB: 25,
-				WORKSPACE_DOCKER_SIZE_GIB: 20,
 				WORKSPACE_RECOVERY_SIZE_GIB: 3,
 				PREVIEW_SUFFIX: "preview.example.edu",
 			},
@@ -619,6 +632,110 @@ describe.skipIf(skip)("the worker's role", () => {
 			worker.updateTable("settings").set({ egress_mode: "open" }).execute(),
 		).rejects.toThrow(denied);
 		await expect(worker.deleteFrom("audit_events").execute()).rejects.toThrow(denied);
+	});
+
+	test("updates the profile caps it last saw as the restricted role, but no other site limit", async () => {
+		await seedSettings(worker, 600);
+		await worker
+			.updateTable("settings")
+			.set({ profile_network_caps: JSON.stringify({ up: "10Mbit", down: "200Mbit" }) })
+			.where("id", "=", 1)
+			.execute();
+		const row = await tdb.db
+			.selectFrom("settings")
+			.select("profile_network_caps")
+			.where("id", "=", 1)
+			.executeTakeFirstOrThrow();
+		expect(row.profile_network_caps).toEqual({ up: "10Mbit", down: "200Mbit" });
+		for (const set of [
+			{ workspace_cpu: 8 },
+			{ workspace_network_up_mbit: 50 },
+			{ network_guard_enabled: false },
+		])
+			await expect(worker.updateTable("settings").set(set).execute()).rejects.toThrow(
+				/permission denied/,
+			);
+	});
+
+	describe("the network guard", () => {
+		const WS = "33333333-3333-3333-3333-333333333333";
+		const lift = (metadata: object | null) =>
+			tdb.db
+				.insertInto("audit_events")
+				.values({
+					actor: "worker",
+					target: WS,
+					action: "workspace.network_throttle_lifted",
+					result: "ok",
+					metadata: metadata === null ? null : JSON.stringify(metadata),
+				})
+				.execute();
+		beforeEach(async () => {
+			await sql`delete from audit_events`.execute(tdb.db);
+		});
+
+		test("the worker still cannot read an audit row's target or metadata", async () => {
+			await lift(null);
+			await expect(
+				worker.selectFrom("audit_events").select("target").execute(),
+			).rejects.toThrow(/permission denied/);
+			await expect(
+				worker.selectFrom("audit_events").select("metadata").execute(),
+			).rejects.toThrow(/permission denied/);
+		});
+
+		test("reads when a direction was last lifted, as the worker role", async () => {
+			expect(await lastLiftAt(worker, WS, "up")).toBeNull();
+			await lift({ directions: ["up"] });
+			expect(await lastLiftAt(worker, WS, "up")).toBeInstanceOf(Date);
+			expect(await lastLiftAt(worker, WS, "down")).toBeNull();
+			await lift(null);
+			expect(await lastLiftAt(worker, WS, "down")).toBeInstanceOf(Date);
+		});
+
+		test("only the worker and the owner may run the function", async () => {
+			const { rows } = await sql<{ grantees: string[] }>`select array(
+					select coalesce(g.rolname::text, 'PUBLIC')
+					from aclexplode(p.proacl) a
+					left join pg_roles g on g.oid = a.grantee
+					where a.privilege_type = 'EXECUTE') as grantees
+				from pg_proc p where p.proname = 'last_network_lift_at'`.execute(tdb.db);
+			expect(rows).toHaveLength(1);
+			expect([...(rows[0]?.grantees ?? [])].sort()).toEqual([owner, role].sort());
+		});
+
+		test("a guard tick on a running workspace runs without a permission error", async () => {
+			const student = await insertTestUser(tdb.db);
+			await seedSettings(worker, 600);
+			await tdb.db
+				.insertInto("workspaces")
+				.values({
+					label: "grants-network",
+					owner_user_id: student,
+					incus_instance_name: "ws-grants-network",
+					state: "running",
+					desired_state: "running",
+				})
+				.execute();
+			const controller = new FakeControllerClient();
+			controller.usageResult = [
+				{
+					name: "ws-grants-network",
+					cpuUsageNs: 1,
+					bootMarker: 1,
+					cpuLimit: 2,
+					memoryBytes: 1,
+					memoryLimitBytes: 4,
+					cpuAllowance: null,
+					rxBytes: 1,
+					txBytes: 1,
+				},
+			];
+			const { logger, lines } = collectingLogger("debug");
+			await createGuard({ db: worker, controller, logger, now: () => new Date() })();
+			expect(JSON.stringify(lines)).not.toMatch(/permission denied/i);
+			expect(lines.filter((l) => l.msg === "guard workspace check failed")).toEqual([]);
+		});
 	});
 
 	describe("the audit retention function", () => {

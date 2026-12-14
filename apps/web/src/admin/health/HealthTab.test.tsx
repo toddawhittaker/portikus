@@ -9,12 +9,19 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { json, renderApp, renderWithQuery, stubFetch } from "../../test-utils.js";
+import type { SiteLimits } from "../LimitsDialog.js";
 import { guardRows, healthProblems, isNearlyFull, usedPercent } from "./attention.js";
 import { HealthTab, HealthView, sampleAge, stateRows } from "./HealthTab.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
 const NOW = Date.parse("2026-09-22T12:00:00.000Z");
+
+/** Site limits as the Settings tab loads them, for tests that are not about that line. */
+const LIMITS = {
+	pending: false,
+	site: { cpu: 2, memoryMiB: 4096, processes: 2000 } as SiteLimits,
+};
 const GIB = 1024 ** 3;
 
 const SERIES: HealthSeries = {
@@ -44,6 +51,7 @@ function report(overrides: Partial<HealthReport> = {}): HealthReport {
 			profileLimits: { cpu: "2", memory: "4GiB", processes: "2000" },
 			image: { fingerprint: "abcdef0123456789abcdef", serial: "2026.09.9" },
 		},
+		shaping: null,
 		workspacesByState: { running: 2, stopped: 5 },
 		agents: { answering: 1, running: 2 },
 		last24h: {
@@ -98,7 +106,7 @@ test("sample ages read as plain words", () => {
 });
 
 test("a healthy report shows the figures and no warnings", async () => {
-	await renderView(<HealthView report={report()} now={NOW} />);
+	await renderView(<HealthView report={report()} limits={LIMITS} now={NOW} />);
 
 	expect(screen.queryByTestId("health-worker-stale")).toBeNull();
 	expect(screen.queryByTestId("health-pool-warning")).toBeNull();
@@ -122,6 +130,7 @@ test("a healthy report shows the figures and no warnings", async () => {
 test("a newer package names both versions and the apt command", async () => {
 	await renderView(
 		<HealthView
+			limits={LIMITS}
 			report={report({ packageUpdate: { installed: "0.1.695", available: "0.1.700" } })}
 			now={NOW}
 		/>,
@@ -138,6 +147,7 @@ test("the pool at 70 percent or more and memory at 80 or more are flagged", asyn
 	const base = report();
 	await renderView(
 		<HealthView
+			limits={LIMITS}
 			report={report({
 				host: base.host && {
 					...base.host,
@@ -160,12 +170,15 @@ test("the pool at 70 percent or more and memory at 80 or more are flagged", asyn
 
 test("metadata use is shown, and warns on its own when it passes 70 percent", async () => {
 	const base = report();
-	const { unmount } = await renderView(<HealthView report={base} now={NOW} />);
+	const { unmount } = await renderView(
+		<HealthView report={base} limits={LIMITS} now={NOW} />,
+	);
 	expect(screen.getByTestId("health-pool-metadata").textContent).toBe("20% used");
 	unmount();
 
 	await renderView(
 		<HealthView
+			limits={LIMITS}
 			report={report({
 				host: base.host && {
 					...base.host,
@@ -181,10 +194,56 @@ test("metadata use is shown, and warns on its own when it passes 70 percent", as
 	);
 });
 
+test("shaping shows use against each class's rate, off, or a dash, and nothing without it", async () => {
+	const { unmount } = await renderView(
+		<HealthView
+			limits={LIMITS}
+			report={report({
+				shaping: {
+					workspaces: { rateMbit: 100, usedMbit: 42.4 },
+					tunnel: null,
+				},
+			})}
+			now={NOW}
+		/>,
+	);
+	expect(screen.getByTestId("health-shaping-workspaces").textContent).toBe(
+		"42 of 100 Mbit/s",
+	);
+	expect(screen.getByTestId("health-shaping-tunnel").textContent).toBe("off");
+	expect(screen.getByText("Workspace uploads")).toBeTruthy();
+	unmount();
+
+	const second = await renderView(
+		<HealthView
+			limits={LIMITS}
+			report={report({
+				shaping: {
+					workspaces: { rateMbit: 100, usedMbit: null },
+					tunnel: { rateMbit: 20, usedMbit: 0.456 },
+				},
+			})}
+			now={NOW}
+		/>,
+	);
+	expect(screen.getByTestId("health-shaping-workspaces").textContent).toBe(
+		"not measured, rate 100 Mbit/s",
+	);
+	expect(screen.getByTestId("health-shaping-tunnel").textContent).toBe(
+		"0.5 of 20 Mbit/s",
+	);
+	second.unmount();
+
+	await renderView(<HealthView report={report()} limits={LIMITS} now={NOW} />);
+	expect(screen.queryByTestId("health-shaping-workspaces")).toBeNull();
+	expect(screen.queryByTestId("health-shaping-tunnel")).toBeNull();
+});
+
 test("metadata use the host has not reported reads as such", async () => {
 	const base = report();
 	await renderView(
 		<HealthView
+			limits={LIMITS}
 			report={report({
 				host: base.host && {
 					...base.host,
@@ -201,6 +260,7 @@ test("metadata use the host has not reported reads as such", async () => {
 test("a stale worker shows a banner with the sample's age", async () => {
 	await renderView(
 		<HealthView
+			limits={LIMITS}
 			report={report({ workerStale: true, sampledAt: "2026-09-22T11:57:00.000Z" })}
 			now={NOW}
 		/>,
@@ -221,6 +281,7 @@ test("a stale worker shows a banner with the sample's age", async () => {
 test("with no sample at all the banner says so", async () => {
 	await renderView(
 		<HealthView
+			limits={LIMITS}
 			report={report({
 				workerStale: true,
 				sampledAt: null,
@@ -246,6 +307,7 @@ test("with no sample at all the banner says so", async () => {
 test("an unreachable controller shows its error code", async () => {
 	await renderView(
 		<HealthView
+			limits={LIMITS}
 			report={report({
 				controller: { reachable: false, errorCode: "CONTROLLER_UNAVAILABLE" },
 				host: null,
@@ -294,10 +356,46 @@ const GUARDED = {
 		thresholdPercent: 90,
 		windowMinutes: 30,
 	},
+	networkThrottle: null,
 };
 
+test("the Workspace limits line shows the Settings tab's site values, not the profile's", async () => {
+	const site = { cpu: 3, memoryMiB: 6144, processes: 2500 } as SiteLimits;
+	const view = await renderView(
+		<HealthView report={report()} limits={{ pending: false, site }} now={NOW} />,
+	);
+	// The report's profile says 2 CPUs, 4GiB and 2000: it is only the starting value.
+	expect(screen.getByTestId("health-workspace-limits").textContent).toBe(
+		"3 CPUs · 6 GiB memory · 2,500 processes",
+	);
+	view.unmount();
+
+	const pending = await renderView(
+		<HealthView report={report()} limits={{ pending: true, site: null }} now={NOW} />,
+	);
+	expect(screen.getByTestId("health-workspace-limits").textContent).toBe("");
+	pending.unmount();
+
+	await renderView(
+		<HealthView report={report()} limits={{ pending: false, site: null }} now={NOW} />,
+	);
+	expect(screen.getByTestId("health-workspace-limits").textContent).toBe(
+		"Could not read the settings",
+	);
+});
+
+test("a site value that is not set says so by name", async () => {
+	const site = { cpu: null, memoryMiB: 4096, processes: null } as SiteLimits;
+	await renderView(
+		<HealthView report={report()} limits={{ pending: false, site }} now={NOW} />,
+	);
+	expect(screen.getByTestId("health-workspace-limits").textContent).toBe(
+		"CPUs not set · 4 GiB memory · processes not set",
+	);
+});
+
 test("with nothing to act on, the attention list is one all-clear row", async () => {
-	await renderView(<HealthView report={report(HEALTHY)} now={NOW} />);
+	await renderView(<HealthView report={report(HEALTHY)} limits={LIMITS} now={NOW} />);
 	expect(screen.getByTestId("health-guard-empty").textContent).toContain(
 		"All systems healthy",
 	);
@@ -465,7 +563,7 @@ const HEALTHY = {
 };
 
 test("the verdict says all is healthy only when nothing needs attention", async () => {
-	await renderView(<HealthView report={report(HEALTHY)} now={NOW} />);
+	await renderView(<HealthView report={report(HEALTHY)} limits={LIMITS} now={NOW} />);
 	expect(screen.getByTestId("health-verdict").textContent).toContain(
 		"All systems healthy",
 	);
@@ -476,7 +574,7 @@ test("the verdict names the problems when no workspace is guarded", async () => 
 		"1 workspace agent not answering",
 		"10 failures in the last 24 hours",
 	]);
-	await renderView(<HealthView report={report()} now={NOW} />);
+	await renderView(<HealthView report={report()} limits={LIMITS} now={NOW} />);
 	const verdict = within(screen.getByTestId("health-verdict"));
 	expect(verdict.getByRole("heading", { name: "Needs attention" })).toBeDefined();
 	const items = verdict.getAllByRole("listitem").map((item) => item.textContent);

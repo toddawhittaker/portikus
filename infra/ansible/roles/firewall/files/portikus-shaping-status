@@ -1,0 +1,57 @@
+#!/bin/bash
+# Writes the uplink shaping's state to /run/portikus-shaping.json each minute
+# for the controller, which cannot run tc (SPEC.md section 23.6): each
+# class's rate, the bytes its queue has sent and the packets it dropped, or
+# null when the class is off.  Counts only, never an address.
+set -euo pipefail
+
+# The paths can be moved for the role's test; systemd sets none of them.
+env_file=${PORTIKUS_SHAPING_ENV:-/etc/portikus/shaping.env}
+out=${PORTIKUS_SHAPING_STATUS:-/run/portikus-shaping.json}
+# shellcheck source=/dev/null
+. "$env_file"
+
+read_stats() { stats=$(tc -s -j qdisc show dev "$UPLINK" 2>/dev/null) || stats='[]'; }
+# missing RATE HANDLE -- whether a configured class has no queue.
+missing() {
+  [ -n "$1" ] && [ "$(jq --arg handle "$2:" '[.[] | select(.handle == $handle)] | length' <<<"$stats")" = 0 ]
+}
+
+read_stats
+# Re-creating the uplink (a netplan apply, a link flap) wipes its qdiscs,
+# and the shaping unit, a oneshot, never runs again; without this the tree
+# would stay gone and read as off.  So a configured class with no queue
+# restarts the unit, which rebuilds the whole tree, and the classes are read
+# again.  Only a unit that is active is restarted: a deliberate stop stays
+# stopped, systemd serializes the restart with any other (Ansible's handler),
+# and a restart that fails leaves the unit failed, so the next run does not
+# try again and the tree is not torn down every minute.
+if missing "$TUNNEL_MBIT" 10 || missing "$WORKSPACE_MBIT" 20; then
+  if systemctl is-active --quiet portikus-traffic-shaping; then
+    echo "a configured shaping class was missing from ${UPLINK}; restarting portikus-traffic-shaping" >&2
+    systemctl restart portikus-traffic-shaping || echo "restarting portikus-traffic-shaping failed" >&2
+    read_stats
+  else
+    echo "a configured shaping class is missing from ${UPLINK}, but portikus-traffic-shaping is not active; leaving it" >&2
+  fi
+fi
+
+# class RATE HANDLE -- the class as JSON, or null when off or not set up.
+class() {
+  if [ -z "$1" ]; then
+    echo null
+    return
+  fi
+  jq -c --argjson rate "$1" --arg handle "$2:" \
+    '[.[] | select(.handle == $handle)][0] as $q
+     | if $q == null then null else {rateMbit: $rate, sentBytes: $q.bytes, drops: $q.drops} end' <<<"$stats"
+}
+
+tmp=$(mktemp "$(dirname "$out")/.portikus-shaping.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+jq -n --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --argjson tunnel "$(class "$TUNNEL_MBIT" 10)" \
+  --argjson workspaces "$(class "$WORKSPACE_MBIT" 20)" \
+  '{observedAt: $at, classes: {tunnel: $tunnel, workspaces: $workspaces}}' >"$tmp"
+chmod 0644 "$tmp"
+mv "$tmp" "$out"

@@ -88,6 +88,8 @@ run_group() {
     shell)
       check shellcheck_all
       check bash infra/tests/cleanup-scope-test.sh
+      check bash infra/tests/shaping-status-test.sh
+      check bash infra/tests/thinpool-status-test.sh
       check bash infra/tests/security-cleanup-scope-test.sh
       check bash infra/tests/security/forward-target-test.sh
       check bash infra/tests/security-mode-test.sh

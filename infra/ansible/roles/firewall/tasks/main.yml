@@ -63,6 +63,16 @@
     home: /var/lib/caddy
     create_home: true
 
+# The shaping marks name the workspace Squid's account; workspace_egress
+# runs later and keeps it as it is.
+- name: Create the workspace proxy's user
+  ansible.builtin.user:
+    name: portikus-wsproxy
+    system: true
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
+
 - name: Deploy nftables ruleset
   ansible.builtin.template:
     src: nftables.conf.j2
@@ -103,3 +113,6 @@
     name: nftables
     enabled: true
     state: started
+
+- name: Shape the uplink
+  ansible.builtin.include_tasks: shaping.yml

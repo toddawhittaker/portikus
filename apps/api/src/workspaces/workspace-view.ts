@@ -3,8 +3,10 @@ import {
 	type AuthUser,
 	DEFAULT_KEEP_RUNNING_MAX_HOURS,
 	idleLift,
-	incusMbit,
+	instanceLimits,
 	keepRunningMaxHours,
+	SITE_LIMIT_COLUMNS,
+	type SiteLimits,
 	type Workspace,
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
@@ -52,14 +54,21 @@ function toMemoryFlag(raw: WorkspaceRow["memory_flag"]): Workspace["memoryFlag"]
 
 export type WorkspaceRow = Selectable<Database["workspaces"]>;
 
-/** The settings columns a Workspace view needs: when a throttle lifts, the cap on a hold, and when the controller last answered. */
+/**
+ * The settings columns a Workspace view needs: when a throttle lifts, the cap
+ * on a hold, when the controller last answered, and the site's limits and
+ * volume sizes.
+ */
 export type WorkspaceSettings = Pick<
 	Selectable<Database["settings"]>,
 	| "cpu_idle_lift_minutes"
 	| "cpu_idle_lift_percent"
 	| "keep_running_max_hours"
 	| "controller_checked_at"
->;
+	| "workspace_home_gib"
+	| "workspace_docker_gib"
+> &
+	SiteLimits;
 
 /** Read the settings row once per request; undefined before the first one exists. */
 export async function loadWorkspaceSettings(
@@ -72,9 +81,31 @@ export async function loadWorkspaceSettings(
 			"cpu_idle_lift_percent",
 			"keep_running_max_hours",
 			"controller_checked_at",
+			"workspace_home_gib",
+			"workspace_docker_gib",
+			...SITE_LIMIT_COLUMNS,
 		])
 		.where("id", "=", 1)
 		.executeTakeFirst();
+}
+
+/** The settings row's column defaults, for the moment before the worker first seeds it. */
+const UNSEEDED_VOLUME_GIB = { homeGiB: 25, dockerGiB: 20 };
+
+/**
+ * The home and Docker sizes a workspace with none stored has: the site's
+ * settings (SPEC.md section 19.4).
+ */
+export function siteVolumeSizes(
+	settings:
+		| Pick<WorkspaceSettings, "workspace_home_gib" | "workspace_docker_gib">
+		| undefined,
+): { homeGiB: number; dockerGiB: number } {
+	if (!settings) return UNSEEDED_VOLUME_GIB;
+	return {
+		homeGiB: settings.workspace_home_gib,
+		dockerGiB: settings.workspace_docker_gib,
+	};
 }
 
 function iso(value: Date | null): string | null {
@@ -82,30 +113,20 @@ function iso(value: Date | null): string | null {
 }
 
 /**
- * The workspace profile's bandwidth cap in Mbit/s, from the newest health
- * sample; null when there is none or it does not say (SPEC.md section 19.4).
+ * The upload and download caps the instance has now: the override, else the
+ * site's value, lowered by a network throttle (SPEC.md section 19.4). Null
+ * before the settings row exists.
  */
-export async function loadSiteNetworkMbit(
-	db: Kysely<Database>,
-): Promise<number | null> {
-	const row = await db
-		.selectFrom("health_samples")
-		.select(
-			sql<string | null>`sample->'host'->'profileLimits'->>'network'`.as("network"),
-		)
-		.orderBy("observed_at", "desc")
-		.orderBy("id", "desc")
-		.limit(1)
-		.executeTakeFirst();
-	return incusMbit(row?.network);
-}
-
-/** The cap in effect each way: the administrator's override, else the profile's. */
-export function effectiveNetworkMbit(
-	row: Pick<WorkspaceRow, "limits_config">,
-	siteNetworkMbit: number | null,
-): number | null {
-	return row.limits_config?.networkMbit ?? siteNetworkMbit;
+export function networkCaps(
+	row: Pick<WorkspaceRow, "limits_config" | "network_throttle">,
+	site: SiteLimits | undefined,
+): { networkUpMbit: number | null; networkDownMbit: number | null } {
+	if (!site) return { networkUpMbit: null, networkDownMbit: null };
+	const limits = instanceLimits(row.limits_config, site, row.network_throttle);
+	return {
+		networkUpMbit: limits.networkUpMbit,
+		networkDownMbit: limits.networkDownMbit,
+	};
 }
 
 /** Map a workspaces row to the Workspace contract shape. */
@@ -114,7 +135,6 @@ export function toWorkspace(
 	activeConnections: number,
 	config: ApiConfig,
 	settings: WorkspaceSettings | undefined,
-	siteNetworkMbit: number | null,
 	now: Date = new Date(),
 ): Workspace {
 	const checked = settings?.controller_checked_at ?? null;
@@ -131,8 +151,7 @@ export function toWorkspace(
 		incusInstanceName: row.incus_instance_name,
 		imageVersion: row.image_version,
 		quotaConfig: row.quota_config ?? {
-			homeGiB: config.WORKSPACE_HOME_SIZE_GIB,
-			dockerGiB: config.WORKSPACE_DOCKER_SIZE_GIB,
+			...siteVolumeSizes(settings),
 			recoveryGiB: config.WORKSPACE_RECOVERY_SIZE_GIB,
 		},
 		pendingOperation: row.pending_operation,
@@ -153,7 +172,8 @@ export function toWorkspace(
 			row.guard_config,
 		),
 		stateVerified,
-		networkMbit: effectiveNetworkMbit(row, siteNetworkMbit),
+		networkThrottle: row.network_throttle,
+		...networkCaps(row, settings),
 		createdAt: row.created_at.toISOString(),
 		updatedAt: row.updated_at.toISOString(),
 	};
@@ -258,13 +278,7 @@ export async function workspaceView(
 	row: WorkspaceRow,
 ): Promise<Workspace> {
 	const active = await countActive(db, row.id, config);
-	return toWorkspace(
-		row,
-		active,
-		config,
-		await loadWorkspaceSettings(db),
-		await loadSiteNetworkMbit(db),
-	);
+	return toWorkspace(row, active, config, await loadWorkspaceSettings(db));
 }
 
 /** Many workspaces as Workspace views, with one settings read and one count query. */
@@ -274,9 +288,6 @@ export async function workspaceViews(
 	rows: WorkspaceRow[],
 ): Promise<Workspace[]> {
 	const settings = await loadWorkspaceSettings(db);
-	const site = await loadSiteNetworkMbit(db);
 	const active = await countActiveByWorkspace(db, config);
-	return rows.map((row) =>
-		toWorkspace(row, active.get(row.id) ?? 0, config, settings, site),
-	);
+	return rows.map((row) => toWorkspace(row, active.get(row.id) ?? 0, config, settings));
 }

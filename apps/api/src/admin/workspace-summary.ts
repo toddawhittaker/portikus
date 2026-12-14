@@ -1,16 +1,13 @@
 import {
 	type AdminImageVersion,
 	type AdminWorkspaceSummary,
-	countIncusCpus,
 	HealthSample,
 	type QuotaConfig,
+	type SiteLimits,
 } from "@portikus/contracts";
 import type { Database } from "@portikus/db";
 import type { Kysely } from "kysely";
-import {
-	effectiveNetworkMbit,
-	type WorkspaceRow,
-} from "../workspaces/workspace-view.js";
+import { networkCaps, type WorkspaceRow } from "../workspaces/workspace-view.js";
 
 /** What the newest health sample says about images, or null without one. */
 export interface ImageFacts {
@@ -21,7 +18,7 @@ export interface ImageFacts {
 }
 
 /** The host part of the newest health sample the worker wrote, or null. */
-async function loadNewestHost(
+export async function loadNewestHost(
 	db: Kysely<Database>,
 ): Promise<NonNullable<HealthSample["host"]> | null> {
 	const row = await db
@@ -36,9 +33,10 @@ async function loadNewestHost(
 	return parsed.success ? parsed.data.host : null;
 }
 
-/** Read the image facts from the newest health sample the worker wrote. */
-export async function loadImageFacts(db: Kysely<Database>): Promise<ImageFacts | null> {
-	const host = await loadNewestHost(db);
+/** The image facts of a host snapshot, or null without one. */
+export function imageFactsOf(
+	host: NonNullable<HealthSample["host"]> | null,
+): ImageFacts | null {
 	if (!host) return null;
 	return {
 		currentFingerprint: host.image.fingerprint,
@@ -50,6 +48,11 @@ export async function loadImageFacts(db: Kysely<Database>): Promise<ImageFacts |
 			]),
 		),
 	};
+}
+
+/** Read the image facts from the newest health sample the worker wrote. */
+export async function loadImageFacts(db: Kysely<Database>): Promise<ImageFacts | null> {
+	return imageFactsOf(await loadNewestHost(db));
 }
 
 /**
@@ -82,20 +85,6 @@ export function toImageVersion(
 	return { label, fingerprint, current };
 }
 
-/**
- * The host's CPU count and the profile's CPU count, from the newest health
- * sample. Like the guard, a profile without a readable `limits.cpu` counts as
- * the whole host.
- */
-export async function loadHostCpu(
-	db: Kysely<Database>,
-): Promise<{ cpuCount: number; profileCpu: number } | null> {
-	const host = await loadNewestHost(db);
-	if (!host) return null;
-	const { cpuCount, profileLimits } = host;
-	return { cpuCount, profileCpu: countIncusCpus(profileLimits.cpu) ?? cpuCount };
-}
-
 export function iso(value: Date | null): string | null {
 	return value ? value.toISOString() : null;
 }
@@ -106,7 +95,7 @@ export function toWorkspaceSummary(
 	activeConnections: number,
 	facts: ImageFacts | null,
 	defaults: QuotaConfig,
-	siteNetworkMbit: number | null,
+	site: SiteLimits | undefined,
 ): AdminWorkspaceSummary {
 	return {
 		id: row.id,
@@ -127,6 +116,8 @@ export function toWorkspaceSummary(
 		pendingOperation: row.pending_operation,
 		cpuThrottle: row.cpu_throttle,
 		memoryFlag: row.memory_flag,
-		networkMbit: effectiveNetworkMbit(row, siteNetworkMbit),
+		networkThrottle: row.network_throttle,
+		...networkCaps(row, site),
+		usage: null,
 	};
 }

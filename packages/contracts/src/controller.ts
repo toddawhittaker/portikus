@@ -1,13 +1,8 @@
 import { z } from "zod";
-import {
-	InstanceProcess,
-	LimitCpu,
-	LimitMemoryMiB,
-	LimitNetworkMbit,
-	LimitProcesses,
-} from "./admin.js";
+import { InstanceProcess, LimitCpu, LimitMemoryMiB, LimitProcesses } from "./admin.js";
 import { WorkspaceDockerConfig } from "./docker-cache.js";
 import { Timezone } from "./settings.js";
+import { LimitNetworkMbit } from "./workspace.js";
 import {
 	KEPT_HOME_VOLUME_PATTERN,
 	WORKSPACE_INSTANCE_PATTERN,
@@ -232,6 +227,12 @@ export const InstanceUsage = z.object({
 	memoryLimitBytes: z.number().int().positive(),
 	/** The current `limits.cpu.allowance` as Incus holds it, or null. */
 	cpuAllowance: z.string().nullable(),
+	/**
+	 * eth0's byte counters since the instance booted: received is what the
+	 * workspace downloaded, sent what it uploaded; 0 when Incus has none.
+	 */
+	rxBytes: z.number().nonnegative(),
+	txBytes: z.number().nonnegative(),
 });
 export type InstanceUsage = z.infer<typeof InstanceUsage>;
 
@@ -322,8 +323,12 @@ export const SetInstanceLimitsRequest = z
 		cpu: LimitCpu.nullable(),
 		memoryMiB: LimitMemoryMiB.nullable(),
 		processes: LimitProcesses.nullable(),
-		/** Set on the instance's own eth0, a copy of the profile's (SPEC.md section 19.4). */
-		networkMbit: LimitNetworkMbit.nullable(),
+		/**
+		 * Set on the instance's own eth0, a copy of the profile's (SPEC.md
+		 * section 19.4): up is `limits.egress`, down is `limits.ingress`.
+		 */
+		networkUpMbit: LimitNetworkMbit.nullable(),
+		networkDownMbit: LimitNetworkMbit.nullable(),
 	})
 	.strict();
 export type SetInstanceLimitsRequest = z.infer<typeof SetInstanceLimitsRequest>;

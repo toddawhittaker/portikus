@@ -46,6 +46,8 @@ function sample(
 				{ name: "ws-secret-name", imageFingerprint: "abc", imageSerial: "2026.09.9" },
 			],
 			rates: null,
+			volumes: null,
+			shaping: null,
 		},
 		runningWorkspaces: null,
 	};
@@ -112,6 +114,32 @@ dbTest("with no sample the worker is stale and the controller unknown", async ()
 	expect(report.host).toBeNull();
 	// No sample means the controller's state is unknown, not down (SPEC.md §25.6).
 	expect(report.controller).toBeNull();
+});
+
+dbTest("reports shaping from the newest two samples, and null without it", async () => {
+	const at = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
+	const shaped = (seconds: number, sentBytes: number): HealthSample => {
+		const value = sample(300, 20, 1);
+		if (value.host) {
+			value.host.shaping = {
+				observedAt: at(seconds),
+				classes: {
+					workspaces: { rateMbit: 100, sentBytes, drops: 0 },
+					tunnel: null,
+				},
+			};
+		}
+		return value;
+	};
+	await seedSample(sample(300, 20, 1), 5);
+	expect(HealthReport.parse((await getHealth()).json()).shaping).toBeNull();
+
+	await seedSample(shaped(70, 10_000_000), 1);
+	await seedSample(shaped(10, 17_500_000), 0);
+	const report = HealthReport.parse((await getHealth()).json());
+	expect(report.shaping?.tunnel).toBeNull();
+	expect(report.shaping?.workspaces?.rateMbit).toBe(100);
+	expect(report.shaping?.workspaces?.usedMbit).toBeCloseTo(1, 1);
 });
 
 dbTest("reports the newest sample and no series", async () => {
@@ -309,11 +337,60 @@ dbTest("lists throttled and memory-flagged workspaces with their owners", async 
 	expect(body.guard).toHaveLength(2);
 	const alice = body.guard.find((row) => row.workspaceId === ids.alice);
 	const bob = body.guard.find((row) => row.workspaceId === ids.bob);
-	expect(alice).toMatchObject({ cpuThrottle: throttle, memoryFlag: null });
+	expect(alice).toMatchObject({
+		cpuThrottle: throttle,
+		memoryFlag: null,
+		networkThrottle: null,
+	});
 	expect(alice?.owner.displayName).toMatch(/Alice/);
 	expect(bob).toMatchObject({ cpuThrottle: null, memoryFlag: flag });
 	expect(body.guard.some((row) => row.workspaceId === ids.dave)).toBe(false);
 });
+
+dbTest(
+	"a workspace the network guard has slowed is listed with its throttle",
+	async () => {
+		const throttle = {
+			at: "2026-09-25T12:00:00.000Z",
+			windowMinutes: 15,
+			up: {
+				at: "2026-09-25T12:10:00.000Z",
+				averageMbit: 7.5,
+				thresholdMbit: 5,
+				rateMbit: 2,
+			},
+			down: null,
+		};
+		const jar = new CookieJar();
+		await loginAs(world.app, "alice", jar);
+		const id = (
+			await world.app.inject({
+				method: "POST",
+				url: "/workspaces",
+				headers: csrfHeaders(jar, PUBLIC_URL),
+			})
+		).json().id;
+		await world.db
+			.updateTable("workspaces")
+			.set({ network_throttle: JSON.stringify(throttle) })
+			.where("id", "=", id)
+			.execute();
+
+		const res = await world.app.inject({
+			method: "GET",
+			url: "/admin/health",
+			headers: { cookie: carol.cookieHeader() },
+		});
+		const body = HealthReport.parse(res.json());
+		expect(body.guard).toHaveLength(1);
+		expect(body.guard[0]).toMatchObject({
+			workspaceId: id,
+			cpuThrottle: null,
+			memoryFlag: null,
+			networkThrottle: throttle,
+		});
+	},
+);
 
 dbTest("the guard list is empty when nothing is marked", async () => {
 	const res = await world.app.inject({

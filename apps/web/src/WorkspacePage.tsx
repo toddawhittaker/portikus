@@ -13,6 +13,7 @@ import { LayoutStoreContext, useLayoutStore } from "./layout/store.js";
 import { LaunchNotice } from "./link/LaunchNotice.js";
 import { LiveHelpBar } from "./livehelp/LiveHelpBar.js";
 import { CodeHelpContext, useCodeHelpManager } from "./lsp/context.js";
+import { networkCapsOf } from "./monitor/MonitorPane.js";
 import { WorkspaceNotFound } from "./pages/WorkspaceNotFound.js";
 import { usePageTitle } from "./pageTitle.js";
 import { ProjectPane } from "./projects/ProjectPane.js";
@@ -26,6 +27,7 @@ import { DRAWER_IDS, type DrawerName, openedTab } from "./shell/drawers.js";
 import { FilesPane } from "./shell/FilesPane.js";
 import { IdleNotice, idleMinutes, useIdleStopReason } from "./shell/IdleNotice.js";
 import { MemoryNotice, memoryAnnouncement } from "./shell/MemoryNotice.js";
+import { NetworkThrottleSlot } from "./shell/NetworkThrottleNotice.js";
 import { PaneBar } from "./shell/PaneBar.js";
 import {
 	ReinstallNotice,
@@ -187,6 +189,7 @@ function WorkspaceShell({ workspaceId, user }: { workspaceId: string; user: MeUs
 	);
 	const memoryFlag = workspace?.memoryFlag ?? null;
 	const showMemoryNotice = memoryFlag !== null && memoryFlag.at !== dismissedMemoryAt;
+
 	const reinstallPackages = useReinstallPackages(workspaceId, running);
 	// The socket's list is the newer of the two, so it wins once it arrives
 	// (SPEC.md §18.2).
@@ -296,6 +299,11 @@ function WorkspaceShell({ workspaceId, user }: { workspaceId: string; user: MeUs
 									}}
 								/>
 							)}
+						<NetworkThrottleSlot
+							throttle={workspace?.networkThrottle ?? null}
+							onShowMonitor={() => showMonitor(rightPaneApi, "cpu")}
+							fallbackFocus={workRef}
+						/>
 						{/* Always mounted, so a new memory flag is announced (SPEC.md §25.8). */}
 						<span
 							role="status"
@@ -383,7 +391,7 @@ function WorkspaceShell({ workspaceId, user }: { workspaceId: string; user: MeUs
 							<FilesPane
 								workspaceId={workspaceId}
 								project={project}
-								networkMbit={workspace?.networkMbit ?? null}
+								networkCaps={networkCapsOf(workspace)}
 							/>
 						) : loading ? (
 							<PaneSkeleton label="Files" side="right" rows={9} />
@@ -446,17 +454,25 @@ function WorkspaceShell({ workspaceId, user }: { workspaceId: string; user: MeUs
  */
 function useThrottleLiftToast(workspace: Workspace | null) {
 	const toast = useToast();
+	// The CPU throttle and the network throttle each say so when they go.
 	const throttledAt = useRef<string | null>(null);
+	const networkThrottledAt = useRef<string | null>(null);
 	useEffect(() => {
 		// A missing workspace is a reconnect, not a lift.
 		if (!workspace) return;
 		const now = workspace.cpuThrottle?.at ?? null;
+		const networkNow = workspace.networkThrottle?.at ?? null;
 		// A stop or restart clears the throttle too; that is not "back to full speed".
-		if (throttledAt.current !== null && now === null && workspace.state === "running") {
+		const lifted =
+			workspace.state === "running" &&
+			((throttledAt.current !== null && now === null) ||
+				(networkThrottledAt.current !== null && networkNow === null));
+		if (lifted) {
 			// The worker writes the history row for an idle lift, page open or not.
 			toast.show({ tone: "success", title: THROTTLE_LIFTED_TITLE, unrecorded: true });
 		}
 		throttledAt.current = now;
+		networkThrottledAt.current = networkNow;
 	}, [workspace, toast]);
 }
 

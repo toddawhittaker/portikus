@@ -15,7 +15,7 @@ import { ChecksPane } from "../checks/ChecksPane.js";
 import { useCodeHelpEnabled } from "../editor/settingsQueries.js";
 import { FileTreePane } from "../files/FileTree.js";
 import { useLayout, useLayoutStore } from "../layout/store.js";
-import { MonitorPane } from "../monitor/MonitorPane.js";
+import { MonitorPane, type NetworkCaps } from "../monitor/MonitorPane.js";
 import { ProblemsPane } from "../problems/ProblemsPane.js";
 import { countProblems, useProblems } from "../problems/problems.js";
 import { RunningPane } from "../running/RunningPane.js";
@@ -32,12 +32,12 @@ import "./right-pane.css";
 export function FilesPane({
 	workspaceId,
 	project,
-	networkMbit = null,
+	networkCaps = null,
 }: {
 	workspaceId: string;
 	project: Project | undefined;
-	/** The workspace's bandwidth cap each way, for the Monitor line. */
-	networkMbit?: number | null;
+	/** The workspace's bandwidth caps, for the Monitor line. */
+	networkCaps?: NetworkCaps | null;
 }) {
 	const [searching, setSearching] = useState(false);
 	// The chosen surface lives above this pane, because a Preview tab can ask
@@ -157,7 +157,7 @@ export function FilesPane({
 				</TabsContent>
 				<TabsContent value="monitor" className="pk-pane-panel">
 					<aside className="pk-pane pk-pane--right" aria-label="Monitor">
-						<MonitorPane workspaceId={workspaceId} networkMbit={networkMbit} />
+						<MonitorPane workspaceId={workspaceId} networkCaps={networkCaps} />
 					</aside>
 				</TabsContent>
 				{hasProblems ? (
@@ -192,7 +192,7 @@ export function FilesPane({
 			</TabsContent>
 			<TabsContent value="monitor" className="pk-pane-panel">
 				<aside className="pk-pane pk-pane--right" aria-label="Monitor">
-					<MonitorPane workspaceId={workspaceId} networkMbit={networkMbit} />
+					<MonitorPane workspaceId={workspaceId} networkCaps={networkCaps} />
 				</aside>
 			</TabsContent>
 			<TabsContent value="files" className="pk-pane-panel">

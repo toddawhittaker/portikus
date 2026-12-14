@@ -9,6 +9,7 @@ import {
 	USER,
 	WORKSPACE,
 } from "../test-utils.js";
+import { shortTime } from "../text.js";
 import {
 	GRACE_ERROR,
 	graceDraft,
@@ -17,7 +18,8 @@ import {
 } from "./GraceDialog.js";
 import { quotaError } from "./QuotaDialog.js";
 import { ADMIN_REFRESH_MS } from "./queries.js";
-import { isUsersList, usersBody } from "./users/test-rows.js";
+import { LIMIT_SETTINGS } from "./test-limit-settings.js";
+import { isUsersList, usage, usageWindow, usersBody } from "./users/test-rows.js";
 import { overviewOrder } from "./WorkspaceDetail.js";
 import {
 	instructorChangeNote,
@@ -26,6 +28,7 @@ import {
 import {
 	effectiveGuardText,
 	memoryFlagText,
+	networkThrottleText,
 	throttleText,
 } from "./workspace-detail/GuardSection.js";
 import { lifecycleActions } from "./workspace-detail/lifecycle.js";
@@ -88,7 +91,10 @@ const ALICE_ROW = {
 		pendingOperation: null,
 		cpuThrottle: null,
 		memoryFlag: null,
-		networkMbit: 200,
+		networkThrottle: null,
+		networkUpMbit: 10,
+		networkDownMbit: 200,
+		usage: null,
 	},
 };
 
@@ -190,6 +196,7 @@ const SETTINGS = {
 	acceptableUseVersion: 1,
 	studentRetentionMonths: 24,
 	retentionUnwarnedCount: 0,
+	...LIMIT_SETTINGS,
 	updatedAt: null,
 };
 
@@ -204,7 +211,13 @@ const HEALTH = {
 		cpuCount: 4,
 		memory: { usedBytes: 4 * GIB, totalBytes: 16 * GIB },
 		pool: { usedBytes: 50 * GIB, totalBytes: 100 * GIB, metadataPercent: 20 },
-		profileLimits: { cpu: "2", memory: "4GiB", processes: "2000", network: "200Mbit" },
+		profileLimits: {
+			cpu: "2",
+			memory: "4GiB",
+			processes: "2000",
+			networkUp: "10Mbit",
+			networkDown: "200Mbit",
+		},
 		image: { fingerprint: null, serial: null },
 	},
 	workspacesByState: {},
@@ -260,6 +273,64 @@ async function openAlice() {
 	await within(panel).findByTestId("detail-quota");
 	return panel;
 }
+
+function aliceWithUsage(value: ReturnType<typeof usage> | null) {
+	return { ...ALICE_ROW, workspace: { ...ALICE_ROW.workspace, usage: value } };
+}
+
+test("the panel gives the Users table's hover figures in full, for keyboard users (SPEC.md sections 20.1, 25.8)", async () => {
+	stubDetail(detail(), {
+		users: [
+			aliceWithUsage(
+				usage({
+					windows: {
+						"1": usageWindow({ seconds: 20, short: true, cpuPercent: 40 }),
+						"5": usageWindow(),
+						"15": null,
+					},
+				}),
+			),
+			ADMIN_ROW,
+		],
+	});
+	const panel = await openAlice();
+	const lines = (id: string) =>
+		within(within(panel).getByTestId(id))
+			.getAllByRole("listitem")
+			.map((item) => item.textContent);
+	expect(lines("detail-cpu-windows")).toEqual([
+		"1 minute: 40% (shorter window)",
+		"5 minutes: 12%",
+		"15 minutes: not measured",
+	]);
+	expect(lines("detail-network-windows")).toEqual([
+		"1 minute: 12.4 Mbit/s down, 0.8 Mbit/s up (shorter window)",
+		"5 minutes: 12.4 Mbit/s down, 0.8 Mbit/s up",
+		"15 minutes: not measured",
+	]);
+	expect(lines("detail-disk-pool")).toEqual([
+		"Total: 4.2 GiB",
+		"Root: 0.5 GiB",
+		"Home: 0.4 GiB",
+		"Docker: 3.1 GiB",
+		"Recovery: 0.2 GiB",
+	]);
+	// Plain text under their own terms, not behind a tooltip.
+	for (const term of ["CPU by window", "Network by window", "Disk pool"]) {
+		expect(within(panel).getByText(term).tagName).toBe("DT");
+	}
+});
+
+test("without usage figures the panel says so rather than leaving the rows empty", async () => {
+	stubDetail(detail(), { users: [aliceWithUsage(null), ADMIN_ROW] });
+	const panel = await openAlice();
+	expect(within(panel).getByTestId("detail-cpu-windows").textContent).toBe(
+		"1 minute: not measured5 minutes: not measured15 minutes: not measured",
+	);
+	expect(within(panel).getByTestId("detail-disk-pool").textContent).toBe(
+		"Not reported yet",
+	);
+});
 
 test("a quota is pending until the worker has applied the same sizes", () => {
 	const config = { homeGiB: 25, dockerGiB: 20 };
@@ -1639,7 +1710,7 @@ test("Lift throttle and Clear memory flag call their routes and move focus to th
 			body: null,
 		}),
 	);
-	expect(await screen.findByText("Throttle lifted")).toBeDefined();
+	expect(await screen.findByText("CPU throttle lifted")).toBeDefined();
 	expect(document.activeElement?.id).toBe("detail-guard");
 
 	fireEvent.click(
@@ -1653,6 +1724,107 @@ test("Lift throttle and Clear memory flag call their routes and move focus to th
 			body: null,
 		}),
 	);
+});
+
+const NETWORK_THROTTLE = {
+	at: "2026-09-25T12:00:00.000Z",
+	windowMinutes: 15,
+	up: { averageMbit: 7.46, thresholdMbit: 5, rateMbit: 2 },
+	down: null,
+};
+
+test("the network guard texts name each direction that was slowed", () => {
+	expect(networkThrottleText(null)).toBe("Normal");
+	const text = networkThrottleText(NETWORK_THROTTLE);
+	expect(text).toContain("Throttled (network) since");
+	expect(text).toContain(
+		`Upload since ${shortTime(NETWORK_THROTTLE.at)} averaged 7.5 Mbit/s over 15 minutes, above 5 Mbit/s, and is held to 2 Mbit/s.`,
+	);
+	expect(text).not.toContain("Download");
+	expect(
+		networkThrottleText({
+			...NETWORK_THROTTLE,
+			down: { averageMbit: 140, thresholdMbit: 100, rateMbit: 10 },
+		}),
+	).toContain(
+		`Download since ${shortTime(NETWORK_THROTTLE.at)} averaged 140 Mbit/s over 15 minutes, above 100 Mbit/s, and is held to 10 Mbit/s.`,
+	);
+});
+
+test("each direction quotes its own window, falling back to the throttle's", () => {
+	const text = networkThrottleText({
+		...NETWORK_THROTTLE,
+		up: { ...NETWORK_THROTTLE.up, windowMinutes: 5 },
+		down: { averageMbit: 140, thresholdMbit: 100, rateMbit: 10 },
+	});
+	expect(text).toContain("averaged 7.5 Mbit/s over 5 minutes, above 5 Mbit/s");
+	expect(text).toContain("averaged 140 Mbit/s over 15 minutes, above 100 Mbit/s");
+	// The header no longer names one window for both.
+	expect(text).not.toMatch(/Throttled \(network\) since [^.]*, over/);
+});
+
+test("each direction reads its own time, and the header the earliest still slowed", () => {
+	const later = "2026-09-25T12:30:00.000Z";
+	const text = networkThrottleText({
+		...NETWORK_THROTTLE,
+		up: { ...NETWORK_THROTTLE.up, at: later },
+		down: { averageMbit: 140, thresholdMbit: 100, rateMbit: 10 },
+	});
+	expect(text).toContain(`Upload since ${shortTime(later)} averaged`);
+	expect(text).toContain(`Download since ${shortTime(NETWORK_THROTTLE.at)} averaged`);
+	expect(text).toContain(`Throttled (network) since ${shortTime(NETWORK_THROTTLE.at)}`);
+	// With the older direction lifted, the header moves to the one that is left.
+	expect(
+		networkThrottleText({
+			...NETWORK_THROTTLE,
+			up: { ...NETWORK_THROTTLE.up, at: later },
+			down: null,
+		}),
+	).toContain(`Throttled (network) since ${shortTime(later)}`);
+});
+
+test("a network throttle shows its reason and Lift throttle calls its own route", async () => {
+	const writes = stubDetail(
+		detail({ workspace: { ...WORKSPACE, networkThrottle: NETWORK_THROTTLE } }),
+	);
+	const panel = await openAlice();
+	const section = within(panel).getByRole("region", { name: "Resource guard" });
+	expect(within(section).getByTestId("detail-guard-cpu").textContent).toBe("Normal");
+	expect(within(section).getByTestId("detail-guard-network").textContent).toContain(
+		"Upload since",
+	);
+	// Alone it is plain "Lift throttle"; nothing else on the panel is a CPU throttle.
+	const lift = within(section).getByRole("button", {
+		name: "Lift throttle on Alice Example's workspace",
+	});
+	expect(lift.textContent).toBe("Lift throttle");
+	fireEvent.click(lift);
+	await waitFor(() =>
+		expect(writes).toContainEqual({
+			url: `/admin/workspaces/${WORKSPACE.id}/lift-network-throttle`,
+			body: null,
+		}),
+	);
+	expect(await screen.findByText("Network throttle lifted")).toBeDefined();
+});
+
+test("with a CPU and a network throttle, each lift button says which", async () => {
+	stubDetail(
+		detail({
+			cpuThrottle: THROTTLE,
+			workspace: { ...WORKSPACE, networkThrottle: NETWORK_THROTTLE },
+		}),
+	);
+	const panel = await openAlice();
+	const section = within(panel).getByRole("region", { name: "Resource guard" });
+	expect(
+		within(section)
+			.getAllByRole("button", { name: /^Lift/ })
+			.map((button) => [button.textContent, button.getAttribute("aria-label")]),
+	).toEqual([
+		["Lift CPU throttle", "Lift CPU throttle on Alice Example's workspace"],
+		["Lift network throttle", "Lift network throttle on Alice Example's workspace"],
+	]);
 });
 
 test("the overrides dialog refuses a bad value, then sends numbers and nulls", async () => {
@@ -1697,21 +1869,22 @@ test("the overrides dialog refuses a bad value, then sends numbers and nulls", a
 
 // --- Per-workspace limits and re-provision (SPEC.md section 20.1) ---
 
-test("the limits line names each limit or the site value, and pending compares keys", () => {
-	const site = { cpu: 2, memoryMiB: 4096, processes: 2000, networkMbit: 200 };
+test("the limits line names each limit or the site value, and pending compares overrides", () => {
+	const site = {
+		cpu: 2,
+		memoryMiB: 4096,
+		processes: 2000,
+		networkUpMbit: 10,
+		networkDownMbit: 200,
+	};
 	expect(limitsText(null, site)).toBe(
-		"2 CPUs (site value) · 4 GiB memory (site value) · 2,000 processes (site value) · 200 Mbit/s network (site value)",
+		"2 CPUs (site value) · 4 GiB memory (site value) · 2,000 processes (site value) · 10 Mbit/s upload (site value) · 200 Mbit/s download (site value)",
 	);
-	expect(limitsText({ cpu: 1, memoryMiB: 6144, networkMbit: 20 }, site)).toBe(
-		"1 CPU · 6 GiB memory · 2,000 processes (site value) · 20 Mbit/s network",
+	expect(limitsText({ cpu: 1, memoryMiB: 6144, networkDownMbit: 20 }, site)).toBe(
+		"1 CPU · 6 GiB memory · 2,000 processes (site value) · 10 Mbit/s upload (site value) · 20 Mbit/s download",
 	);
 	expect(limitsText(null, null)).toBe(
-		"CPUs (site value) · Memory (site value) · Processes (site value) · Network (site value)",
-	);
-	expect(
-		limitsText(null, { cpu: 2, memoryMiB: null, processes: 2000, networkMbit: null }),
-	).toBe(
-		"2 CPUs (site value) · Memory (site value) · 2,000 processes (site value) · Network (site value)",
+		"CPUs (site value) · Memory (site value) · Processes (site value) · Upload (site value) · Download (site value)",
 	);
 	expect(limitsPending(null, null)).toBe(false);
 	expect(limitsPending({}, null)).toBe(false);
@@ -1719,11 +1892,49 @@ test("the limits line names each limit or the site value, and pending compares k
 	expect(limitsPending({ cpu: 2, processes: 900 }, { processes: 900, cpu: 2 })).toBe(
 		false,
 	);
-	expect(limitsPending(null, { cpu: 2 })).toBe(true);
-	// A cap alone is a pending change, and is done once the worker has applied it.
-	expect(limitsPending({ networkMbit: 20 }, null)).toBe(true);
-	expect(limitsPending({ networkMbit: 20 }, { networkMbit: 20 })).toBe(false);
-	expect(limitsPending(null, { networkMbit: 20 })).toBe(true);
+	// The applied set holds the site's values too; only an override can be pending.
+	expect(limitsPending(null, { ...site })).toBe(false);
+	expect(limitsPending({ networkUpMbit: 5 }, { ...site })).toBe(true);
+	expect(limitsPending({ networkUpMbit: 5 }, { ...site, networkUpMbit: 5 })).toBe(
+		false,
+	);
+});
+
+// SPEC.md 19.4: while the network guard slows a direction the instance holds the
+// lower of the override and the throttle's rate, so the override is not waiting.
+test("an override is not pending just because the network guard holds it lower", () => {
+	const upload = NETWORK_THROTTLE;
+	// 5 Mbit/s override, throttled to 2: the instance has 2.
+	expect(limitsPending({ networkUpMbit: 5 }, { networkUpMbit: 2 }, upload)).toBe(false);
+	// Without the throttle the same applied value would be a change still waiting.
+	expect(limitsPending({ networkUpMbit: 5 }, { networkUpMbit: 2 })).toBe(true);
+	// An override already below the rate is applied as it is.
+	expect(limitsPending({ networkUpMbit: 1 }, { networkUpMbit: 1 }, upload)).toBe(false);
+	// The direction that was not slowed still compares as it is.
+	expect(limitsPending({ networkDownMbit: 50 }, { networkDownMbit: 50 }, upload)).toBe(
+		false,
+	);
+	expect(limitsPending({ networkDownMbit: 50 }, { networkDownMbit: 10 }, upload)).toBe(
+		true,
+	);
+	// A change made during the throttle is pending until the worker applies it.
+	expect(limitsPending({ networkUpMbit: 8 }, { networkUpMbit: 5 }, upload)).toBe(true);
+});
+
+test("a throttled workspace's override shows no pending note once the instance holds the lower value", async () => {
+	stubDetail(
+		detail({
+			workspace: { ...WORKSPACE, networkThrottle: NETWORK_THROTTLE },
+			limitsConfig: { networkUpMbit: 5 },
+			limitsApplied: { networkUpMbit: 2 },
+		}),
+	);
+	const panel = await openAlice();
+	const resources = within(panel).getByRole("region", { name: "Resources" });
+	expect(within(resources).getByTestId("detail-limits").textContent).toContain(
+		"5 Mbit/s upload",
+	);
+	expect(within(resources).queryByTestId("detail-limits-pending")).toBeNull();
 });
 
 test("the Limits dialog refuses a bad value, then sends numbers and nulls", async () => {
@@ -1732,7 +1943,7 @@ test("the Limits dialog refuses a bad value, then sends numbers and nulls", asyn
 	const section = within(panel).getByRole("region", { name: "Resources" });
 	expect(
 		await within(section).findByText(
-			"2 CPUs · 4 GiB memory (site value) · 2,000 processes (site value) · 200 Mbit/s network (site value)",
+			"2 CPUs · 4 GiB memory (site value) · 2,000 processes (site value) · 10 Mbit/s upload (site value) · 200 Mbit/s download (site value)",
 		),
 	).toBeDefined();
 	expect(within(section).getByTestId("detail-limits-pending").textContent).toBe(
@@ -1756,8 +1967,11 @@ test("the Limits dialog refuses a bad value, then sends numbers and nulls", asyn
 		"Site value: 4,096 MiB (4 GiB). Below what the workspace uses now, the kernel stops its largest process.",
 	);
 	expect(hint("CPUs")).toBe("Site value: 2. At most the host's CPU count.");
-	expect(hint("Network")).toBe(
-		"Site value: 200 Mbit/s. Up to this much each way. Cached Docker pulls count too.",
+	expect(hint("Upload")).toBe(
+		"Site value: 10 Mbit/s. Previews the student shares count too.",
+	);
+	expect(hint("Download")).toBe(
+		"Site value: 200 Mbit/s. Cached Docker pulls count too.",
 	);
 	const cpu = within(dialog).getByLabelText("CPUs") as HTMLInputElement;
 	expect(cpu.value).toBe("2");
@@ -1775,7 +1989,13 @@ test("the Limits dialog refuses a bad value, then sends numbers and nulls", asyn
 	await waitFor(() => expect(writes.length).toBe(1));
 	expect(writes[0]).toEqual({
 		url: `/admin/workspaces/${WORKSPACE.id}/limits`,
-		body: { cpu: null, memoryMiB: 2048, processes: null, networkMbit: null },
+		body: {
+			cpu: null,
+			memoryMiB: 2048,
+			processes: null,
+			networkUpMbit: null,
+			networkDownMbit: null,
+		},
 	});
 	expect(await screen.findByText("Limits saved")).toBeDefined();
 	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -1848,6 +2068,7 @@ test("the panel's toggletips are named after what they explain and open on click
 		"About Limits",
 		"About Disconnect grace",
 		"About CPU throttle",
+		"About Network throttle",
 		"About High memory",
 		"About Last input",
 		"About Rebuild workspace",

@@ -1,9 +1,11 @@
 ---
 # Incus stages each export here before streaming it to the host (ADR 0024).
 backup_volume_name: portikus-backups
-# The starting size: a default home plus the recovery quota, and 2 GiB for
-# tar and gzip.  portikus-backup-export grows it for any larger volume.
-backup_volume_size_gib: "{{ portikus_workspace_home_size_gib + portikus_workspace_recovery_size_gib + 2 }}"
+# The starting size: the recovery quota and 2 GiB for tar and gzip.  Homes
+# have no fixed size (each has its own, from the Settings tab or an
+# override), so portikus-backup-export and restore.sh grow this to each
+# volume they move, from that volume's own size.
+backup_volume_size_gib: "{{ portikus_workspace_recovery_size_gib | int + 2 }}"
 
 # The off-server copy on an apt-installed server (SPEC.md section 24.9),
 # named like the other settings an operator puts in portikus.yaml:

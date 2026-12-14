@@ -8,6 +8,7 @@ import {
 } from "@portikus/contracts";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
+import { shapingReport } from "../admin/health-shaping.js";
 import { type AgentClient, agentClientFor } from "../agent-client.js";
 import type { ServerDeps } from "../deps.js";
 import { apiRequestSeries } from "../health-series/api-requests.js";
@@ -105,7 +106,7 @@ export function registerAdminHealthRoutes(
 				}),
 			);
 
-			// Throttled or memory-flagged workspaces (ADR 0032).
+			// Throttled, network-slowed or memory-flagged workspaces (ADR 0032, ADR 0089).
 			const guarded = await db
 				.selectFrom("workspaces")
 				.innerJoin("users", "users.id", "workspaces.owner_user_id")
@@ -113,6 +114,7 @@ export function registerAdminHealthRoutes(
 					"workspaces.id",
 					"workspaces.cpu_throttle",
 					"workspaces.memory_flag",
+					"workspaces.network_throttle",
 					"users.id as owner_id",
 					"users.display_name",
 				])
@@ -120,12 +122,22 @@ export function registerAdminHealthRoutes(
 					eb.or([
 						eb("workspaces.cpu_throttle", "is not", null),
 						eb("workspaces.memory_flag", "is not", null),
+						eb("workspaces.network_throttle", "is not", null),
 					]),
 				)
 				.orderBy("users.display_name")
 				.execute();
 
 			const host = sampled?.host ?? null;
+			// The newest few readings, so a delta needs no second full sample.
+			const shapingRows = host?.shaping
+				? await db
+						.selectFrom("health_samples")
+						.select(sql<unknown>`sample->'host'->'shaping'`.as("shaping"))
+						.orderBy("observed_at", "desc")
+						.limit(3)
+						.execute()
+				: [];
 			// The daily check writes this beside the images.
 			const published = config.IMAGE_JOBS_DIR
 				? await readPublished(imagesDirOf(config.IMAGE_JOBS_DIR))
@@ -151,6 +163,7 @@ export function registerAdminHealthRoutes(
 							image: host.image,
 						}
 					: null,
+				shaping: shapingReport(shapingRows.map((row) => row.shaping)),
 				workspacesByState: Object.fromEntries(
 					states.map((row) => [row.state, Number(row.count)]),
 				),
@@ -172,6 +185,7 @@ export function registerAdminHealthRoutes(
 					owner: { id: row.owner_id, displayName: row.display_name },
 					cpuThrottle: row.cpu_throttle,
 					memoryFlag: row.memory_flag,
+					networkThrottle: row.network_throttle,
 				})),
 			};
 			return reply.header("cache-control", "no-store").send(body);

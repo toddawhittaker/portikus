@@ -1,4 +1,5 @@
-import type { EffectiveGuard, GuardConfig } from "./admin.js";
+import type { EffectiveGuard, GuardConfig, WorkspaceLimits } from "./admin.js";
+import type { NetworkThrottle } from "./workspace.js";
 
 /** The platform guard values as the `settings` row holds them (ADR 0032). */
 export interface GuardPlatform {
@@ -163,5 +164,64 @@ export function restartedBetween(
 	return (
 		(bothMarkers && prev.bootMarker !== cur.bootMarker) ||
 		cur.cpuUsageNs < prev.cpuUsageNs
+	);
+}
+
+/** The site's workspace limits as the `settings` row holds them (SPEC.md section 19.4). */
+export interface SiteLimits {
+	workspace_cpu: number;
+	workspace_memory_mib: number;
+	workspace_processes: number;
+	workspace_network_up_mbit: number;
+	workspace_network_down_mbit: number;
+}
+
+/** The settings columns a `SiteLimits` is read from. */
+export const SITE_LIMIT_COLUMNS = [
+	"workspace_cpu",
+	"workspace_memory_mib",
+	"workspace_processes",
+	"workspace_network_up_mbit",
+	"workspace_network_down_mbit",
+] as const satisfies readonly (keyof SiteLimits)[];
+
+/** Every limit an instance carries, as the worker sets and records it. */
+export type InstanceLimits = Required<WorkspaceLimits>;
+
+/**
+ * What one workspace's instance must have (SPEC.md section 19.4, ADR 0089):
+ * each override, else the site's value; a direction the network guard
+ * throttled gets the lower of that and the throttle's rate.
+ */
+export function instanceLimits(
+	limitsConfig: WorkspaceLimits | null,
+	site: SiteLimits,
+	networkThrottle: NetworkThrottle | null,
+): InstanceLimits {
+	const up = limitsConfig?.networkUpMbit ?? site.workspace_network_up_mbit;
+	const down = limitsConfig?.networkDownMbit ?? site.workspace_network_down_mbit;
+	const upRate = networkThrottle?.up?.rateMbit;
+	const downRate = networkThrottle?.down?.rateMbit;
+	return {
+		cpu: limitsConfig?.cpu ?? site.workspace_cpu,
+		memoryMiB: limitsConfig?.memoryMiB ?? site.workspace_memory_mib,
+		processes: limitsConfig?.processes ?? site.workspace_processes,
+		networkUpMbit: upRate === undefined ? up : Math.min(up, upRate),
+		networkDownMbit: downRate === undefined ? down : Math.min(down, downRate),
+	};
+}
+
+/** Whether the limits an instance was last given match the ones it must have. */
+export function sameInstanceLimits(
+	applied: WorkspaceLimits | null,
+	wanted: InstanceLimits,
+): boolean {
+	return (
+		applied !== null &&
+		applied.cpu === wanted.cpu &&
+		applied.memoryMiB === wanted.memoryMiB &&
+		applied.processes === wanted.processes &&
+		applied.networkUpMbit === wanted.networkUpMbit &&
+		applied.networkDownMbit === wanted.networkDownMbit
 	);
 }

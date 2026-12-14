@@ -91,6 +91,9 @@ import { down as down0090, up as up0090 } from "./0090_alert_kept_forwarded.js";
 import { down as down0091, up as up0091 } from "./0091_kept_alert_forwarded_mark.js";
 import { down as down0092, up as up0092 } from "./0092_reapply_workspace_limits.js";
 import { down as down0093, up as up0093 } from "./0093_workspace_errored_at.js";
+import { down as down0094, up as up0094 } from "./0094_network_usage.js";
+import { down as down0095, up as up0095 } from "./0095_last_network_lift_at.js";
+import { down as down0096, up as up0096 } from "./0096_profile_network_caps.js";
 
 /**
  * Static migration map. Avoids a filesystem provider so the migrator works
@@ -186,4 +189,7 @@ export const migrations: Record<string, Migration> = {
 	"0091_kept_alert_forwarded_mark": { up: up0091, down: down0091 },
 	"0092_reapply_workspace_limits": { up: up0092, down: down0092 },
 	"0093_workspace_errored_at": { up: up0093, down: down0093 },
+	"0094_network_usage": { up: up0094, down: down0094 },
+	"0095_last_network_lift_at": { up: up0095, down: down0095 },
+	"0096_profile_network_caps": { up: up0096, down: down0096 },
 };

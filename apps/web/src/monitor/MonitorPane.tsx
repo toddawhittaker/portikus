@@ -6,6 +6,7 @@
  * process's full command line (SPEC.md §18.3).
  */
 import type {
+	NetworkThrottle,
 	ProcessIdentity,
 	UsageProcess,
 	WorkspaceUsage,
@@ -27,6 +28,7 @@ import { sortAnnouncement, TableAnnouncement } from "../table/announce.js";
 import { SortHeader } from "../table/SortHeader.js";
 import { FullCommandButton, FullCommandText } from "./FullCommand.js";
 import { formatBytes, formatCpu, formatRate } from "./format.js";
+import { networkThrottleSummary } from "./networkThrottle.js";
 import {
 	compareProcesses,
 	keepOrder,
@@ -46,13 +48,42 @@ import {
 import { descendantsOf } from "./tree.js";
 import { cpuLoad, type LoadLevel, loadLevel, useWorkspaceUsage } from "./usage.js";
 
+/**
+ * A workspace's upload and download caps in Mbit/s, null where unknown, and
+ * the network guard's throttle (SPEC.md section 19.4).
+ */
+export interface NetworkCaps {
+	upMbit: number | null;
+	downMbit: number | null;
+	/** Set while the network guard has slowed the workspace (ADR 0089). */
+	throttle?: NetworkThrottle | null;
+}
+
+/** The caps and throttle from a Workspace view; each cap is null when unknown. */
+export function networkCapsOf(
+	workspace:
+		| {
+				networkUpMbit: number | null;
+				networkDownMbit: number | null;
+				networkThrottle?: NetworkThrottle | null;
+		  }
+		| undefined,
+): NetworkCaps | null {
+	if (!workspace) return null;
+	return {
+		upMbit: workspace.networkUpMbit,
+		downMbit: workspace.networkDownMbit,
+		throttle: workspace.networkThrottle ?? null,
+	};
+}
+
 export function MonitorPane({
 	workspaceId,
-	networkMbit = null,
+	networkCaps = null,
 }: {
 	workspaceId: string;
-	/** The workspace's bandwidth cap each way; null hides the line (SPEC.md section 19.4). */
-	networkMbit?: number | null;
+	/** The workspace's bandwidth caps; null hides the line (SPEC.md section 19.4). */
+	networkCaps?: NetworkCaps | null;
 }) {
 	const query = useWorkspaceUsage(workspaceId, true);
 	const usage = query.data;
@@ -65,7 +96,7 @@ export function MonitorPane({
 			</div>
 			<div className="pk-pane-body pk-monitor" data-testid="monitor">
 				{usage ? (
-					<Figures workspaceId={workspaceId} usage={usage} networkMbit={networkMbit} />
+					<Figures workspaceId={workspaceId} usage={usage} networkCaps={networkCaps} />
 				) : (
 					<p className="pk-hint" data-testid="monitor-status">
 						{query.isError ? "Usage could not be read." : "Reading usage…"}
@@ -118,11 +149,11 @@ function treeOf(stopping: Stopping): UsageProcess[] | null {
 function Figures({
 	workspaceId,
 	usage,
-	networkMbit,
+	networkCaps,
 }: {
 	workspaceId: string;
 	usage: WorkspaceUsage;
-	networkMbit: number | null;
+	networkCaps: NetworkCaps | null;
 }) {
 	const { monitorSort: sort, setMonitorSort } = useRightPaneState();
 	// The sort lives in the right pane, so a notice can open Monitor sorted; only a press is spoken.
@@ -307,14 +338,37 @@ function Figures({
 					<span>{formatBytes(usage.disk.usedBytes)}</span> /{" "}
 					<span>{formatBytes(usage.disk.totalBytes)}</span>
 				</dd>
-				{networkMbit === null ? null : (
+				{networkCaps !== null &&
+				(networkCaps.upMbit !== null || networkCaps.downMbit !== null) ? (
 					<>
 						<dt>Network</dt>
 						<dd data-testid="monitor-network-limit">
-							up to <span>{networkMbit.toLocaleString("en-US")} Mbit/s</span> each way
+							up to{" "}
+							{networkCaps.upMbit === null ? null : (
+								<>
+									<span>{networkCaps.upMbit.toLocaleString("en-US")} Mbit/s</span> up
+								</>
+							)}
+							{networkCaps.upMbit !== null && networkCaps.downMbit !== null
+								? ", "
+								: null}
+							{networkCaps.downMbit === null ? null : (
+								<>
+									<span>{networkCaps.downMbit.toLocaleString("en-US")} Mbit/s</span>{" "}
+									down
+								</>
+							)}
 						</dd>
 					</>
-				)}
+				) : null}
+				{networkCaps?.throttle ? (
+					<>
+						<dt>Guard</dt>
+						<dd className="pk-monitor-slowed" data-testid="monitor-network-throttle">
+							{networkThrottleSummary(networkCaps.throttle)}
+						</dd>
+					</>
+				) : null}
 				<dt>Receive</dt>
 				<dd data-testid="monitor-receive">
 					{formatRate(usage.network.receiveBytesPerSecond)}

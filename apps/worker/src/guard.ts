@@ -6,11 +6,15 @@ import {
 	GUARD_SAMPLE_SECONDS,
 	type InstanceUsage,
 	idleLift,
-	restartedBetween,
+	instanceLimits,
+	latestRun,
+	newRunBetween,
 	SAMPLE_RETENTION_MINUTES,
+	SITE_LIMIT_COLUMNS,
 	THROTTLE_LIFTED_TITLE,
 	type ThrottleHoldPlatform,
 	throttleHold,
+	WorkspaceLimits,
 } from "@portikus/contracts";
 import {
 	type Database,
@@ -22,7 +26,13 @@ import { errorMessage, type Logger } from "@portikus/observability";
 import { type Kysely, sql } from "kysely";
 import { type ControllerClient, controllerErrorCode } from "./controller-client.js";
 import { startLoop } from "./loop.js";
+import {
+	createThrottleReader,
+	judgeNetwork,
+	NETWORK_GUARD_COLUMNS,
+} from "./network-guard.js";
 import { createRetryGate } from "./retry-gate.js";
+import { usageSampleOf } from "./usage-sum.js";
 
 /** How long one usage listing may take before the tick gives up. */
 const USAGE_BUDGET_MS = 20_000;
@@ -35,37 +45,6 @@ export interface GuardOptions {
 }
 
 type Throttle = NonNullable<Database["workspaces"]["cpu_throttle"]["__select__"]>;
-
-interface RunSample {
-	observed_at: Date;
-	cpu_usage_ns: string;
-	boot_marker: string | null;
-}
-
-/** The shared restart test over the stored row shape. */
-function restartedBetweenRows(prev: RunSample, cur: RunSample): boolean {
-	return restartedBetween(
-		{ bootMarker: prev.boot_marker, cpuUsageNs: BigInt(prev.cpu_usage_ns) },
-		{ bootMarker: cur.boot_marker, cpuUsageNs: BigInt(cur.cpu_usage_ns) },
-	);
-}
-
-/**
- * The samples since the latest restart: what restartedBetween says, or a gap
- * of more than two sample intervals, which is where a stop left no samples.
- */
-function latestRun<T extends RunSample>(samples: T[]): T[] {
-	let runStart = 0;
-	for (let i = 1; i < samples.length; i++) {
-		const prev = samples[i - 1];
-		const cur = samples[i];
-		if (!prev || !cur) continue;
-		const gapMs = cur.observed_at.getTime() - prev.observed_at.getTime();
-		if (restartedBetweenRows(prev, cur) || gapMs > 2 * GUARD_SAMPLE_SECONDS * 1000)
-			runStart = i;
-	}
-	return samples.slice(runStart);
-}
 
 /** The mean of each sample's memory use as a percentage of its limit. */
 function averageMemoryPercent(
@@ -86,7 +65,7 @@ function round1(value: number): number {
  * instance's CPU time and memory from the controller, stores one sample per
  * running workspace, throttles a workspace whose CPU average over the window
  * is above its threshold, lifts a throttle once the workspace has been
- * quiet, flags one whose memory average is, and makes each
+ * quiet, flags one whose memory average is, runs the network guard, and makes each
  * instance's CPU allowance match the database. A failed allowance write is
  * audited once and retried on the next tick.
  */
@@ -95,6 +74,7 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 	const now = options.now ?? (() => new Date());
 	// No rest: a failed allowance write is tried again on the next tick, and audited once.
 	const gate = createRetryGate<string | null>({ now });
+	const readThrottle = createThrottleReader(logger);
 
 	return async function tick(): Promise<void> {
 		try {
@@ -148,6 +128,8 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 				"cpu_idle_lift_percent",
 				"cpu_throttle_hold_after",
 				"cpu_throttle_hold_hours",
+				...NETWORK_GUARD_COLUMNS,
+				...SITE_LIMIT_COLUMNS,
 			])
 			.where("id", "=", 1)
 			.executeTakeFirst();
@@ -162,6 +144,8 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 				"guard_config",
 				"cpu_throttle",
 				"memory_flag",
+				"network_throttle",
+				"limits_config",
 			])
 			.where("state", "=", "running")
 			.where("incus_instance_name", "is not", null)
@@ -184,7 +168,44 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 				throttle = null;
 			else if (!throttle)
 				throttle = await judgeCpu(row.id, inst, effective, settings, at);
-			if (!row.memory_flag) await judgeMemory(row.id, effective, at);
+			// The memory and network judgements are logged and isolated, so a
+			// failure in one never stops the allowance below from reaching the instance.
+			if (!row.memory_flag) {
+				try {
+					await judgeMemory(row.id, effective, at);
+				} catch (e) {
+					logger.warn(
+						{ workspaceId: row.id, error: errorMessage(e) },
+						"guard memory check failed",
+					);
+				}
+			}
+			try {
+				const networkThrottle = readThrottle(row.id, row.network_throttle);
+				// The caps in force price the time before a reboot no counter kept.
+				const config = WorkspaceLimits.safeParse(row.limits_config ?? {});
+				const limits = instanceLimits(
+					config.success ? config.data : null,
+					settings,
+					networkThrottle,
+				);
+				await judgeNetwork(
+					db,
+					logger,
+					{
+						id: row.id,
+						network_throttle: networkThrottle,
+						caps: { upMbit: limits.networkUpMbit, downMbit: limits.networkDownMbit },
+					},
+					settings,
+					at,
+				);
+			} catch (e) {
+				logger.warn(
+					{ workspaceId: row.id, error: errorMessage(e) },
+					"guard network check failed",
+				);
+			}
 		}
 		await syncAllowance(row.id, inst, throttle?.allowance ?? null);
 	}
@@ -204,6 +225,8 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 				cpu_limit: inst.cpuLimit,
 				memory_bytes: inst.memoryBytes,
 				memory_limit_bytes: inst.memoryLimitBytes,
+				rx_bytes: inst.rxBytes,
+				tx_bytes: inst.txBytes,
 			})
 			.execute();
 	}
@@ -233,7 +256,14 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 		if (!anchor) return null;
 		const samples = await db
 			.selectFrom("workspace_usage_samples")
-			.select(["observed_at", "cpu_usage_ns", "boot_marker", "cpu_limit"])
+			.select([
+				"observed_at",
+				"cpu_usage_ns",
+				"boot_marker",
+				"cpu_limit",
+				"rx_bytes",
+				"tx_bytes",
+			])
 			.where("workspace_id", "=", id)
 			.where("observed_at", ">=", anchor.observed_at)
 			.where("observed_at", "<=", at)
@@ -246,7 +276,7 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 			const cur = samples[i];
 			if (!prev || !cur) continue;
 			const after = BigInt(cur.cpu_usage_ns);
-			if (restartedBetweenRows(prev, cur)) {
+			if (newRunBetween(usageSampleOf(prev), usageSampleOf(cur))) {
 				const gapMs = cur.observed_at.getTime() - prev.observed_at.getTime();
 				const tailMs = Math.min(Math.max(gapMs, 0), GUARD_SAMPLE_SECONDS * 1000);
 				usedNs += after + BigInt(tailMs) * 1_000_000n * BigInt(cur.cpu_limit);
@@ -320,7 +350,7 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 	 * above the threshold; returns the new row. Usage is remembered across
 	 * restarts: the CPU time between consecutive
 	 * samples is summed and stopped time counts as no use. Across a restart
-	 * (see restartedBetween) the later counter counts in full, plus the time
+	 * (see newRunBetween) the later counter counts in full, plus the time
 	 * before the restart, up to one sample interval, as full use: a reboot
 	 * from inside the workspace must not hide what ran before it (security
 	 * review, SPEC.md 19.4). The first judgement waits until the
@@ -422,9 +452,9 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 	/**
 	 * Flag when memory averages above the threshold over the window, judged
 	 * per run: only samples since the latest restart count, and at least
-	 * half a window of them is needed (SPEC.md 19.4). A restart is
-	 * what restartedBetween says, or a gap of more than two sample
-	 * intervals, which is where a stop left no samples.
+	 * half a window of them is needed (SPEC.md 19.4). A restart is what
+	 * latestRun says: a new boot, a counter going down, or a gap where a
+	 * stop left no samples.
 	 */
 	async function judgeMemory(
 		id: string,
@@ -438,6 +468,9 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 				"observed_at",
 				"cpu_usage_ns",
 				"boot_marker",
+				"cpu_limit",
+				"rx_bytes",
+				"tx_bytes",
 				"memory_bytes",
 				"memory_limit_bytes",
 			])
@@ -447,7 +480,7 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 			.orderBy("observed_at", "asc")
 			.orderBy("id", "asc")
 			.execute();
-		const samples = latestRun(all);
+		const samples = latestRun(all.map((row) => ({ ...usageSampleOf(row), ...row })));
 		if (samples.length === 0 || samples.length < effective.windowMinutes / 2) return;
 		const average = averageMemoryPercent(samples);
 		if (!(average > effective.memoryThresholdPercent)) return;

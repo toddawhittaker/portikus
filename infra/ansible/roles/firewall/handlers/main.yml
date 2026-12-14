@@ -11,3 +11,19 @@
   ansible.builtin.systemd:
     name: nftables
     state: reloaded
+
+- name: Reload systemd for traffic shaping
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+# A restart deletes the qdisc and builds it again from the settings.
+- name: Apply traffic shaping
+  ansible.builtin.systemd_service:
+    name: portikus-traffic-shaping.service
+    state: restarted
+
+# Writes the file now rather than at the timer's next tick.
+- name: Refresh the shaping status
+  ansible.builtin.systemd_service:
+    name: portikus-shaping-status.service
+    state: started

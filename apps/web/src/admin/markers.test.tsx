@@ -70,6 +70,37 @@ test("a throttled or memory-flagged workspace adds its tags after the account's"
 	expect(markerLabels(NONE, null)).toEqual([]);
 });
 
+test("a network throttle adds Throttled (network), after CPU's and before High memory", () => {
+	const network = {
+		at: "2026-09-25T12:00:00.000Z",
+		windowMinutes: 15,
+		up: { averageMbit: 7, thresholdMbit: 5, rateMbit: 2 },
+		down: null,
+	};
+	const flag = {
+		at: "2026-09-25T12:00:00.000Z",
+		averagePercent: 93,
+		thresholdPercent: 90,
+		windowMinutes: 30,
+	};
+	expect(
+		markerLabels(NONE, {
+			cpuThrottle: null,
+			memoryFlag: null,
+			networkThrottle: network,
+		}),
+	).toEqual(["Throttled (network)"]);
+	expect(
+		markerLabels(
+			{ ...NONE, stale: true },
+			{ cpuThrottle: null, memoryFlag: flag, networkThrottle: network },
+		),
+	).toEqual(["Stale", "Throttled (network)", "High memory"]);
+	expect(
+		markerLabels(NONE, { cpuThrottle: null, memoryFlag: null, networkThrottle: null }),
+	).toEqual([]);
+});
+
 test("the image reads as current, older, or just its label", () => {
 	expect(imageText({ label: "2026.09.9", fingerprint: "abc", current: true })).toBe(
 		"2026.09.9 · current",

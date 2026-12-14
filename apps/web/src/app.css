@@ -728,3 +728,8 @@ body {
 :is(h1, h2, h3, h4)[tabindex="-1"]:focus {
 	outline: none;
 }
+/* Except where focus moved here because the button that was clicked is gone: that spot shows. */
+:is(h1, h2, h3, h4)[tabindex="-1"].pk-focus-ring:focus {
+	outline: var(--ring-width) solid var(--focus);
+	outline-offset: var(--ring-offset);
+}

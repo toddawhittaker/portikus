@@ -1,21 +1,28 @@
 import type { UpdatePlatformSettingsRequest } from "@portikus/contracts";
-import { Icon } from "@portikus/ui";
+import { Checkbox, Icon } from "@portikus/ui";
 import type { FormEvent, ReactNode } from "react";
+import { useSiteLimits } from "../health/queries.js";
 import { Notice } from "../Notice.js";
 import { usePlatformSettings } from "../queries.js";
-import { useDraft } from "./draft.js";
-import { GuardPreview } from "./GuardPreview.js";
+import { useDraft, type Values } from "./draft.js";
+import { GuardPreview, NetworkPreview } from "./GuardPreview.js";
 import {
+	FLAG_SETTINGS,
+	type FlagKey,
+	limitsRefusalField,
 	NUMBER_SETTINGS,
 	type NumberKey,
+	networkRateErrors,
+	networkRefusalField,
 	numberBody,
+	savedFlags,
 	savedTexts,
 	withUnit,
 } from "./numberSettings.js";
 import { PerWorkspaceNote } from "./PerWorkspaceNote.js";
 import { footerState, SaveFooter } from "./SaveFooter.js";
 import { SectionCard, SectionGroup, SectionNotLoaded } from "./SectionCard.js";
-import { SettingRow, SettingRowSkeleton, SettingRows } from "./SettingRow.js";
+import { NotSaved, SettingRow, SettingRowSkeleton, SettingRows } from "./SettingRow.js";
 import { useFocusFirstError, useSaveSettings } from "./save.js";
 import { SECTIONS, type SettingsSection } from "./sections.js";
 import { useReportUnsaved } from "./unsaved.js";
@@ -69,33 +76,100 @@ const GUARD_KEYS = [
 	...ADVANCED_GROUPS.flatMap((group) => group.keys),
 ] as const satisfies readonly NumberKey[];
 
+/** The network guard's boxes, by group; its names follow the CPU guard's. */
+const NETWORK_GROUPS = [
+	{
+		id: "network-trip",
+		title: "Count it as heavy",
+		keys: [
+			"networkGuardWindowMinutes",
+			"networkGuardUpThresholdMbit",
+			"networkGuardDownThresholdMbit",
+		],
+	},
+	{
+		id: "network-rate",
+		title: "Slow it to",
+		keys: ["networkThrottleUpMbit", "networkThrottleDownMbit"],
+	},
+	{
+		id: "network-lift",
+		title: "Give full speed back",
+		keys: ["networkGuardLiftMinutes"],
+	},
+] as const satisfies readonly GuardGroup[];
+
+const NETWORK_KEYS = NETWORK_GROUPS.flatMap((group) => group.keys);
+
+/** The site's workspace limits, by group (SPEC.md section 19.4). */
+const LIMIT_GROUPS = [
+	{
+		id: "limits-running",
+		title: "While a workspace runs",
+		keys: [
+			"workspaceCpu",
+			"workspaceMemoryMiB",
+			"workspaceProcesses",
+			"workspaceNetworkUpMbit",
+			"workspaceNetworkDownMbit",
+		],
+		description:
+			"Running workspaces pick up a change within a minute. A limit set on one workspace's panel overrides these.",
+	},
+	{
+		id: "limits-new",
+		title: "When a workspace is created",
+		keys: ["workspaceHomeGiB", "workspaceDockerGiB"],
+		description:
+			"New workspaces only. A workspace that already exists keeps its size until you raise it from its Edit quotas.",
+	},
+] as const satisfies readonly (GuardGroup & { description: string })[];
+
+const LIMIT_KEYS = LIMIT_GROUPS.flatMap((group) => group.keys);
+
+/** What a section's layout draws with: its rows, tick boxes and the live boxes' text. */
+interface LayoutParts<K extends NumberKey, F extends FlagKey> {
+	row: (key: K) => ReactNode;
+	/** The box's current text, saved or not, for a preview that follows the edits. */
+	value: (key: K) => string | undefined;
+	flag: (key: F) => ReactNode;
+	/** A tick box as it stands, saved or not. */
+	on: (key: F) => boolean;
+}
+
 /**
  * A section of number settings: the form, its rows and its footer. `layout`
- * places the rows, so the guard can put them in groups.
+ * places the rows, so the guard can put them in groups. `flags` are tick
+ * boxes saved with the numbers; `check` finds a refusal that needs two boxes.
  */
-function NumberSection<K extends NumberKey>({
+function NumberSection<K extends NumberKey, F extends FlagKey = never>({
 	section,
 	description,
 	more,
 	keys,
+	flags = [],
 	saveLabel,
 	announceLoadFailure,
+	check,
+	fieldOfRefusal,
 	layout,
 }: {
 	section: SettingsSection;
 	description: ReactNode;
 	more?: ReactNode;
 	keys: readonly K[];
+	flags?: readonly F[];
 	saveLabel: string;
 	announceLoadFailure: boolean;
-	layout: (
-		row: (key: K) => ReactNode,
-		/** The box's current text, saved or not, for a preview that follows the edits. */
-		value: (key: K) => string | undefined,
-	) => ReactNode;
+	check?: (value: (key: K) => string | undefined) => Partial<Record<K, string>>;
+	/** The box a server refusal is about, so it is marked there instead of only in the footer. */
+	fieldOfRefusal?: (message: string, changed: readonly string[]) => K | null;
+	layout: (parts: LayoutParts<K, F>) => ReactNode;
 }) {
 	const settings = usePlatformSettings();
-	const saved = savedTexts(keys, settings.data as Record<K, number> | undefined);
+	const texts = savedTexts(keys, settings.data as Record<K, number> | undefined);
+	const ticks = savedFlags(flags, settings.data as Record<F, boolean> | undefined);
+	const saved: Values | undefined = texts && ticks ? { ...texts, ...ticks } : undefined;
 	const draft = useDraft(saved);
 	const save = useSaveSettings();
 	const focusFirstError = useFocusFirstError(draft.errors, fieldId);
@@ -104,13 +178,33 @@ function NumberSection<K extends NumberKey>({
 	function submit(event: FormEvent) {
 		event.preventDefault();
 		if (draft.changed.length === 0 || save.pending) return;
-		const result = numberBody(draft.changed, (key) => draft.value(key) ?? "");
-		if ("errors" in result) {
-			draft.refuse(result.errors);
+		const numeric = draft.changed.filter((key): key is K & string =>
+			keys.includes(key as K),
+		);
+		const result = numberBody(numeric, (key) => String(draft.value(key) ?? ""));
+		const refused =
+			"errors" in result
+				? result.errors
+				: check?.((key) => String(draft.value(key) ?? ""));
+		if (refused && Object.keys(refused).length > 0) {
+			draft.refuse(refused);
 			focusFirstError();
 			return;
 		}
-		save.send(result.body as UpdatePlatformSettingsRequest, draft);
+		const body: Record<string, number | boolean | undefined> =
+			"body" in result ? { ...result.body } : {};
+		for (const key of flags) {
+			if (draft.isChanged(key)) body[key] = draft.value(key) === true;
+		}
+		save.send(body as unknown as UpdatePlatformSettingsRequest, {
+			...draft,
+			fail(message: string) {
+				const key = fieldOfRefusal?.(message, draft.changed) ?? null;
+				if (key === null) return draft.fail(message);
+				draft.refuse({ [key]: message } as Partial<Record<K, string>>);
+				focusFirstError();
+			},
+		});
 	}
 
 	if (!saved) {
@@ -121,10 +215,12 @@ function NumberSection<K extends NumberKey>({
 				read={settings}
 				announce={announceLoadFailure}
 				// The same layout with each row's shape, so nothing moves when the values arrive.
-				skeleton={layout(
-					(key) => <SettingRowSkeleton key={key} />,
-					() => undefined,
-				)}
+				skeleton={layout({
+					row: (key) => <SettingRowSkeleton key={key} />,
+					value: () => undefined,
+					flag: (key) => <SettingRowSkeleton key={key} />,
+					on: () => false,
+				})}
 			/>
 		);
 	}
@@ -141,10 +237,29 @@ function NumberSection<K extends NumberKey>({
 				unit={setting.unit}
 				meta={setting.meta}
 				inputMode={setting.inputMode}
-				value={draft.value(key) ?? ""}
-				was={draft.isChanged(key) ? withUnit(saved[key], setting.unit) : null}
+				value={String(draft.value(key) ?? "")}
+				was={draft.isChanged(key) ? withUnit(String(saved[key]), setting.unit) : null}
 				error={draft.errors[key]}
 				onChange={(value) => draft.edit(key, value)}
+			/>
+		);
+	};
+	const flag = (key: F) => {
+		const setting = FLAG_SETTINGS[key];
+		return (
+			<Checkbox
+				key={key}
+				label={setting.label}
+				description={
+					<>
+						{setting.description}
+						{draft.isChanged(key) ? (
+							<NotSaved was={saved[key] === true ? "on" : "off"} />
+						) : null}
+					</>
+				}
+				checked={draft.value(key) === true}
+				onChange={(event) => draft.edit(key, event.target.checked)}
 			/>
 		);
 	};
@@ -152,7 +267,12 @@ function NumberSection<K extends NumberKey>({
 	return (
 		<SectionCard section={section} description={description} more={more}>
 			<form className="grid min-w-0 gap-5" noValidate onSubmit={submit}>
-				{layout(row, (key) => draft.value(key))}
+				{layout({
+					row,
+					value: (key) => String(draft.value(key) ?? ""),
+					flag,
+					on: (key) => draft.value(key) === true,
+				})}
 				<SaveFooter
 					id={section.id}
 					count={draft.changed.length}
@@ -181,7 +301,7 @@ export function StopSection() {
 			saveLabel="Save stop times"
 			// The first section speaks for all four that share one read.
 			announceLoadFailure
-			layout={(row) => <SettingRows>{STOP_KEYS.map(row)}</SettingRows>}
+			layout={({ row }) => <SettingRows>{STOP_KEYS.map(row)}</SettingRows>}
 		/>
 	);
 }
@@ -200,7 +320,7 @@ export function GuardSection() {
 			keys={GUARD_KEYS}
 			saveLabel="Save resource guard"
 			announceLoadFailure={false}
-			layout={(row, value) => (
+			layout={({ row, value }) => (
 				<>
 					<GuardPreview value={value} />
 					<SettingRows>{row("guardWindowMinutes")}</SettingRows>
@@ -223,6 +343,81 @@ export function GuardSection() {
 }
 
 /**
+ * Slows one direction of a workspace's network when it stays heavy
+ * (SPEC.md section 19.4, ADR 0089). The tick box turns the guard off for the
+ * whole site; the numbers stay saved while it is off.
+ */
+export function NetworkGuardSection() {
+	return (
+		<NumberSection
+			section={SECTIONS.network}
+			description="Slows the upload or the download of a workspace that keeps its network busy for a long time, such as seeding a torrent or pulling a large dataset on repeat."
+			more="Only the direction that was heavy is slowed, so a heavy download does not slow git push or the coding agent. The workspace's owner is told, and so is every administrator, without a name. Docker pulls count toward a download, cached or not."
+			keys={NETWORK_KEYS}
+			flags={NETWORK_FLAGS}
+			saveLabel="Save network guard"
+			announceLoadFailure={false}
+			check={networkRateErrors}
+			fieldOfRefusal={networkRefusalField}
+			layout={({ row, value, flag, on }) => (
+				<>
+					<NetworkPreview value={value} enabled={on("networkGuardEnabled")} />
+					{flag("networkGuardEnabled")}
+					{NETWORK_GROUPS.map((group) => (
+						<SectionGroup key={group.id} id={group.id} title={group.title}>
+							<SettingRows>{group.keys.map(row)}</SettingRows>
+						</SectionGroup>
+					))}
+				</>
+			)}
+		/>
+	);
+}
+
+const NETWORK_FLAGS = ["networkGuardEnabled"] as const satisfies readonly FlagKey[];
+
+/**
+ * The limits every workspace gets unless its own panel says otherwise
+ * (SPEC.md section 19.4), and the sizes a new workspace's volumes start at.
+ */
+export function WorkspaceLimitsSection() {
+	const hostCpus = useSiteLimits().data?.host?.cpuCount ?? null;
+	return (
+		<NumberSection
+			section={SECTIONS.limits}
+			description="What each workspace may use: CPUs, memory, processes, upload and download, and the size of a new workspace's home and Docker volumes."
+			more={<PerWorkspaceNote />}
+			keys={LIMIT_KEYS}
+			saveLabel="Save workspace limits"
+			announceLoadFailure={false}
+			fieldOfRefusal={limitsRefusalField}
+			check={(value) => {
+				const cpus = Number(value("workspaceCpu"));
+				return hostCpus !== null && cpus > hostCpus
+					? {
+							workspaceCpu: `This host has only ${hostCpus} ${hostCpus === 1 ? "CPU" : "CPUs"}.`,
+						}
+					: {};
+			}}
+			layout={({ row }) => (
+				<>
+					{LIMIT_GROUPS.map((group) => (
+						<SectionGroup
+							key={group.id}
+							id={group.id}
+							title={group.title}
+							description={group.description}
+						>
+							<SettingRows>{group.keys.map(row)}</SettingRows>
+						</SectionGroup>
+					))}
+				</>
+			)}
+		/>
+	);
+}
+
+/**
  * How long student data is kept (SPEC.md section 25.10). Changing it
  * asks for step-up, which the request layer prompts for. Due students who
  * could not be warned are kept, and counted here so email gets fixed.
@@ -237,7 +432,7 @@ export function RetentionSection() {
 			keys={RETENTION_KEYS}
 			saveLabel="Save student data"
 			announceLoadFailure={false}
-			layout={(row) => (
+			layout={({ row }) => (
 				<>
 					{unwarned > 0 ? <UnwarnedNotice count={unwarned} /> : null}
 					<SettingRows>{RETENTION_KEYS.map(row)}</SettingRows>

@@ -9,7 +9,6 @@ import {
 	type GuardConfig,
 	isQuotaGrowOnly,
 	QUOTA_SHRINK_MESSAGE,
-	type QuotaConfig,
 	type StorageFigure,
 	THROTTLE_LIFTED_TITLE,
 	UpdateGuardRequest,
@@ -21,12 +20,8 @@ import {
 import { type Database, recordAudit, recordNotification } from "@portikus/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { type Kysely, sql } from "kysely";
-import {
-	iso,
-	loadHostCpu,
-	loadImageFacts,
-	toImageVersion,
-} from "../admin/workspace-summary.js";
+import { capacityRefusal, loadHostCapacity } from "../admin/host-capacity.js";
+import { iso, loadImageFacts, toImageVersion } from "../admin/workspace-summary.js";
 import {
 	AgentCallError,
 	type AgentClient,
@@ -36,7 +31,12 @@ import {
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError, sendWorkspaceNotFound, UuidParam } from "../http.js";
 import type { ListeningRegistry } from "../preview/registry.js";
-import { type WorkspaceRow, workspaceView } from "../workspaces/workspace-view.js";
+import {
+	loadWorkspaceSettings,
+	siteVolumeSizes,
+	type WorkspaceRow,
+	workspaceView,
+} from "../workspaces/workspace-view.js";
 
 const adminOnly = { preHandler: requireRole("administrator") };
 
@@ -161,11 +161,6 @@ export function registerAdminWorkspaceRoutes(
 	app: FastifyInstance,
 	{ db, config, registry }: ServerDeps & { registry: ListeningRegistry },
 ): void {
-	const defaults: QuotaConfig = {
-		homeGiB: config.WORKSPACE_HOME_SIZE_GIB,
-		dockerGiB: config.WORKSPACE_DOCKER_SIZE_GIB,
-	};
-
 	async function loadRow(id: string): Promise<WorkspaceRow | null> {
 		const row = await db
 			.selectFrom("workspaces")
@@ -338,7 +333,7 @@ export function registerAdminWorkspaceRoutes(
 		const stored = row.quota_config;
 		const from = stored
 			? { homeGiB: stored.homeGiB, dockerGiB: stored.dockerGiB }
-			: defaults;
+			: siteVolumeSizes(await loadWorkspaceSettings(db));
 		const to = body;
 		if (!isQuotaGrowOnly(from, to)) {
 			return sendError(reply, 400, "VALIDATION_FAILED", QUOTA_SHRINK_MESSAGE);
@@ -433,19 +428,44 @@ export function registerAdminWorkspaceRoutes(
 	});
 
 	/**
-	 * Lift a throttle or clear a memory flag. The samples go too, so the
-	 * workspace gets a full new window before it can be judged again; the
-	 * worker removes the allowance on its next tick (ADR 0032).
+	 * What lifting each guard mark does. A CPU lift or a cleared memory flag
+	 * drops the samples, so the workspace gets a full new window before it
+	 * is judged again (ADR 0032). A network lift keeps them, as the CPU guard
+	 * reads the same table; the network guard judges only samples after the
+	 * lift (ADR 0089). The worker brings the instance in line on its next tick.
 	 */
+	const GUARD_MARKS = {
+		cpu_throttle: {
+			action: "workspace.cpu_throttle_lifted",
+			deletesSamples: true,
+			notice: "An administrator lifted its processor limit.",
+			notSet: ["NOT_THROTTLED", "This workspace is not throttled."],
+		},
+		network_throttle: {
+			action: "workspace.network_throttle_lifted",
+			deletesSamples: false,
+			notice: "An administrator lifted its network limit.",
+			notSet: ["NOT_THROTTLED", "This workspace's network is not throttled."],
+		},
+		memory_flag: {
+			action: "workspace.memory_flag_cleared",
+			deletesSamples: true,
+			notice: null,
+			notSet: ["NOT_FLAGGED", "This workspace is not flagged."],
+		},
+	} as const;
+
+	/** Lift a throttle or clear a memory flag, audited, telling the owner of a lift. */
 	async function clearGuardMark(
 		request: FastifyRequest,
 		reply: FastifyReply,
-		mark: "cpu_throttle" | "memory_flag",
+		mark: keyof typeof GUARD_MARKS,
 	) {
 		const actor = requireUser(request);
 		const params = parseOr400(UuidParam, request.params, reply);
 		if (!params) return;
 		const id = params.id;
+		const how = GUARD_MARKS[mark];
 		const outcome = await db.transaction().execute(async (trx) => {
 			const cleared = await trx
 				.updateTable("workspaces")
@@ -457,26 +477,25 @@ export function registerAdminWorkspaceRoutes(
 			if (!cleared) {
 				return (await workspaceExists(trx, id)) ? "not_set" : "not_found";
 			}
-			await trx
-				.deleteFrom("workspace_usage_samples")
-				.where("workspace_id", "=", id)
-				.execute();
+			if (how.deletesSamples) {
+				await trx
+					.deleteFrom("workspace_usage_samples")
+					.where("workspace_id", "=", id)
+					.execute();
+			}
 			await recordAudit(trx, {
 				actor: `user:${actor.id}`,
 				target: id,
-				action:
-					mark === "cpu_throttle"
-						? "workspace.cpu_throttle_lifted"
-						: "workspace.memory_flag_cleared",
+				action: how.action,
 				result: "ok",
 				metadata: { reason: "administrator" },
 			});
 			// Written whether or not a page is open (SPEC.md 19.4).
-			if (mark === "cpu_throttle") {
+			if (how.notice) {
 				await recordNotification(trx, cleared.owner_user_id, {
 					tone: "success",
 					title: THROTTLE_LIFTED_TITLE,
-					body: "An administrator lifted its processor limit.",
+					body: how.notice,
 				});
 			}
 			return "cleared";
@@ -485,15 +504,19 @@ export function registerAdminWorkspaceRoutes(
 			return sendWorkspaceNotFound(reply);
 		}
 		if (outcome === "not_set") {
-			return mark === "cpu_throttle"
-				? sendError(reply, 409, "NOT_THROTTLED", "This workspace is not throttled.")
-				: sendError(reply, 409, "NOT_FLAGGED", "This workspace is not flagged.");
+			return sendError(reply, 409, how.notSet[0], how.notSet[1]);
 		}
 		return reply.status(204).send();
 	}
 
 	app.post("/admin/workspaces/:id/lift-throttle", adminOnly, async (request, reply) =>
 		clearGuardMark(request, reply, "cpu_throttle"),
+	);
+
+	app.post(
+		"/admin/workspaces/:id/lift-network-throttle",
+		adminOnly,
+		async (request, reply) => clearGuardMark(request, reply, "network_throttle"),
 	);
 
 	app.post(
@@ -504,7 +527,7 @@ export function registerAdminWorkspaceRoutes(
 
 	/**
 	 * Set one workspace's CPU, memory, process and network limits; null uses
-	 * the profile, and the worker applies the change (SPEC.md sections 19.4, 20.1).
+	 * the site's value, and the worker applies the change (SPEC.md sections 19.4, 20.1).
 	 */
 	app.put("/admin/workspaces/:id/limits", adminOnly, async (request, reply) => {
 		const actor = requireUser(request);
@@ -513,20 +536,22 @@ export function registerAdminWorkspaceRoutes(
 		const body = parseOr400(UpdateLimitsRequest, request.body ?? {}, reply);
 		if (!body) return reply;
 		const id = params.id;
-		const host = await loadHostCpu(db);
-		if (body.cpu !== null && host && body.cpu > host.cpuCount) {
-			return sendError(
-				reply,
-				400,
-				"VALIDATION_FAILED",
-				`This host has only ${host.cpuCount} CPUs.`,
-			);
-		}
+		const capacity = capacityRefusal(body, await loadHostCapacity(db), false);
+		if (capacity)
+			return sendError(reply, capacity.status, capacity.code, capacity.message);
+		const site = await db
+			.selectFrom("settings")
+			.select("workspace_cpu")
+			.where("id", "=", 1)
+			.executeTakeFirst();
 		const to: WorkspaceLimits = {};
 		if (body.cpu !== null) to.cpu = body.cpu;
 		if (body.memoryMiB !== null) to.memoryMiB = body.memoryMiB;
 		if (body.processes !== null) to.processes = body.processes;
-		if (typeof body.networkMbit === "number") to.networkMbit = body.networkMbit;
+		if (typeof body.networkUpMbit === "number") to.networkUpMbit = body.networkUpMbit;
+		if (typeof body.networkDownMbit === "number") {
+			to.networkDownMbit = body.networkDownMbit;
+		}
 
 		const found = await db.transaction().execute(async (trx) => {
 			const row = await trx
@@ -537,9 +562,12 @@ export function registerAdminWorkspaceRoutes(
 				.executeTakeFirst();
 			if (!row) return false;
 			const from: WorkspaceLimits = row.limits_config ?? {};
-			// A body without the network cap keeps the stored one (SPEC.md section 19.4).
-			if (body.networkMbit === undefined && from.networkMbit !== undefined) {
-				to.networkMbit = from.networkMbit;
+			// A body without a network cap keeps the stored one (SPEC.md section 19.4).
+			if (body.networkUpMbit === undefined && from.networkUpMbit !== undefined) {
+				to.networkUpMbit = from.networkUpMbit;
+			}
+			if (body.networkDownMbit === undefined && from.networkDownMbit !== undefined) {
+				to.networkDownMbit = from.networkDownMbit;
 			}
 			if (JSON.stringify(from) === JSON.stringify(to)) return true;
 			const changes: {
@@ -552,7 +580,7 @@ export function registerAdminWorkspaceRoutes(
 			};
 			// A throttle's slice is a share of the CPU count, so it follows the new count.
 			const throttle = row.cpu_throttle;
-			const cpu = to.cpu ?? host?.profileCpu ?? null;
+			const cpu = to.cpu ?? site?.workspace_cpu ?? null;
 			if (throttle && from.cpu !== to.cpu && cpu !== null) {
 				changes.cpu_throttle = JSON.stringify({
 					...throttle,

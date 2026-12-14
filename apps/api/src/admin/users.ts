@@ -17,10 +17,16 @@ import { endSessions } from "../sessions/end-sessions.js";
 import { REMOVED_NAMESPACE } from "../site/removed-namespace.js";
 import {
 	countActiveByWorkspace,
-	loadSiteNetworkMbit,
+	loadWorkspaceSettings,
+	siteVolumeSizes,
 } from "../workspaces/workspace-view.js";
 import { accountFlags, groupByEmail } from "./markers.js";
-import { loadImageFacts, toWorkspaceSummary } from "./workspace-summary.js";
+import { loadUsageSamples, workspaceUsage } from "./usage-columns.js";
+import {
+	imageFactsOf,
+	loadNewestHost,
+	toWorkspaceSummary,
+} from "./workspace-summary.js";
 
 /** The users columns the administration pages read. */
 export const USER_COLUMNS = [
@@ -147,12 +153,12 @@ export async function listAdminUsers({
 	const linked = new Set(links.map((row) => row.course_user_id));
 	const active = await countActiveByWorkspace(db, config);
 	const byOwner = new Map(workspaces.map((row) => [row.owner_user_id, row]));
-	const facts = await loadImageFacts(db);
-	const siteNetworkMbit = await loadSiteNetworkMbit(db);
-	const defaults = {
-		homeGiB: config.WORKSPACE_HOME_SIZE_GIB,
-		dockerGiB: config.WORKSPACE_DOCKER_SIZE_GIB,
-	};
+	const host = await loadNewestHost(db);
+	const facts = imageFactsOf(host);
+	const now = new Date();
+	const samples = await loadUsageSamples(db, now);
+	const settings = await loadWorkspaceSettings(db);
+	const defaults = siteVolumeSizes(settings);
 	const flags = accountFlags(
 		users.map((user) => ({
 			id: user.id,
@@ -160,7 +166,7 @@ export async function listAdminUsers({
 			lastLoginAt: user.last_login_at ? new Date(user.last_login_at) : null,
 			createdAt: new Date(user.created_at),
 		})),
-		new Date(),
+		now,
 	);
 
 	return groupByEmail(users).map((user) => {
@@ -181,13 +187,21 @@ export async function listAdminUsers({
 			dexLocal: isDexLocal(user, dexUserIds),
 			upstream: upstreamState(user),
 			workspace: workspace
-				? toWorkspaceSummary(
-						workspace,
-						active.get(workspace.id) ?? 0,
-						facts,
-						defaults,
-						siteNetworkMbit,
-					)
+				? {
+						...toWorkspaceSummary(
+							workspace,
+							active.get(workspace.id) ?? 0,
+							facts,
+							defaults,
+							settings,
+						),
+						usage: workspaceUsage(
+							samples.get(workspace.id) ?? [],
+							host,
+							workspace.incus_instance_name,
+							now,
+						),
+					}
 				: null,
 		};
 	});

@@ -10,6 +10,7 @@ import type {
 	FinishedCheckState,
 	GuardConfig,
 	MemoryFlag,
+	NetworkThrottle,
 	NotificationTone,
 	PendingOperation,
 	ProcessStopOutcome,
@@ -34,6 +35,12 @@ import type {
 	LtiRosterMembersTable,
 	LtiStarterLaunchesTable,
 } from "./schema-lti.js";
+
+/** The profile eth0's upload and download caps, as Incus spells them (`10Mbit`). */
+interface ProfileNetworkCaps {
+	up: string | null;
+	down: string | null;
+}
 
 /**
  * Kysely Database interface for the Portikus control plane. The tables are
@@ -258,7 +265,13 @@ interface WorkspacesTable {
 	cpu_throttle_recent: ColumnType<Date[], string[] | undefined, string[]>;
 	/** Set while the workspace is flagged for high memory. */
 	memory_flag: ColumnType<MemoryFlag | null, string | null | undefined, string | null>;
-	/** Per-workspace CPU, memory and process limits; a missing key uses the profile. */
+	/** Set while the network guard has slowed one or both directions (ADR 0089). */
+	network_throttle: ColumnType<
+		NetworkThrottle | null,
+		string | null | undefined,
+		string | null
+	>;
+	/** Per-workspace CPU, memory, process and network limits; a missing key uses the site's. */
 	limits_config: ColumnType<
 		WorkspaceLimits | null,
 		string | null | undefined,
@@ -361,6 +374,29 @@ interface SettingsTable {
 	/** Throttles within the hold hours that make one survive a restart; 0 turns it off. */
 	cpu_throttle_hold_after: Generated<number>;
 	cpu_throttle_hold_hours: Generated<number>;
+	/** The network guard (ADR 0089); each throttle rate is below its threshold. */
+	network_guard_enabled: Generated<boolean>;
+	network_guard_window_minutes: Generated<number>;
+	network_guard_up_threshold_mbit: Generated<number>;
+	network_guard_down_threshold_mbit: Generated<number>;
+	network_throttle_up_mbit: Generated<number>;
+	network_throttle_down_mbit: Generated<number>;
+	network_guard_lift_minutes: Generated<number>;
+	/** The profile eth0 caps the worker last saw, as Incus spells them; null before the first tick. */
+	profile_network_caps: ColumnType<
+		ProfileNetworkCaps | null,
+		string | null | undefined,
+		string | null
+	>;
+	/** The site's workspace limits; a workspace's own override wins (SPEC.md section 19.4). */
+	workspace_cpu: Generated<number>;
+	workspace_memory_mib: Generated<number>;
+	workspace_processes: Generated<number>;
+	workspace_network_up_mbit: Generated<number>;
+	workspace_network_down_mbit: Generated<number>;
+	/** Home and Docker volume sizes a new workspace gets, in GiB. */
+	workspace_home_gib: Generated<number>;
+	workspace_docker_gib: Generated<number>;
 	/** How far ahead a student may hold a workspace up; 0 turns holds off. */
 	keep_running_max_hours: Generated<number>;
 	/** Whether students see the microphone (SPEC.md section 25.10). */
@@ -534,6 +570,9 @@ interface WorkspaceUsageSamplesTable {
 	cpu_limit: number;
 	memory_bytes: ColumnType<string, number | string, never>;
 	memory_limit_bytes: ColumnType<string, number | string, never>;
+	/** eth0 bytes received and sent since boot; null in samples from before they were kept. */
+	rx_bytes: ColumnType<string | null, number | string | null | undefined, never>;
+	tx_bytes: ColumnType<string | null, number | string | null | undefined, never>;
 }
 
 /** A student's read-only share of one project; at most one open per project (ADR 0057). */

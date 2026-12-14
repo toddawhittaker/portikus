@@ -453,6 +453,22 @@ else
 fi
 
 # ── 5. Volumes ────────────────────────────────────────────────────
+# Incus stages each import in its backups volume, which setup made at a
+# starting size; it grows to the largest tarball in the set plus 2 GiB for
+# tar, as the export grows it (ADR 0024).
+largest=$(awk '$1 == "volume" && $3 > n { n = $3 } END { print n + 0 }' "$manifest")
+vm_in "sudo bash -s -- ${POOL} $(( (largest + 1073741823) / 1073741824 + 2 ))" <<'EOF'
+set -euo pipefail
+pool=$1 want=$2
+staging=$(incus config get storage.backups_volume)
+# Unset means Incus stages on the OS disk, which this cannot grow.
+[[ "$staging" == "${pool}/"* ]] || exit 0
+have=$(incus --project default storage volume get "$pool" "${staging#*/}" size)
+# An unset or unreadable size is left alone rather than risk shrinking it.
+have=$(numfmt --from=auto "${have%B}" 2>/dev/null) || exit 0
+[ "$((want * 1073741824))" -gt "$have" ] || exit 0
+incus --project default storage volume set "$pool" "${staging#*/}" size="${want}GiB" >/dev/null
+EOF
 for vol in "${volumes[@]}"; do
   decrypt "$vol" | vm_in "incus storage volume import ${POOL} /dev/stdin ${vol} --project ${PROJECT} -q"
   used "$vol"
@@ -469,27 +485,75 @@ step "volumes imported"
 # ── 6. Instances ─────────────────────────────────────────────────
 # The controller's create adopts volumes that already exist and makes only
 # the missing ones: a fresh Docker volume, and recovery where there was none.
-vm_in "sudo bash -s -- '${INSTANCE_PATTERN}'" <<'EOF'
+vm_in "sudo bash -s -- '${INSTANCE_PATTERN}'" <<'EOF' | tee step6.out
 set -euo pipefail
 instance_pattern=$1
 token=$(cat /etc/portikus/controller.token)
-. <(grep -E '^WORKSPACE_(HOME|DOCKER|RECOVERY)_SIZE_GIB=[0-9]+$' /etc/portikus/worker.env)
-runuser -u postgres -- psql -X -q -t -A -F ' ' -d portikus -c \
-  "SELECT incus_instance_name, COALESCE(quota_config->>'homeGiB', ''), COALESCE(quota_config->>'dockerGiB', ''), COALESCE(quota_config->>'recoveryGiB', '') FROM workspaces WHERE incus_instance_name IS NOT NULL ORDER BY 1" \
-| while read -r name home docker recovery; do
-  home=${home:-$WORKSPACE_HOME_SIZE_GIB} docker=${docker:-$WORKSPACE_DOCKER_SIZE_GIB} recovery=${recovery:-$WORKSPACE_RECOVERY_SIZE_GIB}
-  if ! [[ "$name" =~ $instance_pattern && "$home$docker$recovery" =~ ^[0-9]+$ ]]; then
-    echo "skipped a row that is not in the expected form: ${name}" >&2
+. <(grep -E '^WORKSPACE_RECOVERY_SIZE_GIB=[0-9]+$' /etc/portikus/worker.env)
+# A row without sizes (one made before sizes were recorded) keeps its home
+# volume's own size, which the import carried over from the set.  Docker is
+# never backed up, so a missing Docker size takes the site's setting as the
+# restored database holds it; a set from before that was a setting has no
+# such column until the API migrates it, so the migration's default stands
+# in (SPEC.md section 19.1).
+docker_default=$(runuser -u postgres -- psql -X -q -t -A -d portikus \
+  -c "SELECT workspace_docker_gib FROM settings WHERE id = 1" 2>/dev/null || true)
+docker_default=${docker_default:-20}
+# own_gib VOLUME -- a volume's size in whole GiB, rounded up, or nothing.
+own_gib() {
+  local size
+  size=$(incus storage volume get workspace-data "$1" size --project portikus </dev/null 2>/dev/null) || return 0
+  size=$(numfmt --from=auto "${size%B}" 2>/dev/null) || return 0
+  echo $(((size + 1073741823) / 1073741824))
+}
+# The rows are read first, so a failed query stops the step instead of
+# reading as no workspaces. Each row is then handled on its own: one with no
+# usable size, or one the controller refuses, is skipped and counted, and the
+# rows after it are still recreated.
+rows=$(runuser -u postgres -- psql -X -q -t -A -F '|' -d portikus -c \
+  "SELECT id, incus_instance_name, COALESCE(quota_config->>'homeGiB', ''), COALESCE(quota_config->>'dockerGiB', ''), COALESCE(quota_config->>'recoveryGiB', '') FROM workspaces WHERE incus_instance_name IS NOT NULL ORDER BY 2")
+recreated=0 skipped=0
+while IFS='|' read -r id name home docker recovery; do
+  [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || id="(not a workspace id)"
+  if ! [[ "$name" =~ $instance_pattern ]]; then
+    echo "skipped workspace ${id}: its instance name is not in the expected form" >&2
+    skipped=$((skipped + 1))
+    continue
+  fi
+  [ -n "$home" ] || home=$(own_gib "${name}-home")
+  docker=${docker:-$docker_default} recovery=${recovery:-$WORKSPACE_RECOVERY_SIZE_GIB}
+  bad=
+  [[ "$home" =~ ^[1-9][0-9]*$ ]] || bad+=" home"
+  [[ "$docker" =~ ^[1-9][0-9]*$ ]] || bad+=" docker"
+  [[ "$recovery" =~ ^[1-9][0-9]*$ ]] || bad+=" recovery"
+  if [ -n "$bad" ]; then
+    echo "skipped workspace ${id}: no usable size for${bad}" >&2
+    skipped=$((skipped + 1))
     continue
   fi
   if incus info "$name" --project portikus </dev/null >/dev/null 2>&1; then continue; fi
   body=$(printf '{"name":"%s","homeGiB":%s,"dockerGiB":%s,"recoveryGiB":%s}' "$name" "$home" "$docker" "$recovery")
-  curl -sf --max-time 300 -H @<(printf 'Authorization: Bearer %s\n' "$token") \
-    -H 'Content-Type: application/json' -d "$body" http://127.0.0.1:3001/instances </dev/null >/dev/null
+  if ! curl -sf --max-time 300 -H @<(printf 'Authorization: Bearer %s\n' "$token") \
+    -H 'Content-Type: application/json' -d "$body" http://127.0.0.1:3001/instances </dev/null >/dev/null; then
+    echo "skipped workspace ${id}: the controller refused to create ${name}" >&2
+    skipped=$((skipped + 1))
+    continue
+  fi
   echo "recreated ${name}"
-done
+  recreated=$((recreated + 1))
+done < <([ -z "$rows" ] || printf '%s\n' "$rows")
+echo "recreated ${recreated} instances, skipped ${skipped}"
+# Skipping every row leaves a restore that looks fine and holds no workspaces.
+if [ "$recreated" -eq 0 ] && [ "$skipped" -gt 0 ]; then
+  echo "FAIL: all ${skipped} workspace rows were skipped and none were recreated" >&2
+  exit 1
+fi
 EOF
 step "instances recreated"
+skipped_rows=$(sed -n 's/^recreated [0-9]* instances, skipped \([0-9]*\)$/\1/p' step6.out)
+if [ "${skipped_rows:-0}" -gt 0 ]; then
+  info "WARNING: ${skipped_rows} workspace rows were skipped; those workspaces have no instance (see the 'skipped workspace' lines above)"
+fi
 
 # ── 7. Services ──────────────────────────────────────────────────
 start_services
@@ -579,3 +643,6 @@ if [ "$start_check" = yes ]; then
 fi
 
 info "restore complete in $(($(date +%s) - t0)) s"
+if [ "${skipped_rows:-0}" -gt 0 ]; then
+  info "WARNING: ${skipped_rows} workspace rows were skipped and have no instance"
+fi

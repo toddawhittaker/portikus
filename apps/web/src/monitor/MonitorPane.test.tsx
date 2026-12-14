@@ -17,7 +17,8 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { RightPaneContext } from "../shell/rightPane.js";
 import { json, openToggletip } from "../test-utils.js";
-import { MonitorPane } from "./MonitorPane.js";
+import { shortTime } from "../text.js";
+import { MonitorPane, type NetworkCaps, networkCapsOf } from "./MonitorPane.js";
 
 const WORKSPACE = "22222222-2222-4222-8222-222222222222";
 
@@ -50,14 +51,14 @@ const USAGE = {
 	storage: { home: null, docker: null, recovery: null },
 };
 
-function renderPane(networkMbit?: number | null) {
+function renderPane(networkCaps?: NetworkCaps | null) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
 	return render(
 		<QueryClientProvider client={client}>
 			<ToastProvider>
-				<MonitorPane workspaceId={WORKSPACE} networkMbit={networkMbit} />
+				<MonitorPane workspaceId={WORKSPACE} networkCaps={networkCaps} />
 			</ToastProvider>
 		</QueryClientProvider>,
 	);
@@ -88,15 +89,16 @@ test("shows CPU, memory, disk, network rates and the process list", async () => 
 	expect(screen.getByTestId("monitor").textContent).not.toContain("btop");
 });
 
-test("a workspace with a bandwidth cap says so, beside the network rates", async () => {
+// SPEC.md 19.4: upload and download have their own caps.
+test("a workspace's upload and download caps show beside the network rates", async () => {
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async () => json(200, USAGE)),
 	);
-	renderPane(2500);
+	renderPane({ upMbit: 10, downMbit: 2500 });
 	const line = await screen.findByTestId("monitor-network-limit");
-	expect(line.textContent).toBe("up to 2,500 Mbit/s each way");
-	// Read as "Network, up to 2,500 Mbit/s each way", ahead of the live rates.
+	expect(line.textContent).toBe("up to 10 Mbit/s up, 2,500 Mbit/s down");
+	// Read as "Network, up to 10 Mbit/s up, 2,500 Mbit/s down", ahead of the live rates.
 	expect(line.previousElementSibling?.textContent).toBe("Network");
 	expect(line.nextElementSibling?.nextElementSibling).toBe(
 		screen.getByTestId("monitor-receive"),
@@ -104,6 +106,72 @@ test("a workspace with a bandwidth cap says so, beside the network rates", async
 	// A fixed limit is not a warning: no notice, no alert.
 	expect(screen.queryByRole("alert")).toBeNull();
 	expect(screen.getByTestId("monitor").textContent).not.toContain("at its limit");
+});
+
+test("each slowed direction says since when, by its own time", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () => json(200, USAGE)),
+	);
+	renderPane({
+		upMbit: 2,
+		downMbit: 20,
+		throttle: {
+			at: "2026-09-26T12:00:00.000Z",
+			windowMinutes: 15,
+			up: { averageMbit: 7, thresholdMbit: 5, rateMbit: 2 },
+			down: {
+				at: "2026-09-26T12:20:00.000Z",
+				averageMbit: 140,
+				thresholdMbit: 100,
+				rateMbit: 20,
+			},
+		},
+	});
+	const slowed = await screen.findByTestId("monitor-network-throttle");
+	expect(slowed.textContent).toContain(
+		`2 Mbit/s up since ${shortTime("2026-09-26T12:00:00.000Z")}`,
+	);
+	expect(slowed.textContent).toContain(
+		`20 Mbit/s down since ${shortTime("2026-09-26T12:20:00.000Z")}`,
+	);
+});
+
+test("a throttled workspace says how far it was slowed and why, under Network", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () => json(200, USAGE)),
+	);
+	renderPane({
+		upMbit: 2,
+		downMbit: 200,
+		throttle: {
+			at: "2026-09-26T12:00:00.000Z",
+			windowMinutes: 15,
+			up: { averageMbit: 7, thresholdMbit: 5, rateMbit: 2 },
+			down: null,
+		},
+	});
+	const slowed = await screen.findByTestId("monitor-network-throttle");
+	expect(slowed.textContent).toBe(
+		`Slowed to 2 Mbit/s up since ${shortTime("2026-09-26T12:00:00.000Z")} because it uploaded over 5 Mbit/s for 15 minutes`,
+	);
+	expect(slowed.previousElementSibling?.textContent).toBe("Guard");
+	// The effective caps still read on their own row, ahead of it.
+	expect(screen.getByTestId("monitor-network-limit").textContent).toBe(
+		"up to 2 Mbit/s up, 200 Mbit/s down",
+	);
+});
+
+test("without a throttle there is no Slowed row", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () => json(200, USAGE)),
+	);
+	renderPane({ upMbit: 10, downMbit: 200, throttle: null });
+	await screen.findByTestId("monitor-network-limit");
+	expect(screen.queryByTestId("monitor-network-throttle")).toBeNull();
+	expect(screen.queryByText("Guard")).toBeNull();
 });
 
 test("with no known cap the Monitor has no network limit line", async () => {
@@ -119,6 +187,53 @@ test("with no known cap the Monitor has no network limit line", async () => {
 	renderPane();
 	await screen.findByTestId("monitor-cpu");
 	expect(screen.queryByTestId("monitor-network-limit")).toBeNull();
+});
+
+test("a throttled workspace shows its Guard row even when a cap is unknown", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () => json(200, USAGE)),
+	);
+	renderPane({
+		upMbit: null,
+		downMbit: 200,
+		throttle: {
+			at: "2026-09-26T12:00:00.000Z",
+			windowMinutes: 15,
+			up: { averageMbit: 7, thresholdMbit: 5, rateMbit: 2 },
+			down: null,
+		},
+	});
+	const slowed = await screen.findByTestId("monitor-network-throttle");
+	expect(slowed.textContent).toContain("Slowed to 2 Mbit/s up");
+	expect(slowed.previousElementSibling?.textContent).toBe("Guard");
+	// The cap that is known still shows.
+	expect(screen.getByTestId("monitor-network-limit").textContent).toBe(
+		"up to 200 Mbit/s down",
+	);
+});
+
+test("one known cap shows alone, whichever it is, and two unknown ones show no line", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () => json(200, USAGE)),
+	);
+	const view = renderPane({ upMbit: 10, downMbit: null });
+	expect((await screen.findByTestId("monitor-network-limit")).textContent).toBe(
+		"up to 10 Mbit/s up",
+	);
+	view.unmount();
+	const none = renderPane({ upMbit: null, downMbit: null });
+	await screen.findByTestId("monitor-receive");
+	expect(screen.queryByTestId("monitor-network-limit")).toBeNull();
+	none.unmount();
+});
+
+test("networkCapsOf keeps the throttle when a cap is unknown, and is null with no workspace", () => {
+	expect(networkCapsOf(undefined)).toBeNull();
+	expect(
+		networkCapsOf({ networkUpMbit: null, networkDownMbit: 5, networkThrottle: null }),
+	).toEqual({ upMbit: null, downMbit: 5, throttle: null });
 });
 
 test("clicking a column sorts it, and clicking again reverses it", async () => {

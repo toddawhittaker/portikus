@@ -88,6 +88,7 @@ function harness(opts: {
 	let minute = 0;
 	let cpuNs = 0;
 	let boot = 1000;
+	let rx = 0;
 	let allowance: string | null = null;
 	const busy = opts.busy ?? (() => 0.1);
 	const memory = opts.memory ?? (() => 0.1);
@@ -99,6 +100,8 @@ function harness(opts: {
 		memoryBytes: Math.round(memory(minute) * 6 * GiB),
 		memoryLimitBytes: 6 * GiB,
 		cpuAllowance: allowance,
+		rxBytes: rx,
+		txBytes: 0,
 	});
 	const now = () => new Date(T0 + minute * 60_000);
 	let tick = createGuard({ db: tdb.db, controller, logger, now });
@@ -126,6 +129,7 @@ function harness(opts: {
 		/** Advance one minute of CPU use, then tick. */
 		async step() {
 			cpuNs += busy(minute) * 4 * MINUTE_NS;
+			rx += 1e6;
 			minute++;
 			refresh();
 			await tick();
@@ -138,6 +142,7 @@ function harness(opts: {
 		async rebootStep(afterNs: number, sameMarker = false) {
 			minute++;
 			cpuNs = afterNs;
+			rx = 0;
 			if (!sameMarker) boot++;
 			refresh();
 			await tick();
@@ -153,6 +158,7 @@ function harness(opts: {
 		stopFor(n: number) {
 			minute += n;
 			cpuNs = 0;
+			rx = 0;
 			boot++;
 			allowance = null;
 		},
@@ -213,6 +219,34 @@ test.skipIf(skip)(
 	},
 );
 
+// ADR 0089: each sample keeps eth0's counters, so the usage columns and the network guard can read them.
+test.skipIf(skip)("each sample stores eth0's byte counters", async () => {
+	const ws = await insertWorkspace();
+	const controller = new FakeControllerClient();
+	const { logger } = collectingLogger();
+	controller.usageResult = [
+		{
+			name: ws.instance,
+			cpuUsageNs: MINUTE_NS,
+			bootMarker: 7,
+			cpuLimit: 2,
+			memoryBytes: GiB,
+			memoryLimitBytes: 4 * GiB,
+			cpuAllowance: null,
+			rxBytes: 9_000_000_000,
+			txBytes: 1234,
+		},
+	];
+	const tick = createGuard({ db: tdb.db, controller, logger, now: () => new Date(T0) });
+	await tick();
+	const stored = await tdb.db
+		.selectFrom("workspace_usage_samples")
+		.select(["rx_bytes", "tx_bytes"])
+		.where("workspace_id", "=", ws.id)
+		.execute();
+	expect(stored).toEqual([{ rx_bytes: "9000000000", tx_bytes: "1234" }]);
+});
+
 /** The controller's seed builder is not a workspace; the guard never judges it. */
 test.skipIf(skip)(
 	"a busy Docker seed builder in the usage list is ignored",
@@ -237,6 +271,8 @@ test.skipIf(skip)(
 					memoryBytes: 6 * GiB,
 					memoryLimitBytes: 6 * GiB,
 					cpuAllowance: null,
+					rxBytes: 0,
+					txBytes: 0,
 				},
 			];
 			await tick();
@@ -370,6 +406,26 @@ test.skipIf(skip)(
 			await h.rebootStep(5 * 4 * 1e9, true);
 		}
 		expect((await row(ws.id)).cpu_throttle?.averagePercent).toBeGreaterThanOrEqual(100);
+	},
+);
+
+// The CPU sum and the memory judgement share latestRun's reboot rule (ADR 0089).
+test.skipIf(skip)(
+	"a reboot seen only in the byte counter going down still counts as a restart",
+	async () => {
+		await tdb.db
+			.updateTable("settings")
+			.set({ cpu_guard_threshold_percent: 30 })
+			.execute();
+		const ws = await insertWorkspace();
+		const h = harness({ instance: ws.instance, busy: () => 0 });
+		await h.tick();
+		// The marker stays and the CPU counter never goes down; only eth0's counter resets.
+		for (let i = 1; i <= 16; i++) {
+			await h.step();
+			await h.rebootStep(i * 1e9, true);
+		}
+		expect((await row(ws.id)).cpu_throttle).not.toBeNull();
 	},
 );
 

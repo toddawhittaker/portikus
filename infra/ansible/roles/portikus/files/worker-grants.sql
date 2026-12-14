@@ -48,6 +48,9 @@ GRANT UPDATE (egress_applied_version, egress_applied_at, egress_apply_error,
 	controller_checked_at, alert_reboot_raised, alert_signin_raised,
 	alert_root_fs_raised, alert_incus_raised)
 	ON settings TO "portikus-worker";
+-- The profile eth0 caps the limits sync last saw (SPEC.md section 23.6), so a
+-- worker restart is not taken for a profile change; no other site limit.
+GRANT UPDATE (profile_network_caps) ON settings TO "portikus-worker";
 
 GRANT SELECT, UPDATE ON workspaces, terminals, projects, backup_status
 	TO "portikus-worker";
@@ -79,6 +82,13 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON agent_usage_days TO "portikus-worker";
 GRANT EXECUTE ON FUNCTION public.retention_students(),
 	public.retention_clear_warnings(), public.retention_record_warning(uuid),
 	public.retention_claim_student(uuid), public.retention_delete_student(uuid)
+	TO "portikus-worker";
+
+-- The network guard asks when a direction was last lifted through this
+-- function of migration 0095, which runs as portikus and returns only a time,
+-- so the worker needs no read of an audit row's target or metadata
+-- (SPEC.md sections 24.9 and 23.6).
+GRANT EXECUTE ON FUNCTION public.last_network_lift_at(uuid, text)
 	TO "portikus-worker";
 
 GRANT USAGE ON SEQUENCE audit_events_id_seq, health_samples_id_seq,

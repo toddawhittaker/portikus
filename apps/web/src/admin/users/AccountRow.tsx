@@ -1,10 +1,11 @@
-import type { AdminUser } from "@portikus/contracts";
+import type { AdminUser, UsageWindowMinutes } from "@portikus/contracts";
 import { Badge, Checkbox } from "@portikus/ui";
 import { imageText, Markers, markerLabels, roleText } from "../markers.js";
 import { WorkspaceStateBadge } from "../WorkspaceStateBadge.js";
 import { AccountMenu } from "./AccountMenu.js";
 import type { BulkAction } from "./BulkActions.js";
 import { activityText } from "./filters.js";
+import { CpuCell, Dash, NetworkCell, StorageCell } from "./UsageCells.js";
 
 /** The Account cell's second line: the email, or the username when there is none. */
 function accountContact(user: Pick<AdminUser, "email" | "preferredUsername">): string {
@@ -19,6 +20,7 @@ export function AccountRow({
 	user,
 	now,
 	currentUserId,
+	usageWindow,
 	selected,
 	checked,
 	onCheck,
@@ -28,6 +30,8 @@ export function AccountRow({
 	user: AdminUser;
 	now: number;
 	currentUserId: string;
+	/** The usage columns' window, in minutes. */
+	usageWindow: UsageWindowMinutes;
 	selected: boolean;
 	checked: boolean;
 	onCheck: (on: boolean) => void;
@@ -114,15 +118,14 @@ export function AccountRow({
 					<span className="pk-muted">No workspace</span>
 				)}
 			</td>
-			<td
-				className="py-2 whitespace-nowrap text-sm text-ink-muted"
-				data-testid={`account-network-${user.id}`}
-			>
-				{workspace?.networkMbit ? (
-					`${workspace.networkMbit.toLocaleString("en-US")} Mbit/s`
-				) : (
-					<Dash meaning={workspace ? "Not known" : "No workspace"} />
-				)}
+			<td className="py-2" data-testid={`account-cpu-${user.id}`}>
+				<CpuCell workspace={workspace} minutes={usageWindow} />
+			</td>
+			<td className="py-2" data-testid={`account-network-${user.id}`}>
+				<NetworkCell workspace={workspace} minutes={usageWindow} />
+			</td>
+			<td className="py-2" data-testid={`account-storage-${user.id}`}>
+				<StorageCell workspace={workspace} />
 			</td>
 			<td
 				className="py-2 whitespace-normal text-sm text-ink-muted"
@@ -138,15 +141,6 @@ export function AccountRow({
 				<AccountMenu user={user} currentUserId={currentUserId} onConfirm={onConfirm} />
 			</td>
 		</tr>
-	);
-}
-
-/** A dash that a screen reader can say what it stands for. */
-function Dash({ meaning }: { meaning: string }) {
-	return (
-		<span role="img" aria-label={meaning}>
-			—
-		</span>
 	);
 }
 

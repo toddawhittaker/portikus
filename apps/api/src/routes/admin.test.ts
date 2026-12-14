@@ -602,19 +602,11 @@ dbTest("the account list carries identity, markers and the workspace", async () 
 		(user) => user.displayName === "Alice Student",
 	);
 	expect(aliceAgain?.workspace?.pendingOperation).toBe("rebuild");
-	// No health sample yet, so the profile's bandwidth cap is unknown (SPEC.md section 19.4).
-	expect(aliceAgain?.workspace?.networkMbit).toBeNull();
-
-	// The cap in effect: the override, else the profile's from the newest sample.
-	await world.db
-		.insertInto("health_samples")
-		.values({
-			sample: JSON.stringify({ host: { profileLimits: { network: "200Mbit" } } }),
-		})
-		.execute();
+	// The caps in effect: the override, else the site's from Settings (SPEC.md section 19.4).
+	await seedSettings();
 	await world.db
 		.updateTable("workspaces")
-		.set({ limits_config: JSON.stringify({ networkMbit: 20 }) })
+		.set({ limits_config: JSON.stringify({ networkDownMbit: 20 }) })
 		.where("id", "=", aliceRow?.workspace?.id ?? "")
 		.execute();
 	const third = await world.app.inject({
@@ -625,11 +617,21 @@ dbTest("the account list carries identity, markers and the workspace", async () 
 	const thirdByName = new Map(
 		(third.json().users as AdminUser[]).map((user) => [user.displayName, user]),
 	);
-	expect(thirdByName.get("Alice Student")?.workspace?.networkMbit).toBe(20);
+	expect(thirdByName.get("Alice Student")?.workspace).toMatchObject({
+		networkUpMbit: 10,
+		networkDownMbit: 20,
+		networkThrottle: null,
+		// No samples were taken, so no window has figures and the host reports no volumes.
+		usage: { windows: { "1": null, "5": null, "15": null }, storage: null },
+	});
 	expect(
 		[...thirdByName.values()]
 			.filter((user) => user.workspace && user.displayName !== "Alice Student")
-			.every((user) => user.workspace?.networkMbit === 200),
+			.every(
+				(user) =>
+					user.workspace?.networkUpMbit === 10 &&
+					user.workspace?.networkDownMbit === 200,
+			),
 	).toBe(true);
 });
 

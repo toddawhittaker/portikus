@@ -34,6 +34,7 @@
 #   PORTIKUS_BACKUP_MIN_FREE_MB    a requested backup needs this much free space at least (default 1024)
 #   PORTIKUS_BACKUP_MAX_REQUESTED  requested runs allowed within the minimum age (default 3)
 #   PORTIKUS_BACKUP_KEEP_COMPLETE  a delete always keeps this many newest nightly sets (default 3)
+#   PORTIKUS_BACKUP_KEEP           complete sets backup.sh keeps, passed to it and reported (default 14)
 #   PORTIKUS_BACKUP_MIN_GAP_MINUTES  a requested backup waits this long after the last one (default 60)
 #   PORTIKUS_OFFSITE_DIR           with --local, the off-site copy's settings (default /etc/portikus/backup-offsite)
 #   PORTIKUS_OFFSITE_STATE         with --local, its last push's result (default /var/lib/portikus-backup-offsite)
@@ -269,7 +270,7 @@ status = {
     "keyInstalled": os.environ.get("CH_KEY_INSTALLED") == "yes",
     "sets": sets,
     "dumps": dumps,
-    "floor": {"keepComplete": int(os.environ["CH_KEEP_COMPLETE"])},
+    "floor": {"keepComplete": int(os.environ["CH_KEEP_COMPLETE"]), "keep": int(os.environ["CH_KEEP"])},
 }
 # The off-site copy on a server that backs itself up (ADR 0050): whether a
 # target is set, and the last push backup-offsite.sh recorded.  Each value is checked,
@@ -399,7 +400,7 @@ report() {
   local out="${scratch}/report.$$.${RANDOM}.json"
   if key_installed; then export CH_KEY_INSTALLED=yes; else export CH_KEY_INSTALLED=no; fi
   CH_CREDIT_KEY=$(credit_key)
-  export CH_KEY="$KEY" CH_CREDIT_KEY CH_MAC_CMD="$MAC_CMD" CH_KEEP_COMPLETE="$KEEP_COMPLETE"
+  export CH_KEY="$KEY" CH_CREDIT_KEY CH_MAC_CMD="$MAC_CMD" CH_KEEP_COMPLETE="$KEEP_COMPLETE" CH_KEEP="$KEEP"
   # Only a server that backs itself up pushes its sets off-site.
   if [ "$LOCAL" = yes ]; then export CH_OFFSITE_DIR="$OFFSITE_DIR" CH_OFFSITE_STATE="$OFFSITE_STATE"; fi
   python3 -c "$BUILD_REPORT" "$HOST_DIR" "$VM_NAME" "$STATE" "$1" "${scratch}/nightly" "${2:-}" 262144 "$WS_NAME" >"$out"
@@ -501,7 +502,7 @@ job_fail() { job_state=failed job_error=$1; }
 
 run_backup() {
   local id=$1 before after start end err="${scratch}/backup.err"
-  local env=(PORTIKUS_BACKUP_REQUESTED=1 PORTIKUS_BACKUP_DIR="$BACKUP_DIR" PORTIKUS_BACKUP_MIN_AGE_DAYS="$MIN_AGE_DAYS" PORTIKUS_BACKUP_KEEP_COMPLETE="$KEEP_COMPLETE" PORTIKUS_BACKUP_MIN_FREE_MB="$MIN_FREE_MB")
+  local env=(PORTIKUS_BACKUP_REQUESTED=1 PORTIKUS_BACKUP_DIR="$BACKUP_DIR" PORTIKUS_BACKUP_MIN_AGE_DAYS="$MIN_AGE_DAYS" PORTIKUS_BACKUP_KEEP_COMPLETE="$KEEP_COMPLETE" PORTIKUS_BACKUP_KEEP="$KEEP" PORTIKUS_BACKUP_MIN_FREE_MB="$MIN_FREE_MB")
   [ -z "${PORTIKUS_BACKUP_MAX_INDEX_ENTRIES:-}" ] || env+=(PORTIKUS_BACKUP_MAX_INDEX_ENTRIES="$PORTIKUS_BACKUP_MAX_INDEX_ENTRIES")
   local last_end ago recent
   [ -z "$RECIPIENTS" ] || env+=(PORTIKUS_BACKUP_RECIPIENTS="$RECIPIENTS")
