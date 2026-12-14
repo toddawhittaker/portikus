@@ -17,7 +17,7 @@ import {
 /**
  * The per-workspace upload and download caps as people see them (SPEC.md
  * sections 19.4, 20.1, 25.8): the Upload and Download fields in the Limits
- * dialog, the Network column of the Users table, and the student's Monitor
+ * dialog, the Network hover of the Users table, and the student's Monitor
  * line. A blank field uses the site's value from Settings (10 Mbit/s up and
  * 200 Mbit/s down unless changed). Dark mode runs first. The worker does not
  * run here, so the caps are checked as stored and shown, not as Incus
@@ -97,8 +97,6 @@ for (const scheme of SCHEMES) {
 		const panel = await openDetail(page, student.name, { readyRegion: "Resources" });
 		const line = panel.getByTestId("detail-limits");
 		await expect(line).toContainText(SITE_NETWORK);
-		const column = page.getByTestId(`account-network-${student.userId}`);
-		await expect(column).toHaveText("10 up, 200 down Mbit/s");
 
 		const dialog = await openLimitsDialog(panel, page, student.name);
 		const upload = dialog.getByRole("textbox", { name: "Upload", exact: true });
@@ -136,7 +134,6 @@ for (const scheme of SCHEMES) {
 		await expect(dialog).toBeHidden();
 		await expect(line).toContainText("5 Mbit/s upload · 20 Mbit/s download");
 		await expect(line).not.toContainText("site value) · 200");
-		await expect(column).toHaveText("5 up, 20 down Mbit/s");
 		expect(await storedLimits(student.workspaceId)).toEqual({
 			networkUpMbit: 5,
 			networkDownMbit: 20,
@@ -159,7 +156,7 @@ for (const scheme of SCHEMES) {
 		await again.getByLabel("Download", { exact: true }).fill("10000");
 		await again.getByTestId("limits-save").click();
 		await expect(toast(page, "Limits saved")).toBeVisible();
-		await expect(column).toHaveText("1 up, 10,000 down Mbit/s");
+		await expect(line).toContainText("1 Mbit/s upload · 10,000 Mbit/s download");
 		expect(await storedLimits(student.workspaceId)).toEqual({
 			networkUpMbit: 1,
 			networkDownMbit: 10000,
@@ -169,7 +166,9 @@ for (const scheme of SCHEMES) {
 		const one = await openLimitsDialog(panel, page, student.name);
 		await one.getByLabel("Upload", { exact: true }).fill("");
 		await one.getByTestId("limits-save").click();
-		await expect(column).toHaveText("10 up, 10,000 down Mbit/s");
+		await expect(line).toContainText(
+			"10 Mbit/s upload (site value) · 10,000 Mbit/s download",
+		);
 		expect(await storedLimits(student.workspaceId)).toEqual({ networkDownMbit: 10000 });
 
 		// Clear the other: blank returns the workspace to the site values, and the other limits are untouched.
@@ -181,7 +180,6 @@ for (const scheme of SCHEMES) {
 		await expect(line).toContainText(SITE_NETWORK);
 		await expect(line).toContainText("3 CPUs");
 		expect(await storedLimits(student.workspaceId)).toEqual({ cpu: 3 });
-		await expect(column).toHaveText("10 up, 200 down Mbit/s");
 	});
 }
 
@@ -294,13 +292,39 @@ async function networkRows(browser: Browser) {
 	return { word, overridden, onSite, bare: { ...bare, name: bareName } };
 }
 
+/** Gives every listed workspace a Network figure, so its hover (and the caps in it) can be read. */
+async function withUsage(page: Page): Promise<void> {
+	await routeApi(page, "**/admin/users?*", async (route) => {
+		const response = await route.fetch();
+		const body = (await response.json()) as {
+			users: { workspace: Record<string, unknown> | null }[];
+		};
+		for (const user of body.users) {
+			if (!user.workspace) continue;
+			const window = {
+				seconds: 300,
+				short: false,
+				cpuPercent: 1,
+				downMbit: 1,
+				upMbit: 1,
+			};
+			user.workspace.usage = {
+				windows: { "1": window, "5": window, "15": window },
+				storage: null,
+			};
+		}
+		await route.fulfill({ response, json: body });
+	});
+}
+
 for (const scheme of SCHEMES) {
-	test(`the Users table's Network column shows the override and the site values (${scheme})`, async ({
+	test(`the Users table's Network hover shows the override and the site values (${scheme})`, async ({
 		page,
 		browser,
 	}) => {
 		await page.emulateMedia({ colorScheme: scheme });
 		const rows = await networkRows(browser);
+		await withUsage(page);
 		await openLimitsAdmin(page);
 		await page.getByTestId("admin-filter-text").fill(rows.word);
 		const table = page.getByTestId("admin-accounts");
@@ -309,31 +333,27 @@ for (const scheme of SCHEMES) {
 		await expect(
 			table
 				.getByRole("columnheader")
-				.filter({ hasText: /^(Workspace|Network|Activity)/ }),
-		).toHaveText(["Workspace", "Network", "Activity"]);
+				.filter({ hasText: /^(Workspace|CPU|Network|Storage|Activity)/ }),
+		).toHaveText(["Workspace", "CPU", "Network", "Storage", "Activity"]);
+		const tip = page.getByRole("tooltip");
+		const figure = (userId: string) =>
+			page.getByTestId(`account-network-${userId}`).getByRole("button");
+		await figure(rows.overridden.userId).focus();
+		await expect(tip).toContainText("Caps in force: 20 down, 10 up");
+		await figure(rows.onSite.userId).focus();
+		await expect(tip).toContainText("Caps in force: 200 down, 10 up");
+		await page.keyboard.press("Escape");
 		await expect(
-			page.getByTestId(`account-network-${rows.overridden.userId}`),
-		).toHaveText("10 up, 20 down Mbit/s");
-		await expect(page.getByTestId(`account-network-${rows.onSite.userId}`)).toHaveText(
-			"10 up, 200 down Mbit/s",
-		);
-		await expect(page.getByTestId(`account-network-${rows.bare.userId}`)).toHaveText(
-			"—",
-		);
-		// The figure is visible on a wide table, and the table does not scroll sideways.
-		await expect(
-			page.getByTestId(`account-network-${rows.overridden.userId}`),
+			page.getByTestId(`account-network-${rows.bare.userId}`).getByRole("img", {
+				name: "No workspace",
+			}),
 		).toBeVisible();
-		const wrap = page.locator(".pk-users-wrap");
-		expect(
-			await wrap.evaluate((element) => element.scrollWidth - element.clientWidth),
-		).toBeLessThanOrEqual(0);
 		await page.screenshot({ path: `screenshots/bandwidth-column-${scheme}.png` });
 		await expectNoViolations(page);
 	});
 }
 
-test("the Network column steps aside where the table is narrow, and nothing scrolls sideways at 320 px", async ({
+test("the usage columns step aside where the table is narrow, and nothing scrolls sideways at 320 px", async ({
 	page,
 	browser,
 }) => {
@@ -356,7 +376,7 @@ test("the Network column steps aside where the table is narrow, and nothing scro
 		.click();
 	await expect(cell).toBeVisible();
 
-	// Between a phone and a wide window, the six columns do not fit whole: Network goes first, Activity stays.
+	// Between a phone and a wide window, the nine columns do not fit whole: the usage columns go first, Activity stays.
 	const activity = page.getByTestId(`account-activity-${rows.overridden.userId}`);
 	await page.setViewportSize({ width: 1024, height: 768 });
 	await expect(cell).toBeHidden();
