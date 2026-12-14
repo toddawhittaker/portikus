@@ -35,7 +35,7 @@ of section 17.1; it needs the instance to exist.
 In the controller, Reset Docker reads the stopped instance, writes it back
 without the `docker` device using an ETag-guarded update, deletes the
 volume named exactly `<validated name>-docker`, creates a new one at
-`WORKSPACE_DOCKER_SIZE_GIB`, and puts the device back. It aborts if the
+the Docker size in Settings (`settings.workspace_docker_gib`), and puts the device back. It aborts if the
 `home` device is missing from what it read. Each step is idempotent, so a
 retry finishes a half-done reset. Rebuild calls Incus's
 `POST /1.0/instances/<name>/rebuild` with the current image alias; the

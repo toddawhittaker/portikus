@@ -71,10 +71,13 @@ meant a redeploy.
   bytes), a small increase.
 - Only administrators see usage figures; a student sees only their own
   throttle.
-- A sample with no byte counters adds no bytes, so if a workspace's samples
-  stop carrying counters the guard reads no traffic: it cannot trip a new
-  throttle, and an existing throttle lifts at the end of its quiet period
-  whatever the workspace is doing.
+- A missing byte counter reads as zero in every sum (`bytesBetween` in
+  `usage-sum.ts`), so if a workspace's samples stop carrying counters the
+  guard reads no traffic in that direction. It cannot trip a new throttle, and
+  the lift check sees a quiet window, so an existing throttle on that
+  direction lifts at the end of its quiet period whatever the workspace is
+  doing. The code does not hold a throttle when the counter is missing; if
+  that matters, it needs a separate check in `judgeNetworkLift`.
 
 ## Alternatives rejected
 
