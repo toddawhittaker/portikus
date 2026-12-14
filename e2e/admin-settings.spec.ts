@@ -49,6 +49,8 @@ async function open(page: Page) {
 const SECTIONS = [
 	"When workspaces stop",
 	"Resource guard",
+	"Network guard",
+	"Workspace limits",
 	"Student tools",
 	"Acceptable use",
 	"Student data",
@@ -61,7 +63,7 @@ const SECTIONS = [
 test.describe("at 1440 px", () => {
 	test.use({ viewport: { width: 1440, height: 900 } });
 
-	test("seven cards in one column, the index beside them, rows label left and box right", async ({
+	test("nine cards in one column, the index beside them, rows label left and box right", async ({
 		page,
 	}) => {
 		await open(page);

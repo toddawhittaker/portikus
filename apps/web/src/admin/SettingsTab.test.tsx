@@ -135,7 +135,7 @@ async function openSettings() {
 }
 
 describe("the page", () => {
-	test("is seven sections in order, each with a link in the index", async () => {
+	test("is nine sections in order, each with a link in the index", async () => {
 		stubSettings();
 		await openSettings();
 
@@ -146,6 +146,8 @@ describe("the page", () => {
 		expect(headings).toEqual([
 			"When workspaces stop",
 			"Resource guard",
+			"Network guard",
+			"Workspace limits",
 			"Student tools",
 			"Acceptable use",
 			"Student data",
@@ -168,6 +170,8 @@ describe("the page", () => {
 		).toEqual([
 			"Save stop times",
 			"Save resource guard",
+			"Save network guard",
+			"Save workspace limits",
 			"Save student tools",
 			"Save and ask everyone to accept",
 			"Save student data",
@@ -448,6 +452,204 @@ describe("Resource guard", () => {
 			expect(document.activeElement?.id).toBe("settings-cpuIdleLiftMinutes"),
 		);
 		expect(fold.open).toBe(true);
+	});
+});
+
+describe("Network guard", () => {
+	test("the tick box comes first, then three named groups, with the rules in plain words", async () => {
+		stubSettings();
+		await openSettings();
+		const network = screen.getByTestId("settings-network");
+		expect(
+			within(network)
+				.getAllByRole("heading", { level: 4 })
+				.map((heading) => heading.textContent),
+		).toEqual(["Count it as heavy", "Slow it to", "Give full speed back"]);
+		expect(
+			(
+				within(network).getByRole("checkbox", {
+					name: "Slow workspaces that use the network heavily",
+				}) as HTMLInputElement
+			).checked,
+		).toBe(true);
+		expect(
+			within(network)
+				.getAllByRole("textbox")
+				.map((box) => box.id),
+		).toEqual([
+			"settings-networkGuardWindowMinutes",
+			"settings-networkGuardUpThresholdMbit",
+			"settings-networkGuardDownThresholdMbit",
+			"settings-networkThrottleUpMbit",
+			"settings-networkThrottleDownMbit",
+			"settings-networkGuardLiftMinutes",
+		]);
+		const preview = within(network).getByTestId("network-preview").textContent;
+		expect(preview).toContain(
+			"If a workspace uploads more than 5 Mbit/s for 15 minutes, its upload is held to 2 Mbit/s until it stays quiet for 15 minutes.",
+		);
+		expect(preview).toContain(
+			"If it downloads more than 100 Mbit/s for 15 minutes, its download is held to 10 Mbit/s",
+		);
+		expect(input("settings-networkGuardUpThresholdMbit").value).toBe("5");
+		expect(describedBy(input("settings-networkGuardUpThresholdMbit"))).toContain(
+			"Default 5 Mbit/s; 1 to 10,000.",
+		);
+	});
+
+	test("the sentences follow the boxes before anything is saved, and the tick box turns them off", async () => {
+		stubSettings();
+		await openSettings();
+		const network = screen.getByTestId("settings-network");
+		fireEvent.change(input("settings-networkGuardUpThresholdMbit"), {
+			target: { value: "8" },
+		});
+		expect(within(network).getByTestId("network-preview").textContent).toContain(
+			"uploads more than 8 Mbit/s for 15 minutes",
+		);
+		fireEvent.click(
+			within(network).getByRole("checkbox", {
+				name: "Slow workspaces that use the network heavily",
+			}),
+		);
+		expect(within(network).getByTestId("network-preview").textContent).toContain(
+			"The network guard is off",
+		);
+		expect(within(network).getByText("Not saved. Was on.")).toBeDefined();
+	});
+
+	test("Save network guard sends only what changed, the tick box as true or false", async () => {
+		const writes = stubSettings();
+		await openSettings();
+		fireEvent.change(input("settings-networkThrottleUpMbit"), {
+			target: { value: "1" },
+		});
+		fireEvent.click(
+			screen.getByRole("checkbox", {
+				name: "Slow workspaces that use the network heavily",
+			}),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Save network guard" }));
+		await waitFor(() =>
+			expect(writes).toEqual([
+				{ networkThrottleUpMbit: 1, networkGuardEnabled: false },
+			]),
+		);
+		await waitFor(() =>
+			expect(screen.getByTestId("settings-network-state").textContent).toBe("Saved."),
+		);
+	});
+
+	test("a slowed speed at or above its heavy figure is refused at its field, before any request", async () => {
+		const writes = stubSettings();
+		await openSettings();
+		fireEvent.change(input("settings-networkThrottleDownMbit"), {
+			target: { value: "100" },
+		});
+		fireEvent.change(input("settings-networkGuardWindowMinutes"), {
+			target: { value: "4" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Save network guard" }));
+		// The window's own range comes first.
+		await waitFor(() =>
+			expect(
+				input("settings-networkGuardWindowMinutes").getAttribute("aria-invalid"),
+			).toBe("true"),
+		);
+		fireEvent.change(input("settings-networkGuardWindowMinutes"), {
+			target: { value: "15" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Save network guard" }));
+		await waitFor(() =>
+			expect(
+				input("settings-networkThrottleDownMbit").getAttribute("aria-invalid"),
+			).toBe("true"),
+		);
+		expect(describedBy(input("settings-networkThrottleDownMbit"))).toContain(
+			"Enter a speed below the heavy download figure, which is 100 Mbit/s.",
+		);
+		expect(document.activeElement).toBe(input("settings-networkThrottleDownMbit"));
+		expect(writes).toEqual([]);
+	});
+});
+
+describe("Workspace limits", () => {
+	test("two groups: what a running workspace may use, and the sizes a new one starts at", async () => {
+		stubSettings();
+		await openSettings();
+		const limits = screen.getByTestId("settings-limits");
+		expect(
+			within(limits)
+				.getAllByRole("heading", { level: 4 })
+				.map((heading) => heading.textContent),
+		).toEqual(["While a workspace runs", "When a workspace is created"]);
+		expect(
+			within(limits)
+				.getAllByRole("textbox")
+				.map((box) => (box as HTMLInputElement).value),
+		).toEqual(["2", "4096", "2000", "10", "200", "25", "20"]);
+		// The sizes say they reach new workspaces only, in the line and in the hint.
+		expect(describedBy(input("settings-workspaceHomeGiB"))).toContain(
+			"Existing workspaces keep theirs.",
+		);
+		expect(describedBy(input("settings-workspaceHomeGiB"))).toContain(
+			"New workspaces only.",
+		);
+		expect(describedBy(input("settings-workspaceDockerGiB"))).toContain(
+			"New workspaces only.",
+		);
+		expect(
+			within(limits).getByText(/^New workspaces only\. A workspace/),
+		).toBeDefined();
+	});
+
+	test("Save workspace limits sends only what changed, then says Saved", async () => {
+		const writes = stubSettings();
+		await openSettings();
+		fireEvent.change(input("settings-workspaceMemoryMiB"), {
+			target: { value: "8192" },
+		});
+		fireEvent.change(input("settings-workspaceHomeGiB"), { target: { value: "40" } });
+		expect(screen.getByText("Not saved. Was 4096 MiB.")).toBeDefined();
+		fireEvent.click(screen.getByRole("button", { name: "Save workspace limits" }));
+		await waitFor(() =>
+			expect(writes).toEqual([{ workspaceMemoryMiB: 8192, workspaceHomeGiB: 40 }]),
+		);
+	});
+
+	test("each bad value is marked, and a CPU count above the host's is refused at its field", async () => {
+		const writes = stubSettings();
+		await openSettings();
+		fireEvent.change(input("settings-workspaceProcesses"), {
+			target: { value: "100" },
+		});
+		fireEvent.change(input("settings-workspaceHomeGiB"), { target: { value: "2000" } });
+		fireEvent.click(screen.getByRole("button", { name: "Save workspace limits" }));
+		await waitFor(() =>
+			expect(input("settings-workspaceProcesses").getAttribute("aria-invalid")).toBe(
+				"true",
+			),
+		);
+		expect(input("settings-workspaceHomeGiB").getAttribute("aria-invalid")).toBe(
+			"true",
+		);
+		expect(screen.getByTestId("settings-limits-state").textContent).toContain(
+			"fix Processes and save again",
+		);
+		// The Health report says the host has 8 CPUs.
+		fireEvent.change(input("settings-workspaceProcesses"), {
+			target: { value: "2000" },
+		});
+		fireEvent.change(input("settings-workspaceHomeGiB"), { target: { value: "25" } });
+		fireEvent.change(input("settings-workspaceCpu"), { target: { value: "9" } });
+		fireEvent.click(screen.getByRole("button", { name: "Save workspace limits" }));
+		await waitFor(() =>
+			expect(describedBy(input("settings-workspaceCpu"))).toContain(
+				"This host has only 8 CPUs.",
+			),
+		);
+		expect(document.activeElement).toBe(input("settings-workspaceCpu"));
+		expect(writes).toEqual([]);
 	});
 });
 

@@ -27,7 +27,10 @@ import {
 const SCHEMES = ["dark", "light"] as const;
 const GIB = 1024 ** 3;
 
-/** A fixed Health report, so the site values do not depend on other specs' samples. */
+/**
+ * A fixed Health report, so the host's figures do not depend on other specs' samples.
+ * The site values a blank field falls back to come from the Workspace limits settings.
+ */
 const HEALTH = {
 	sampledAt: new Date().toISOString(),
 	workerStale: false,

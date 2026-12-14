@@ -2,6 +2,7 @@ import type {
 	AdminStorage,
 	AdminUser,
 	AdminWorkspaceDetail,
+	NetworkThrottle,
 	QuotaConfig,
 	WorkspaceLimits,
 } from "@portikus/contracts";
@@ -12,7 +13,6 @@ import { formatBytes, formatCpu } from "../../monitor/format.js";
 import { STORAGE_CLASSES, type StorageClass } from "../../recovery/storage.js";
 import { StorageMeterRow } from "../../shell/StorageMeters.js";
 import { GraceDialog, graceValueText } from "../GraceDialog.js";
-import { useSiteLimits } from "../health/queries.js";
 import {
 	type LimitKey,
 	LimitsDialog,
@@ -81,17 +81,39 @@ export function limitsText(
 }
 
 /**
+ * What the instance has for one override once the worker has applied it: the
+ * override itself, or for a direction the network guard slowed, the lower of
+ * that and the throttle's rate (SPEC.md section 19.4, ADR 0089).
+ */
+function appliedValue(
+	key: (typeof LIMIT_KEYS)[number],
+	own: number,
+	throttle: NetworkThrottle | null,
+): number {
+	const rate =
+		key === "networkUpMbit"
+			? throttle?.up?.rateMbit
+			: key === "networkDownMbit"
+				? throttle?.down?.rateMbit
+				: undefined;
+	return rate === undefined ? own : Math.min(own, rate);
+}
+
+/**
  * True while the worker has not yet set an override an administrator asked
  * for on the instance. The applied set also holds the site's values for
- * keys without one, which the page cannot check.
+ * keys without one, which the page cannot check. While the network guard has
+ * slowed a direction the instance holds the lower of the override and the
+ * throttle's rate, which is not a change waiting to be applied.
  */
 export function limitsPending(
 	config: WorkspaceLimits | null,
 	applied: WorkspaceLimits | null,
+	throttle: NetworkThrottle | null = null,
 ): boolean {
 	return LIMIT_KEYS.some((key) => {
 		const own = config?.[key];
-		return own !== undefined && own !== applied?.[key];
+		return own !== undefined && appliedValue(key, own, throttle) !== applied?.[key];
 	});
 }
 
@@ -201,10 +223,9 @@ export function ResourcesSection({
 	const limits = useUpdateLimits();
 	const grace = useUpdateUserSettings();
 	const settings = usePlatformSettings();
-	const health = useSiteLimits();
 	const [dialog, setDialog] = useState<ResourceDialog | null>(null);
 	const ownerName = user.displayName;
-	const site = siteLimits(health.data?.host);
+	const site = siteLimits(settings.data);
 	const siteGrace = settings.data?.shutdownGraceSeconds ?? null;
 	const workspace = detail?.workspace ?? null;
 
@@ -248,7 +269,7 @@ export function ResourcesSection({
 						<dd className={EDIT_ROW}>
 							{/* Until the site's values arrive, a placeholder, so the line never
 							    shows "CPUs (site value)" and then changes to "2 CPUs (site value)". */}
-							{health.isPending && usesSiteLimit(detail.limitsConfig) ? (
+							{settings.isPending && usesSiteLimit(detail.limitsConfig) ? (
 								<Skeleton width="14rem" />
 							) : (
 								<span data-testid="detail-limits">
@@ -282,7 +303,12 @@ export function ResourcesSection({
 				workspace !== null &&
 					detail !== null &&
 					quotaPending(workspace.quotaConfig, detail.quotaApplied),
-				detail !== null && limitsPending(detail.limitsConfig, detail.limitsApplied),
+				detail !== null &&
+					limitsPending(
+						detail.limitsConfig,
+						detail.limitsApplied,
+						detail.workspace.networkThrottle,
+					),
 			)}
 			{workspace && dialog === "quota" ? (
 				<QuotaDialog
@@ -353,7 +379,7 @@ export function ResourcesSection({
 	);
 }
 
-/** True when any limit falls back to the site's profile. */
+/** True when any limit falls back to the site value. */
 function usesSiteLimit(config: WorkspaceLimits | null): boolean {
 	return LIMIT_KEYS.some((key) => config?.[key] === undefined);
 }

@@ -1,7 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 import {
-	incusMemoryMiB,
 	LimitsDialog,
 	limitDrafts,
 	limitsRequest,
@@ -135,66 +134,27 @@ test("a server refusal shows in the dialog", () => {
 	expect((screen.getByLabelText("CPUs") as HTMLInputElement).value).toBe("2");
 });
 
-test("the site values come from Incus's own spelling of the profile's limits", () => {
-	expect(incusMemoryMiB("4GiB")).toBe(4096);
-	expect(incusMemoryMiB("4096MiB")).toBe(4096);
-	// Incus reads GB as powers of ten.
-	expect(incusMemoryMiB("4GB")).toBe(3815);
-	expect(incusMemoryMiB("512MB")).toBe(488);
-	expect(incusMemoryMiB("50%")).toBeNull();
-	expect(incusMemoryMiB(null)).toBeNull();
-	expect(incusMemoryMiB("lots")).toBeNull();
+test("the site values come from the Workspace limits settings, not the profile", () => {
 	expect(memoryText(4096)).toBe("4,096 MiB (4 GiB)");
 	expect(memoryText(3815)).toBe("3,815 MiB (3.7 GiB)");
 	expect(memoryText(512)).toBe("512 MiB");
-	const host = {
-		loadAverage: [0, 0, 0] as [number, number, number],
-		cpuCount: 8,
-		memory: { usedBytes: 0, totalBytes: 1 },
-		pool: { usedBytes: 0, totalBytes: 1, metadataPercent: null },
-		profileLimits: { cpu: "0-3", memory: "4GiB", processes: "2000" },
-		image: { fingerprint: null, serial: null },
-	};
-	// A sample written before any cap existed has no network key.
-	expect(siteLimits(host)).toEqual({
-		cpu: 4,
+	expect(
+		siteLimits({
+			workspaceCpu: 2,
+			workspaceMemoryMiB: 4096,
+			workspaceProcesses: 2000,
+			workspaceNetworkUpMbit: 10,
+			workspaceNetworkDownMbit: 200,
+		}),
+	).toEqual({
+		cpu: 2,
 		memoryMiB: 4096,
 		processes: 2000,
-		networkUpMbit: null,
-		networkDownMbit: null,
+		networkUpMbit: 10,
+		networkDownMbit: 200,
 	});
-	// Upload is the profile's egress and download its ingress.
-	expect(
-		siteLimits({
-			...host,
-			profileLimits: {
-				...host.profileLimits,
-				networkUp: "10Mbit",
-				networkDown: "1Gbit",
-			},
-		}),
-	).toMatchObject({ networkUpMbit: 10, networkDownMbit: 1000 });
-	// A sample from before the split has one value for both.
-	expect(
-		siteLimits({
-			...host,
-			profileLimits: { ...host.profileLimits, network: "200Mbit" },
-		}),
-	).toMatchObject({ networkUpMbit: 200, networkDownMbit: 200 });
-	expect(
-		siteLimits({ ...host, profileLimits: { ...host.profileLimits, networkUp: "fast" } })
-			?.networkUpMbit,
-	).toBeNull();
-	expect(
-		siteLimits({ ...host, profileLimits: { cpu: null, memory: null, processes: "x" } }),
-	).toEqual({
-		cpu: null,
-		memoryMiB: null,
-		processes: null,
-		networkUpMbit: null,
-		networkDownMbit: null,
-	});
-	expect(siteLimits(null)).toBeNull();
+	// Until the settings load there is nothing to show.
+	expect(siteLimits(undefined)).toBeNull();
 });
 
 const SITE: SiteLimits = {

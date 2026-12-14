@@ -2,6 +2,8 @@
 export const SECTIONS = {
 	stop: { id: "settings-stop", title: "When workspaces stop" },
 	guard: { id: "settings-guard", title: "Resource guard" },
+	network: { id: "settings-network", title: "Network guard" },
+	limits: { id: "settings-limits", title: "Workspace limits" },
 	tools: { id: "settings-tools", title: "Student tools" },
 	aup: { id: "settings-aup", title: "Acceptable use" },
 	retention: { id: "settings-retention", title: "Student data" },

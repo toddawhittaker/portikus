@@ -3,13 +3,20 @@ import {
 	CpuIdleLiftPercent,
 	CpuThrottleHoldAfter,
 	CpuThrottleHoldHours,
+	LimitCpu,
+	LimitMemoryMiB,
+	LimitNetworkMbit,
+	LimitProcesses,
 	StudentRetentionMonths,
 } from "@portikus/contracts";
-import type { z } from "zod";
+import { z } from "zod";
 import { graceMinutes, parseGraceMinutes } from "../graceText.js";
 import { GUARD_FIELDS, type GuardKey, parseGuardValue } from "../guardFields.js";
 
-/** The platform settings the When workspaces stop and Resource guard sections hold. */
+/**
+ * The platform settings the When workspaces stop, Resource guard, Network
+ * guard, Workspace limits and Student data sections hold as numbers.
+ */
 export type NumberKey =
 	| "shutdownGraceSeconds"
 	| "idleStopMinutes"
@@ -22,7 +29,23 @@ export type NumberKey =
 	| "cpuThrottleHoldAfter"
 	| "cpuThrottleHoldHours"
 	| "memoryGuardThresholdPercent"
+	| "networkGuardWindowMinutes"
+	| "networkGuardUpThresholdMbit"
+	| "networkGuardDownThresholdMbit"
+	| "networkThrottleUpMbit"
+	| "networkThrottleDownMbit"
+	| "networkGuardLiftMinutes"
+	| "workspaceCpu"
+	| "workspaceMemoryMiB"
+	| "workspaceProcesses"
+	| "workspaceNetworkUpMbit"
+	| "workspaceNetworkDownMbit"
+	| "workspaceHomeGiB"
+	| "workspaceDockerGiB"
 	| "studentRetentionMonths";
+
+/** The one on-or-off setting these sections share: a tick box, not a number. */
+export type FlagKey = "networkGuardEnabled";
 
 export interface NumberSetting {
 	label: string;
@@ -77,6 +100,13 @@ function own(
 ): NumberSetting {
 	return { ...setting, inputMode: "numeric", toText: String, parse: whole(schema) };
 }
+
+/** A whole number from `min` to `max`, for a range the contracts do not name. */
+function between(min: number, max: number): z.ZodType<number> {
+	return z.number().int().min(min).max(max);
+}
+
+const MBIT_ERROR = "Enter a whole number from 1 to 10,000.";
 
 export const NUMBER_SETTINGS: Record<NumberKey, NumberSetting> = {
 	shutdownGraceSeconds: {
@@ -166,6 +196,152 @@ export const NUMBER_SETTINGS: Record<NumberKey, NumberSetting> = {
 		more: "Average memory use, as a share of the workspace's memory limit, that flags it on the Health and Users tabs. Nothing is slowed. 100 turns flagging off.",
 		meta: `Default 90%; 1 to 100. ${PER_WORKSPACE}`,
 	}),
+	networkGuardWindowMinutes: own(
+		{
+			label: "Averaging period",
+			unit: "minutes",
+			description:
+				"Network use is averaged over this period before the guard acts, so a short burst such as an install does not count.",
+			meta: "Default 15 minutes; 5 to 60.",
+			error: "Enter a whole number from 5 to 60.",
+		},
+		between(5, 60),
+	),
+	networkGuardUpThresholdMbit: own(
+		{
+			label: "Heavy upload",
+			unit: "Mbit/s",
+			description:
+				"Average upload that counts as heavy. A workspace above it for the whole period has its upload slowed.",
+			more: "What a student's workspace sends out: git pushes, a seeded torrent, a shared preview. Only the upload is slowed; downloads carry on at full speed.",
+			meta: "Default 5 Mbit/s; 1 to 10,000.",
+			error: MBIT_ERROR,
+		},
+		LimitNetworkMbit,
+	),
+	networkGuardDownThresholdMbit: own(
+		{
+			label: "Heavy download",
+			unit: "Mbit/s",
+			description:
+				"Average download that counts as heavy. A workspace above it for the whole period has its download slowed.",
+			more: "Docker image pulls count too, whether cached or not, because the host cannot tell where traffic came from. A 15-minute period at the default will not trip on ordinary pulls.",
+			meta: "Default 100 Mbit/s; 1 to 10,000.",
+			error: MBIT_ERROR,
+		},
+		LimitNetworkMbit,
+	),
+	networkThrottleUpMbit: own(
+		{
+			label: "Upload while slowed",
+			unit: "Mbit/s",
+			description: "The upload speed a slowed workspace is held to.",
+			more: "Must be lower than the heavy upload figure. Git, npm and the coding agent's requests stay usable at the default; a seed is cut to a trickle. An administrator's own cap for the workspace still applies if it is lower.",
+			meta: "Default 2 Mbit/s; 1 to 10,000, below the heavy upload.",
+			error: MBIT_ERROR,
+		},
+		LimitNetworkMbit,
+	),
+	networkThrottleDownMbit: own(
+		{
+			label: "Download while slowed",
+			unit: "Mbit/s",
+			description: "The download speed a slowed workspace is held to.",
+			more: "Must be lower than the heavy download figure. An administrator's own cap for the workspace still applies if it is lower.",
+			meta: "Default 10 Mbit/s; 1 to 10,000, below the heavy download.",
+			error: MBIT_ERROR,
+		},
+		LimitNetworkMbit,
+	),
+	networkGuardLiftMinutes: own(
+		{
+			label: "Quiet period",
+			unit: "minutes",
+			description:
+				"How long a slowed workspace must stay below half its slowed speed before it gets full speed back.",
+			more: "Stopping the workspace also ends the slowdown, and an administrator can lift it at any time from the workspace's panel.",
+			meta: "Default 15 minutes; 5 to 120.",
+			error: "Enter a whole number from 5 to 120.",
+		},
+		between(5, 120),
+	),
+	workspaceCpu: own(
+		{
+			label: "CPUs",
+			unit: "CPUs",
+			description: "The most CPUs one workspace may use.",
+			meta: `Default 2; 1 to 64, at most the host's CPUs. ${PER_WORKSPACE}`,
+			error: "Enter a whole number from 1 to 64.",
+		},
+		LimitCpu,
+	),
+	workspaceMemoryMiB: own(
+		{
+			label: "Memory",
+			unit: "MiB",
+			description: "The most memory one workspace may use.",
+			more: "Above this the kernel stops the workspace's largest process. 4,096 MiB is 4 GiB.",
+			meta: `Default 4,096 MiB; 512 to 262,144. ${PER_WORKSPACE}`,
+			error: "Enter a whole number of MiB from 512 to 262,144.",
+		},
+		LimitMemoryMiB,
+	),
+	workspaceProcesses: own(
+		{
+			label: "Processes",
+			unit: "processes",
+			description: "The most processes and threads one workspace may run.",
+			meta: `Default 2,000; 500 to 32,768. ${PER_WORKSPACE}`,
+			error: "Enter a whole number from 500 to 32,768.",
+		},
+		LimitProcesses,
+	),
+	workspaceNetworkUpMbit: own(
+		{
+			label: "Upload",
+			unit: "Mbit/s",
+			description: "The fastest one workspace may send.",
+			more: "Previews a student shares count too. The network guard can slow a workspace further.",
+			meta: `Default 10 Mbit/s; 1 to 10,000. ${PER_WORKSPACE}`,
+			error: MBIT_ERROR,
+		},
+		LimitNetworkMbit,
+	),
+	workspaceNetworkDownMbit: own(
+		{
+			label: "Download",
+			unit: "Mbit/s",
+			description: "The fastest one workspace may receive.",
+			more: "Cached Docker pulls count too. The network guard can slow a workspace further.",
+			meta: `Default 200 Mbit/s; 1 to 10,000. ${PER_WORKSPACE}`,
+			error: MBIT_ERROR,
+		},
+		LimitNetworkMbit,
+	),
+	workspaceHomeGiB: own(
+		{
+			label: "Home size",
+			unit: "GiB",
+			description:
+				"The size of a new workspace's home volume. Existing workspaces keep theirs.",
+			more: "Applies to workspaces created after you save. A workspace that already exists keeps its size; raise it from that workspace's Edit quotas on the Users tab. Home can only grow.",
+			meta: "Default 25 GiB; 1 to 1,024. New workspaces only.",
+			error: "Enter a whole number of GiB from 1 to 1,024.",
+		},
+		between(1, 1024),
+	),
+	workspaceDockerGiB: own(
+		{
+			label: "Docker size",
+			unit: "GiB",
+			description:
+				"The size of a new workspace's Docker volume. Existing workspaces keep theirs.",
+			more: "Applies to workspaces created after you save. A workspace that already exists keeps its size; raise it from that workspace's Edit quotas on the Users tab. Docker can only grow.",
+			meta: "Default 20 GiB; 1 to 1,024. New workspaces only.",
+			error: "Enter a whole number of GiB from 1 to 1,024.",
+		},
+		between(1, 1024),
+	),
 	studentRetentionMonths: own(
 		{
 			label: "Keep student data for",
@@ -179,6 +355,45 @@ export const NUMBER_SETTINGS: Record<NumberKey, NumberSetting> = {
 		StudentRetentionMonths,
 	),
 };
+
+/** A tick box in the same sections: what it is called and what it does. */
+export const FLAG_SETTINGS: Record<FlagKey, { label: string; description: string }> = {
+	networkGuardEnabled: {
+		label: "Slow workspaces that use the network heavily",
+		description:
+			"Off stops the guard for every workspace, and lifts slowdowns the next time each workspace is checked. The numbers below stay saved.",
+	},
+};
+
+/** A box's text as a whole number, or null while it holds something else. */
+function wholeText(text: string | undefined): number | null {
+	const trimmed = text?.trim() ?? "";
+	return /^\d+$/.test(trimmed) ? Number(trimmed) : null;
+}
+
+/**
+ * A slowed rate must be below the figure that trips it, or the workspace
+ * would be slowed to a speed that still counts as heavy. The server refuses
+ * it too; this puts the refusal at the field before anything is sent.
+ */
+export function networkRateErrors(
+	value: (key: NumberKey) => string | undefined,
+): Partial<Record<NumberKey, string>> {
+	const errors: Partial<Record<NumberKey, string>> = {};
+	const pairs = [
+		["networkThrottleUpMbit", "networkGuardUpThresholdMbit", "upload"],
+		["networkThrottleDownMbit", "networkGuardDownThresholdMbit", "download"],
+	] as const;
+	for (const [rateKey, thresholdKey, direction] of pairs) {
+		const rate = wholeText(value(rateKey));
+		const threshold = wholeText(value(thresholdKey));
+		if (rate !== null && threshold !== null && rate >= threshold) {
+			errors[rateKey] =
+				`Enter a speed below the heavy ${direction} figure, which is ${threshold.toLocaleString("en-US")} Mbit/s.`;
+		}
+	}
+	return errors;
+}
 
 /** A value with its unit: "80%", "1 hour", "45 minutes". */
 export function withUnit(text: string, unit: string): string {
@@ -195,6 +410,17 @@ export function savedTexts<K extends NumberKey>(
 	const texts = {} as Record<K, string>;
 	for (const key of keys) texts[key] = NUMBER_SETTINGS[key].toText(settings[key]);
 	return texts;
+}
+
+/** The section's saved tick boxes, to sit beside its saved texts. */
+export function savedFlags<F extends FlagKey>(
+	keys: readonly F[],
+	settings: Record<F, boolean> | undefined,
+): Record<F, boolean> | undefined {
+	if (!settings) return undefined;
+	const flags = {} as Record<F, boolean>;
+	for (const key of keys) flags[key] = settings[key];
+	return flags;
 }
 
 /** The body for the changed fields, or what to fix, by field. */
