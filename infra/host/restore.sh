@@ -506,13 +506,25 @@ own_gib() {
   size=$(numfmt --from=auto "${size%B}" 2>/dev/null) || return 0
   echo $(((size + 1073741823) / 1073741824))
 }
-runuser -u postgres -- psql -X -q -t -A -F ' ' -d portikus -c \
-  "SELECT incus_instance_name, COALESCE(quota_config->>'homeGiB', ''), COALESCE(quota_config->>'dockerGiB', ''), COALESCE(quota_config->>'recoveryGiB', '') FROM workspaces WHERE incus_instance_name IS NOT NULL ORDER BY 1" \
-| while read -r name home docker recovery; do
+# Each row is checked on its own: one with no usable size is skipped and
+# counted, and the rows after it are still recreated.
+recreated=0 skipped=0
+while IFS='|' read -r id name home docker recovery; do
+  [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || id="(not a workspace id)"
+  if ! [[ "$name" =~ $instance_pattern ]]; then
+    echo "skipped workspace ${id}: its instance name is not in the expected form" >&2
+    skipped=$((skipped + 1))
+    continue
+  fi
   [ -n "$home" ] || home=$(own_gib "${name}-home")
   docker=${docker:-$docker_default} recovery=${recovery:-$WORKSPACE_RECOVERY_SIZE_GIB}
-  if ! [[ "$name" =~ $instance_pattern && "$home$docker$recovery" =~ ^[0-9]+$ ]]; then
-    echo "skipped a row that is not in the expected form: ${name}" >&2
+  bad=
+  [[ "$home" =~ ^[1-9][0-9]*$ ]] || bad+=" home"
+  [[ "$docker" =~ ^[1-9][0-9]*$ ]] || bad+=" docker"
+  [[ "$recovery" =~ ^[1-9][0-9]*$ ]] || bad+=" recovery"
+  if [ -n "$bad" ]; then
+    echo "skipped workspace ${id}: no usable size for${bad}" >&2
+    skipped=$((skipped + 1))
     continue
   fi
   if incus info "$name" --project portikus </dev/null >/dev/null 2>&1; then continue; fi
@@ -520,7 +532,10 @@ runuser -u postgres -- psql -X -q -t -A -F ' ' -d portikus -c \
   curl -sf --max-time 300 -H @<(printf 'Authorization: Bearer %s\n' "$token") \
     -H 'Content-Type: application/json' -d "$body" http://127.0.0.1:3001/instances </dev/null >/dev/null
   echo "recreated ${name}"
-done
+  recreated=$((recreated + 1))
+done < <(runuser -u postgres -- psql -X -q -t -A -F '|' -d portikus -c \
+  "SELECT id, incus_instance_name, COALESCE(quota_config->>'homeGiB', ''), COALESCE(quota_config->>'dockerGiB', ''), COALESCE(quota_config->>'recoveryGiB', '') FROM workspaces WHERE incus_instance_name IS NOT NULL ORDER BY 2")
+echo "recreated ${recreated} instances, skipped ${skipped}"
 EOF
 step "instances recreated"
 
