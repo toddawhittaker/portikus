@@ -22,7 +22,6 @@ import {
 	gotoAdmin,
 	holdSharedState,
 	lapseStepUp,
-	lockSharedState,
 	openAdmin,
 	proveStepUp,
 	query,
@@ -271,8 +270,7 @@ test("an egress allow-list entry is a destructive card, locked until its name is
 }) => {
 	const tag = randomUUID().slice(0, 8);
 	const host = `${tag}.e2e-assistant.test`;
-	test.setTimeout(600_000);
-	const release = await lockSharedState(SETTINGS_ROW_LOCK);
+	const release = await holdSharedState(SETTINGS_ROW_LOCK);
 	try {
 		const [{ egress_version: version } = { egress_version: 0 }] = await query<{
 			egress_version: number;

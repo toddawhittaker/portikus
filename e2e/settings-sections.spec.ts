@@ -1,6 +1,6 @@
 import { expect, type Page, type Request, test } from "@playwright/test";
 import {
-	lockSharedState,
+	holdSharedState,
 	loginAs,
 	query,
 	routeApi,
@@ -29,8 +29,7 @@ async function row(): Promise<Record<string, unknown>> {
 }
 
 test.beforeAll(async () => {
-	test.setTimeout(600_000);
-	release = await lockSharedState(SETTINGS_ROW_LOCK);
+	release = await holdSharedState(SETTINGS_ROW_LOCK);
 	before = await row();
 });
 

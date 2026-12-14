@@ -25,7 +25,7 @@ export const CODE_HELP_ALL_LANGUAGES = "{python,typescript}";
  * holder is still saving while the next holder runs. A PostgreSQL advisory
  * lock lives with its connection, so a crashed worker releases it.
  */
-export async function lockSharedState(
+async function lockSharedState(
 	name: string,
 	{ shared = false }: { shared?: boolean } = {},
 ): Promise<() => Promise<void>> {

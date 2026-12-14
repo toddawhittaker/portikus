@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { lockSharedState, loginAs, query, SETTINGS_ROW_LOCK } from "./helpers";
+import { holdSharedState, loginAs, query, SETTINGS_ROW_LOCK } from "./helpers";
 
 /**
  * The Settings save row (SPEC.md section 20.1): while a section holds
@@ -16,9 +16,7 @@ let release: (() => Promise<void>) | undefined;
 let savedWindow = 30;
 
 test.beforeAll(async () => {
-	// The wait for other workers' settings specs counts against this hook.
-	test.setTimeout(600_000);
-	release = await lockSharedState(SETTINGS_ROW_LOCK);
+	release = await holdSharedState(SETTINGS_ROW_LOCK);
 	const [row] = await query<{ minutes: number }>(
 		"select guard_window_minutes as minutes from settings where id = 1",
 	);

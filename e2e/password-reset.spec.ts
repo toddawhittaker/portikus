@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import {
 	expectNoViolations,
 	expectReflowAt320,
-	lockSharedState,
+	holdSharedState,
 	loginAs,
 	query,
 	SETTINGS_ROW_LOCK,
@@ -21,8 +21,7 @@ test.describe.configure({ mode: "serial" });
 let release: (() => Promise<void>) | undefined;
 
 test.beforeAll(async () => {
-	test.setTimeout(600_000);
-	release = await lockSharedState(SETTINGS_ROW_LOCK);
+	release = await holdSharedState(SETTINGS_ROW_LOCK);
 	await query("update settings set account_email_enabled = true where id = 1");
 });
 

@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
 	CODE_HELP_SWITCH_LOCK,
-	lockSharedState,
+	holdSharedState,
 	loginAs,
 	resetCodeHelpLanguages,
 	routeApi,
@@ -20,12 +20,11 @@ const GIB = 1024 ** 3;
 let release: (() => Promise<void>) | undefined;
 
 test.beforeAll(async () => {
-	test.setTimeout(600_000);
 	// A spec that changed the set alone may have left it changed; put it back first.
-	const row = await lockSharedState(SETTINGS_ROW_LOCK);
+	const row = await holdSharedState(SETTINGS_ROW_LOCK);
 	await resetCodeHelpLanguages();
 	await row();
-	release = await lockSharedState(CODE_HELP_SWITCH_LOCK, { shared: true });
+	release = await holdSharedState(CODE_HELP_SWITCH_LOCK, { shared: true });
 });
 
 test.afterAll(async () => {
