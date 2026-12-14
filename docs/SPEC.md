@@ -10208,6 +10208,18 @@ Includes:
 
 Acceptance: each fix's failing-first test passes; the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
 
+### Epic 103 — Fix batch 103: site loopback pin, preview ping and the Users window
+
+Built on `epic/103-fix-batch`. It closes #3103 and #3105. No migrations. See sections 20.1, 23 and 24.7.
+
+Includes:
+
+- the Users tab's usage window (1, 5 or 15 minutes) is kept in the browser's local storage;
+- Caddy answers `/__portikus/ping` itself on every preview name except `clear.<suffix>`: 200, body `ok`, `Cache-Control: no-store`, with no sign-in, API call or application;
+- `portikus-hosts-pin.service` makes `/etc/hosts` end with the site's marked loopback line at every boot after cloud-init, and setup removes the lines an earlier edit of cloud-init's hosts template wrote.
+
+Acceptance: each fix's failing-first test passes; the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
+
 ### Estimated total
 
 **Approximately 47–66 focused engineer-days** for a credible student pilot, depending heavily on how much UI polish, institutional identity integration, and infrastructure troubleshooting is required.
