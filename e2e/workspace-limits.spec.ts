@@ -8,6 +8,7 @@ import {
 	query,
 	routeApi,
 	SETTINGS_ROW_LOCK,
+	scrollAdminToTop,
 	studentIn,
 } from "./helpers";
 
@@ -121,9 +122,7 @@ for (const scheme of SCHEMES) {
 		// Scanning while the section is scrolled into view can leave a "More about"
 		// toggle half under the sticky section index, which axe reads as an
 		// obscured target; scan the layout, not where the scroll stopped.
-		await page.getByTestId("page-admin").evaluate((main) => {
-			main.scrollTop = 0;
-		});
+		await scrollAdminToTop(page);
 		await expectNoViolations(page);
 	});
 }
@@ -288,9 +287,7 @@ test("a memory above the host's is refused at the Memory box on the Settings tab
 	// The refusal scrolls the pane to the Memory box, at times leaving a section's
 	// "More about" toggle half under the sticky section index, which axe reads as
 	// an obscured target; scan the layout, not where the scroll stopped.
-	await page.getByTestId("page-admin").evaluate((main) => {
-		main.scrollTop = 0;
-	});
+	await scrollAdminToTop(page);
 	await expectNoViolations(page);
 	expect(await saved()).toEqual(start);
 });
