@@ -208,6 +208,8 @@ export function LimitsDialog({
 		key: LimitKey | null;
 	} | null>(null);
 	if (serverError !== (attached?.message ?? null)) {
+		// A new error is a new refusal, whatever an edit answered before it.
+		setAnswered(null);
 		setAttached(
 			serverError === null
 				? null

@@ -315,6 +315,11 @@ test("the Limits dialog shows the memory refusal at the Memory box and clears it
 	await memory.fill("4096");
 	await expect(memory).not.toHaveAttribute("aria-invalid", "true");
 	await expect(dialog.getByRole("alert")).toHaveCount(0);
+	// Saved again, the server refuses with the same message: it shows at the box again.
+	await dialog.getByRole("button", { name: "Save" }).click();
+	await expect(memory).toHaveAttribute("aria-invalid", "true");
+	await expect(memory).toHaveAccessibleDescription(new RegExp(OVER_MEMORY));
+	await expect(dialog.getByRole("alert")).toHaveCount(1);
 });
 
 test("the Limits dialog keeps an unknown-host refusal at the CPUs box until that box is edited", async ({

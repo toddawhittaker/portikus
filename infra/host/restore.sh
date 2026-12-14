@@ -485,7 +485,7 @@ step "volumes imported"
 # ── 6. Instances ─────────────────────────────────────────────────
 # The controller's create adopts volumes that already exist and makes only
 # the missing ones: a fresh Docker volume, and recovery where there was none.
-vm_in "sudo bash -s -- '${INSTANCE_PATTERN}'" <<'EOF'
+vm_in "sudo bash -s -- '${INSTANCE_PATTERN}'" <<'EOF' | tee step6.out
 set -euo pipefail
 instance_pattern=$1
 token=$(cat /etc/portikus/controller.token)
@@ -543,8 +543,17 @@ while IFS='|' read -r id name home docker recovery; do
   recreated=$((recreated + 1))
 done < <([ -z "$rows" ] || printf '%s\n' "$rows")
 echo "recreated ${recreated} instances, skipped ${skipped}"
+# Skipping every row leaves a restore that looks fine and holds no workspaces.
+if [ "$recreated" -eq 0 ] && [ "$skipped" -gt 0 ]; then
+  echo "FAIL: all ${skipped} workspace rows were skipped and none were recreated" >&2
+  exit 1
+fi
 EOF
 step "instances recreated"
+skipped_rows=$(sed -n 's/^recreated [0-9]* instances, skipped \([0-9]*\)$/\1/p' step6.out)
+if [ "${skipped_rows:-0}" -gt 0 ]; then
+  info "WARNING: ${skipped_rows} workspace rows were skipped; those workspaces have no instance (see the 'skipped workspace' lines above)"
+fi
 
 # ── 7. Services ──────────────────────────────────────────────────
 start_services
@@ -634,3 +643,6 @@ if [ "$start_check" = yes ]; then
 fi
 
 info "restore complete in $(($(date +%s) - t0)) s"
+if [ "${skipped_rows:-0}" -gt 0 ]; then
+  info "WARNING: ${skipped_rows} workspace rows were skipped and have no instance"
+fi
