@@ -1,6 +1,7 @@
 import { requireRole, requireUser } from "@portikus/auth";
 import {
 	AcceptNoticeRequest,
+	AgentKeyProvider,
 	AI_NOTICE_VERSION,
 	type AiSettingsView,
 	aiHost,
@@ -9,8 +10,10 @@ import {
 	type TestAiResult,
 	UpdateAiSettingsRequest,
 } from "@portikus/contracts";
-import { recordAudit } from "@portikus/db";
+import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyReply } from "fastify";
+import type { Kysely } from "kysely";
+import { keysInUse } from "../agent-keys/upload.js";
 import { addUsage, type CollectedStep, collectStep } from "../ai/collect.js";
 import type { AiTool, StepRequest } from "../ai/model.js";
 import {
@@ -121,6 +124,13 @@ export function registerAdminAiRoutes(
 		return job !== null;
 	}
 
+	async function heldByStudent(trx: Kysely<Database>, key: string): Promise<boolean> {
+		for (const provider of AgentKeyProvider.options) {
+			if ((await keysInUse(trx, config, provider, [])).held.has(key)) return true;
+		}
+		return false;
+	}
+
 	app.put("/admin/ai", adminOnly, async (request, reply) => {
 		const admin = requireUser(request);
 		const body = parseFieldsOr400(UpdateAiSettingsRequest, request.body ?? {}, reply);
@@ -139,6 +149,18 @@ export function registerAdminAiRoutes(
 			const plan = planSettingsUpdate(body, current, config);
 			if ("status" in plan) {
 				sendError(reply, plan.status, plan.code, plan.message);
+				return true;
+			}
+
+			// No key may reach a student and the built-in AI (SPEC.md sections 10.6
+			// and 24.8); uploads take this same row lock before they look.
+			if (body.key !== undefined && (await heldByStudent(trx, body.key))) {
+				sendError(
+					reply,
+					400,
+					"VALIDATION_FAILED",
+					"A student already holds this key; the built-in AI needs a key of its own.",
+				);
 				return true;
 			}
 

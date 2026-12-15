@@ -10,12 +10,16 @@ import type { AgentClient } from "../agent-client.js";
 import { pipeMessages } from "./message-pipe.js";
 import { pipeTerminal } from "./terminal-pipe.js";
 
-const session = vi.hoisted(() => ({ open: true, fails: false }));
+const session = vi.hoisted(() => ({ open: true, fails: false, hangNext: false }));
 
 vi.mock("@portikus/auth", () => ({ sessionGate: () => null }));
 vi.mock("../sessions/rotate.js", () => ({
 	loadOpenSession: async () => {
 		if (session.fails) throw new Error("database down");
+		if (session.hangNext) {
+			session.hangNext = false;
+			return new Promise(() => {});
+		}
 		return session.open ? {} : null;
 	},
 }));
@@ -37,6 +41,7 @@ afterEach(async () => {
 	vi.useRealTimers();
 	session.open = true;
 	session.fails = false;
+	session.hangNext = false;
 	for (const close of closers.splice(0)) await close();
 });
 
@@ -444,4 +449,50 @@ test("an owner's terminal stays open while its session check fails", async () =>
 	await expect.poll(() => agent.received.length).toBe(1);
 	expect(browser.readyState).toBe(WebSocketClient.OPEN);
 	expect(agent.closes).toEqual([]);
+});
+
+test("a helper terminal stays open while its access checks take over a second", async () => {
+	const agent = await fakeAgent(true);
+	vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+	// The first check answers fast; every later one takes 1.2 seconds.
+	const pending: Array<{ answerAt: number; answer: (value: null) => void }> = [];
+	let calls = 0;
+	const { browser } = await browserOn(
+		terminalPipe({
+			stillAllowed: () =>
+				new Promise((resolve) => {
+					calls += 1;
+					pending.push({
+						answerAt: performance.now() + (calls === 1 ? 100 : 1200),
+						answer: resolve,
+					});
+				}),
+		})(agent.url),
+	);
+	await expect.poll(agent.socket).toBeDefined();
+
+	for (let step = 0; step < 90; step += 1) {
+		await vi.advanceTimersByTimeAsync(100);
+		for (const check of pending.splice(0)) {
+			if (check.answerAt <= performance.now()) check.answer(null);
+			else pending.push(check);
+		}
+		await vi.advanceTimersByTimeAsync(0);
+	}
+	expect(calls).toBeGreaterThan(3);
+	expect(browser.readyState).toBe(WebSocketClient.OPEN);
+	expect(agent.closes).toEqual([]);
+});
+
+test("an owner's terminal is closed by a later check when the first one hangs", async () => {
+	const agent = await fakeAgent(true);
+	vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+	const { closed } = await browserOn(terminalPipe()(agent.url));
+	await expect.poll(agent.socket).toBeDefined();
+
+	session.hangNext = true;
+	await vi.advanceTimersByTimeAsync(1000);
+	session.open = false;
+	await vi.advanceTimersByTimeAsync(2000);
+	expect(await closed).toEqual({ code: 4401, reason: "session revoked" });
 });

@@ -84,10 +84,10 @@ export function registerAdminAgentKeyRoutes(
 			return sendError(reply, 400, "VALIDATION_FAILED", err.message);
 		}
 		const rows = await db.transaction().execute(async (trx) => {
-			// The ai_settings row lock the built-in key save also takes: uploads
-			// and that save run one at a time from the in-use read to the write,
-			// so no key reaches two students or a student and the built-in AI
-			// (SPEC.md sections 10.6 and 24.8).
+			// The ai_settings row lock the built-in key save also takes: each reads
+			// the keys in use under it before writing, so no key reaches two
+			// students or a student and the built-in AI (SPEC.md sections 10.6
+			// and 24.8).
 			await trx
 				.selectFrom("ai_settings")
 				.select("id")

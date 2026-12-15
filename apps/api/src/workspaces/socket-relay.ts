@@ -187,9 +187,10 @@ export function startRelay(options: RelayOptions): Relay & { done: Promise<void>
 	let closed = false;
 	let refused = false;
 	let lastSessionCheck = performance.now();
-	// When the last check that succeeded began: it confirms access as of then.
+	// When the last check that succeeded finished.
 	let lastGoodCheck = lastSessionCheck;
-	// A check that never settles must not be joined by another each second.
+	// A helper's check that never settles must not be joined by another each
+	// second. Owners keep checking, so a hung query cannot hide a revocation.
 	let checkInFlight = false;
 	// Set once the API ends the browser socket. ws keeps delivering frames
 	// for up to 30 seconds while it waits for the peer's close, so nothing
@@ -227,10 +228,10 @@ export function startRelay(options: RelayOptions): Relay & { done: Promise<void>
 	};
 
 	async function checkSession(): Promise<void> {
-		if (checkInFlight) return;
-		checkInFlight = true;
-		const started = performance.now();
-		lastSessionCheck = started;
+		const guarded = options.stillAllowed !== undefined;
+		if (guarded && checkInFlight) return;
+		if (guarded) checkInFlight = true;
+		lastSessionCheck = performance.now();
 		let refusal: CloseWords | null;
 		try {
 			const user = sessionToken ? await loadOpenSession(db, sessionToken) : null;
@@ -242,9 +243,9 @@ export function startRelay(options: RelayOptions): Relay & { done: Promise<void>
 		} catch {
 			return;
 		} finally {
-			checkInFlight = false;
+			if (guarded) checkInFlight = false;
 		}
-		lastGoodCheck = started;
+		lastGoodCheck = performance.now();
 		// A late answer after the relay ended changes nothing.
 		if (refusal && !inputStopped) endBrowser(refusal.code, refusal.reason);
 	}
