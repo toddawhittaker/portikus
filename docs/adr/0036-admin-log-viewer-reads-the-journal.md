@@ -35,7 +35,9 @@ administrators only. Reading logs is not audited, like reading the audit log.
 - **Limits.** One request reads at most 20,000 entries or 5 seconds, then
   kills `journalctl` and answers with what it found, a cursor to continue, and
   `scanComplete: false`. At most two `journalctl` processes run at once; a
-  third request gets 429 `RATE_LIMITED`. A missing, failing or refused
+  third request gets 429 `RATE_LIMITED`. A browser that leaves before the
+  answer (a reload or a filter change) stops its `journalctl` at once, which
+  frees its place (Epic 105). A missing, failing or refused
   `journalctl` gives 503 `LOGS_UNAVAILABLE`.
 - **Only Portikus JSON lines.** A `MESSAGE` that is not a JSON object with
   string `level`, `service` and `time` is skipped and counted. systemd's start
