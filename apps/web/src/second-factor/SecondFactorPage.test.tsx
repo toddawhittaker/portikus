@@ -1,7 +1,11 @@
 /** Two-step sign-in pages (SPEC.md section 24.13). */
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { readLocalLayout, writeLocalLayout } from "../layout/local.js";
+import {
+	claimLocalLayouts,
+	readLocalLayout,
+	writeLocalLayout,
+} from "../layout/local.js";
 import { json, renderApp, stubFetch, USER } from "../test-utils.js";
 import { gatePath } from "../useMe.js";
 
@@ -166,7 +170,9 @@ test("Sign out on the code page clears the browser-local layout", async () => {
 		if (url === "/auth/me") return json(200, { ...LOCAL, secondFactor: "verify" });
 		return json(403, GATED);
 	});
+	claimLocalLayouts("user-a");
 	writeLocalLayout("project-a", { activeTabId: "tab-1", viewStates: {} });
+	expect(readLocalLayout("project-a")?.activeTabId).toBe("tab-1");
 	renderApp("/");
 	await screen.findByLabelText("Code from your app");
 	const form = document.querySelector('form[action="/auth/logout"]') as HTMLFormElement;

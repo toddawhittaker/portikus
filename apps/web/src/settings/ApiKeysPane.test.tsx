@@ -235,6 +235,19 @@ test("Copy command puts a command without the key on the clipboard; Copy secret 
 	await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(SECRET));
 });
 
+test("the Claude Code steps say to run the command first, then copy the secret at the idle prompt", async () => {
+	renderWithQuery(<ApiKeysPane highlightId={null} needsSecondFactor={false} />);
+	await openCreate();
+	fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Codex" } });
+	fireEvent.click(screen.getByTestId("api-key-create-submit"));
+	const steps = (await screen.findByTestId("api-key-claude-steps")).textContent ?? "";
+	// Copying the secret first and the command second would paste the command at the hidden prompt.
+	expect(steps).toMatch(
+		/Copy the command.*looks idle.*waiting for the key.*Copy secret above.*paste the key/s,
+	);
+	expect(steps).toContain("stays out of your shell history");
+});
+
 test("a Dex local-password account sends its code with the new key", async () => {
 	periods = [7, 30, 90, null];
 	renderWithQuery(<ApiKeysPane highlightId={null} needsSecondFactor />);

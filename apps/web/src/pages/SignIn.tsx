@@ -1,8 +1,6 @@
 import { buttonClass } from "@portikus/ui";
 import { Navigate, useSearch } from "@tanstack/react-router";
-import { useEffect } from "react";
 import { useEnsureWorkspace } from "../api/workspace.js";
-import { clearSigningOut } from "../layout/local.js";
 import { gatePath, useMe } from "../useMe.js";
 import { StandalonePage } from "./StandalonePage.js";
 
@@ -21,12 +19,6 @@ export function SignIn() {
 	const workspace = useEnsureWorkspace(
 		me.status === "authenticated" && !isAdmin && !mustChange,
 	);
-
-	// Layouts may be saved again once the front door shows (SPEC.md §24.2).
-	const anonymous = me.status === "anonymous";
-	useEffect(() => {
-		if (anonymous) clearSigningOut();
-	}, [anonymous]);
 
 	if (me.status === "loading" || mustChange)
 		return <div className="pk-root" aria-busy="true" />;

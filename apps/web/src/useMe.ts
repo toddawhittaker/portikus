@@ -2,6 +2,7 @@ import { COURSE_CLOSED_PATH, MeResponse, STAFF_ONLY_PATH } from "@portikus/contr
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, request, SessionEndedError } from "./api/request.js";
 import { editorSettingsKey } from "./editor/settingsQueries.js";
+import { claimLocalLayouts } from "./layout/local.js";
 import { paneZoomsFor } from "./layout/paneZoomKeeper.js";
 
 export type MeUser = MeResponse;
@@ -28,6 +29,8 @@ export function useMe(): MeState {
 		queryFn: async (): Promise<MeState> => {
 			try {
 				const user = await request(MeResponse, "/auth/me");
+				// Layouts are saved for the signed-in user only (SPEC.md §24.2).
+				claimLocalLayouts(user.id);
 				// A different user's settings may already be cached, and their queryFn
 				// is what seeds the pane zooms, so make it run again.
 				if (paneZoomsFor(user.id)) {

@@ -18,7 +18,6 @@ vi.mock("../useMe.js", () => ({
 }));
 vi.mock("../api/workspace.js", () => ({ useEnsureWorkspace: () => ({}) }));
 
-import { markSigningOut, readLocalLayout, writeLocalLayout } from "../layout/local.js";
 import { AdministratorsOnly } from "./AdministratorsOnly.js";
 import { SessionEnded } from "./SessionEnded.js";
 import { SignIn } from "./SignIn.js";
@@ -54,18 +53,6 @@ test.each([
 			expect(link.classList.contains(token)).toBe(true);
 	},
 );
-
-test("the sign-in page ends the signing-out marker, so layouts save again", () => {
-	markSigningOut();
-	writeLocalLayout("project-a", { activeTabId: "tab-1", viewStates: {} });
-	expect(readLocalLayout("project-a")).toBeNull();
-
-	render(<SignIn />);
-
-	writeLocalLayout("project-a", { activeTabId: "tab-1", viewStates: {} });
-	expect(readLocalLayout("project-a")?.activeTabId).toBe("tab-1");
-	localStorage.clear();
-});
 
 test("the sign-in button still spans its column", () => {
 	render(<SignIn />);

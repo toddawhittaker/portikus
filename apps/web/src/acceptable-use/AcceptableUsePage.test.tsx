@@ -1,7 +1,11 @@
 /** The acceptable-use page (SPEC.md section 5.1). */
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { readLocalLayout, writeLocalLayout } from "../layout/local.js";
+import {
+	claimLocalLayouts,
+	readLocalLayout,
+	writeLocalLayout,
+} from "../layout/local.js";
 import { json, renderApp, stubFetch, USER, WORKSPACE } from "../test-utils.js";
 import { paragraphs } from "./AcceptableUsePage.js";
 
@@ -141,7 +145,9 @@ test("Sign out posts to /auth/logout", async () => {
 	const form = document.querySelector('form[action="/auth/logout"]') as HTMLFormElement;
 	const submitted = vi.fn((event: Event) => event.preventDefault());
 	form.addEventListener("submit", submitted);
+	claimLocalLayouts("user-a");
 	writeLocalLayout("project-a", { activeTabId: "tab-1", viewStates: {} });
+	expect(readLocalLayout("project-a")?.activeTabId).toBe("tab-1");
 	fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
 	expect(form.getAttribute("method")).toBe("post");
 	await waitFor(() => expect(submitted).toHaveBeenCalled());

@@ -90,14 +90,27 @@ test("Sign out leaves no layout in the browser, from this tab or a sibling", asy
 		await tab.getByTestId("tab-file:notes.txt").click();
 	};
 	await open(page);
-	const sibling = await context.newPage();
-	await open(sibling);
+	// One sibling is focused after the sign-out, the other closed.
+	const focused = await context.newPage();
+	await open(focused);
+	const closed = await context.newPage();
+	await open(closed);
 	await expect.poll(() => layoutKeys(page), { timeout: 10_000 }).not.toEqual([]);
 
+	await page.bringToFront();
 	await page.getByTestId("me").click();
 	await page.getByRole("menuitem", { name: "Sign out" }).click();
 	await expect(page.getByTestId("signin")).toBeVisible({ timeout: 15_000 });
-	// The sibling tab closes after the sign-out; its saver flushes on the way out.
-	await sibling.close();
+
+	// Focused, the sibling finds the session gone and leaves for the front door,
+	// and its layout saver flushes as it unmounts.
+	await focused.bringToFront();
+	await focused.evaluate(() => {
+		window.dispatchEvent(new Event("focus"));
+		document.dispatchEvent(new Event("visibilitychange"));
+	});
+	await expect(focused.getByTestId("signin")).toBeVisible({ timeout: 15_000 });
+	// Closing flushes on pagehide.
+	await closed.close();
 	expect(await layoutKeys(page)).toEqual([]);
 });
