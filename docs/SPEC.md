@@ -4107,7 +4107,7 @@ Added by the 2026-12 security review (#2420): opening the root shell asks for a 
 
 Added by the 2026-12 security review (#2413): the immediate alert for a staff-authority change made with an API key or through MCP (section 20.4) goes to the alert channels the operator configured at install. A signed-in administrator cannot switch that alert off or silence it.
 
-Added by Epic 93 (#2767): setup writes those channels to `/etc/portikus/notify-operator.json` (root:portikus-notify, 0640) on every run, from the Pushover keys and webhook URL in `secrets.yaml`; nothing the Notifications page or a backup restore does rewrites it. The worker sends a kept alert to the channels in that file and in `notify.json`, once to a channel the two share, and the egress proxy always lets the install-time hosts through. Each kept notification row carries its own mark, `notifications.forwarded_to_operator_at`. The worker sends every kept alert with unmarked rows, oldest first, and marks those rows only once an install-time channel took the alert (a page channel when the file sets none), so an alert raised while the worker is down goes out when it starts, and one whose transaction commits after a newer alert was sent still goes. The page's channels are sent each kept alert once per run whatever the install-time channels do, and an alert that fails never holds back a later one. A failed send is tried again at each tick (every 30 seconds) for at most 20 ticks; then the worker marks the alert, stops trying and logs one line naming only the notification's id and tone. Within one run a retry goes only to the install-time channels; a worker restart during a retry may send it to the page's channels again, and starts the count of tries afresh. While the install-time file cannot be read, the page's channels still get the alert, and the tick does not count as a try. When neither file sets a channel the alert is passed over, as other alerts are. There is no delivery queue.
+Added by Epic 93 (#2767): setup writes those channels to `/etc/portikus/notify-operator.json` (root:portikus-notify, 0640) on every run, from the Pushover keys and webhook URL in `secrets.yaml`; nothing the Notifications page or a backup restore does rewrites it. The worker sends a kept alert to the channels in that file and in `notify.json`, once to a channel the two share, and the egress proxy always lets the install-time hosts through. Each kept notification row carries its own mark, `notifications.forwarded_to_operator_at`. The worker sends every kept alert with unmarked rows, oldest first, and marks those rows only once an install-time channel took the alert (a page channel when the file sets none), so an alert raised while the worker is down goes out when it starts, and one whose transaction commits after a newer alert was sent still goes. The page's channels are sent each kept alert once per run whatever the install-time channels do, and an alert that fails never holds back a later one. A failed send is tried again at each tick (every 30 seconds) for at most 20 ticks; then the worker marks the alert, stops trying and logs one line naming only the notification's id and tone. Within one run a retry goes only to the install-time channels; a worker restart during a retry may send it to the page's channels again, and starts the count of tries afresh. While the install-time file cannot be read, the page's channels still get the alert, and the tick does not count as a try. Changed by Epic 104 (#3151): while the page's file cannot be read, a kept alert goes only to the install-time channels and is marked when one takes it, so the page's channels miss it. With no install-time channel set, it waits for the page's file. When neither file sets a channel the alert is passed over, as other alerts are. There is no delivery queue.
 
 ### 20.4 API keys, the operation catalog and the MCP server
 
@@ -10230,6 +10230,26 @@ Includes:
 - `portikus-hosts-pin.service` makes `/etc/hosts` end with the site's marked loopback line at every boot after cloud-init, and setup removes the lines an earlier edit of cloud-init's hosts template wrote.
 
 Acceptance: each fix's failing-first test passes; the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
+
+### Epic 104 — Security batch 10: the 14 December 2026 review
+
+Built on `epic/104-security-batch-10`. It closes #3139 to #3170 (32 issues). No migrations. See sections 5.3, 7.6, 9.7, 10.6, 15.8, 20.1, 20.3, 21.13, 23.5, 23.6, 24, 24.1 to 24.3, 24.6, 24.8, 24.9, 24.11, 24.13 and 25.10.
+
+Includes:
+
+- identity races closed: an administrator's reset link, a Dex "not found" reply, the link role check, and the enrolment session recheck and lock order;
+- helper terminals close when the access check stalls, and agent-key uploads are serialized;
+- the worker's retention lock has a time budget, every worker audit row is written in its state change's transaction, and a kept alert reaches the install-time channels when the page's alert file is broken;
+- the controller's readiness check refuses redirects and caps the reply;
+- restore and recovery points use the held project directory;
+- handoff notes go through the project file helpers, and Codex images get Claude's checks;
+- the API key command no longer holds the key, and secrets leave the browser's request cache;
+- sign-out no longer leaves layouts behind (layouts are saved only for the signed-in owner), a helper's preview switch clears cookies, and dictation stops when voice input is turned off;
+- restore re-applies the egress policy, the off-site marker is tied to its target, the smoke DNS check follows the egress mode, the worker reads only the `api_keys` columns it needs, and image keyrings are pinned by fingerprint;
+- a package upgrade stops the worker when its grants fail, root jobs drop requests they cannot remove and write files in full, and the release checks signatures against the committed key;
+- the docs match the code: the single sign-on root-shell exemption, removals, student scope and the ADR index.
+
+Acceptance: each fix's failing-first test passes; the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM a clean install, the workspace image build, the smoke with the Dex sign-in and the heavy security suite pass.
 
 ### Estimated total
 
