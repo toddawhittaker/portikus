@@ -5,16 +5,23 @@
  */
 import type { ChatModeInfo } from "@portikus/contracts";
 import type { Editor } from "@tiptap/core";
-import { type RefObject, useCallback, useEffect, useState } from "react";
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
+import type { StoreApi } from "zustand/vanilla";
 import { currentPlatform } from "../platform.js";
 import type { ChatState, ChatStore } from "./chatStore.js";
+import type { ComposerDraft } from "./composerDraft.js";
 import { composerText } from "./composerEditor.js";
-import { isShellCommand } from "./shellCommand.js";
+import { isShellCommand, shellCommandText } from "./shellCommand.js";
 
 /** A message sent and not yet echoed back by the host. */
 export interface Sending {
-	/** The store's last `seq` when it was sent; the echo comes after it. */
+	/**
+	 * The chat store it went through. A remount, as when the pane is split,
+	 * attaches a new store whose replay numbers the conversation afresh.
+	 */
+	chat: ChatStore;
+	/** `chat`'s last `seq` when it was sent; the echo comes after it. */
 	seq: number;
 	text: string;
 	keys: string[];
@@ -36,6 +43,22 @@ function newestUserText(state: ChatState): string | null {
 	return null;
 }
 
+/** The newest `!` command the conversation shows, or null. */
+function newestShellCommand(state: ChatState): string | null {
+	for (let at = state.items.length - 1; at >= 0; at--) {
+		const item = state.items[at];
+		if (item?.kind === "shell") return item.command;
+	}
+	return null;
+}
+
+/** Whether the conversation ends with the send, as a message or a `!` command. */
+function endsWith(state: ChatState, text: string): boolean {
+	return isShellCommand(text)
+		? newestShellCommand(state) === shellCommandText(text)
+		: newestUserText(state) === text;
+}
+
 /** The key of the newest `!` command in the conversation, or "". */
 export function newestShell(state: ChatState): string {
 	for (let at = state.items.length - 1; at >= 0; at--) {
@@ -46,12 +69,15 @@ export function newestShell(state: ChatState): string {
 }
 
 /**
- * The send waiting for its echo. The echo empties the box, unless the
- * student has typed since, and drops the files it carried; an error after it
- * leaves the draft to send again, and `onHeldBack` tells of a fresh start's.
+ * The send waiting for its echo, kept with the draft so a remount, as when
+ * the pane is split, still waits for it. The echo empties the box, unless
+ * the student has typed since, and drops the files it carried; an error
+ * after it leaves the draft to send again, and `onHeldBack` tells of a
+ * fresh start's.
  */
 export function useSendTracking(
 	store: ChatStore,
+	draft: StoreApi<ComposerDraft>,
 	editor: RefObject<Editor | null>,
 	clearFiles: (keys: string[]) => void,
 	onHeldBack: () => void,
@@ -60,32 +86,69 @@ export function useSendTracking(
 	const lastShell = useStore(store, newestShell);
 	const lastError = useStore(store, (state) => state.lastError);
 	const connection = useStore(store, (state) => state.connection);
-	const [sending, setSending] = useState<Sending | null>(null);
+	// The attach order puts `settings` after the history (SPEC.md §9.7).
+	const replayed = useStore(store, (state) => state.loaded && state.settings !== null);
+	const sending = useStore(draft, (state) => state.sending);
+	const setSending = useCallback(
+		(next: Sending | null) => draft.setState({ sending: next }),
+		[draft],
+	);
 
 	useEffect(() => {
 		if (!sending) return;
+		const done = () => {
+			const box = editor.current;
+			if (box && composerText(box) === sending.text) box.commands.clearContent(true);
+			clearFiles(sending.keys);
+			setSending(null);
+		};
+		if (sending.chat !== store) {
+			// Sent before a remount: once this store's replay is in, the send
+			// is found by its text, or waited for from here on.
+			if (!replayed) return;
+			const state = store.getState();
+			if (endsWith(state, sending.text)) done();
+			else
+				setSending({
+					...sending,
+					chat: store,
+					seq: state.lastSeq,
+					shell: newestShell(state),
+				});
+			return;
+		}
 		// A `!` command is never echoed as a message: the host accepts it by adding it.
 		const ran = isShellCommand(sending.text) && lastShell !== sending.shell;
 		const own =
 			echoed > sending.seq &&
 			(!sending.fresh || newestUserText(store.getState()) === sending.text);
-		if (own || ran) {
-			const box = editor.current;
-			if (box && composerText(box) === sending.text) box.commands.clearContent(true);
-			clearFiles(sending.keys);
-			setSending(null);
-		} else if (lastError && lastError.seq > sending.seq) {
+		if (own || ran) done();
+		else if (lastError && lastError.seq > sending.seq) {
 			// The error shows in the conversation; the draft stays to send again.
 			if (sending.fresh) onHeldBack();
 			setSending(null);
 		}
-	}, [echoed, lastShell, lastError, sending, clearFiles, store, editor, onHeldBack]);
+	}, [
+		echoed,
+		lastShell,
+		lastError,
+		replayed,
+		sending,
+		setSending,
+		clearFiles,
+		store,
+		editor,
+		onHeldBack,
+	]);
 
-	// A new socket may never echo a send the old one carried.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: only when the connection changes
+	// A new socket may never echo a send the old one carried. Only a change
+	// seen here counts: a remount keeps the send it inherited.
+	const lastConnection = useRef(connection);
 	useEffect(() => {
-		setSending(null);
-	}, [connection]);
+		if (lastConnection.current === connection) return;
+		lastConnection.current = connection;
+		if (draft.getState().sending?.chat === store) setSending(null);
+	}, [connection, draft, store, setSending]);
 
 	return { sending, setSending };
 }

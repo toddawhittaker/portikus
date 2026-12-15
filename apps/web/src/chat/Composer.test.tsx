@@ -1585,3 +1585,131 @@ test("a starter's text does not replace a draft kept across a remount", () => {
 	act(() => handle.current?.fill("Explain this project"));
 	expect(value()).toBe("my own words");
 });
+
+function sendReason(): string | null {
+	const send = screen.getByTestId("chat-composer-send");
+	return (
+		document.getElementById(send.getAttribute("aria-describedby") ?? "")?.textContent ??
+		null
+	);
+}
+
+/**
+ * The chat's new store and socket after a split: it opens, then the host
+ * replays the conversation numbered afresh and sends the settings after it.
+ */
+function reattach(...userTexts: string[]) {
+	store = createChatStore((message) => {
+		sent.push(message);
+		return accept;
+	});
+	return () => {
+		act(() => store.getState().setConnection("open"));
+		emit("snapshot", { cards: [], turnRunning: false, truncated: false });
+		for (const text of userTexts) echo(text);
+		settings();
+	};
+}
+
+test("a message sent just before a split still empties the box and drops its files when the echo comes", async () => {
+	const first = draw();
+	type("hello");
+	paste([file("notes.pdf", "application/pdf")]);
+	await screen.findByTestId("composer-chip");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	first.unmount();
+	const replay = reattach("earlier");
+	draw();
+	replay();
+	expect(value()).toBe("hello");
+	echo("hello");
+	expect(value()).toBe("");
+	expect(screen.queryByTestId("composer-chip")).toBeNull();
+});
+
+test("after a split, a message still on its way cannot be sent again", () => {
+	const first = draw();
+	type("hello");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	first.unmount();
+	// The replay renumbers an older message past the send; it is not the echo.
+	const replay = reattach("earlier");
+	draw();
+	replay();
+	expect(value()).toBe("hello");
+	expect(screen.getByTestId("chat-composer-send").getAttribute("aria-disabled")).toBe(
+		"true",
+	);
+	expect(sendReason()).toBe("Wait for your last message to reach Claude.");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	expect(sent).toHaveLength(1);
+});
+
+test("an echo that came before the split is found in the replay and empties the box", async () => {
+	const first = draw();
+	type("hello");
+	paste([file("notes.pdf", "application/pdf")]);
+	await screen.findByTestId("composer-chip");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	first.unmount();
+	echo("hello");
+	const replay = reattach("earlier", "hello");
+	draw();
+	replay();
+	expect(value()).toBe("");
+	expect(screen.queryByTestId("composer-chip")).toBeNull();
+	expect(sendReason()).toBe("Type a message or attach a file first.");
+});
+
+test("a `!` command sent before a split is found in the replay by its command", () => {
+	const first = draw();
+	type("!pwd");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	first.unmount();
+	reattach();
+	draw();
+	act(() => store.getState().setConnection("open"));
+	emit("snapshot", { cards: [], turnRunning: false, truncated: false });
+	emit("shell", { ...SHELL, state: "done", exitCode: 0 });
+	settings();
+	expect(value()).toBe("");
+});
+
+test("an echo that comes while the composer is unmounted, with the same store, empties the box on remount", async () => {
+	const first = draw();
+	type("hello");
+	paste([file("notes.pdf", "application/pdf")]);
+	await screen.findByTestId("composer-chip");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	first.unmount();
+	echo("hello");
+	draw();
+	expect(value()).toBe("");
+	expect(screen.queryByTestId("composer-chip")).toBeNull();
+});
+
+test("a new connection ends the wait for a send, leaving the draft to send again", () => {
+	draw();
+	act(() => store.getState().setConnection("open"));
+	type("hello");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	act(() => store.getState().setConnection("reconnecting"));
+	expect(value()).toBe("hello");
+	expect(screen.getByTestId("chat-composer-send").hasAttribute("aria-disabled")).toBe(
+		false,
+	);
+});
+
+test("long pastes keep counting across a remount, so a second gets its own name", async () => {
+	const first = draw();
+	pasteLines(50);
+	await screen.findByTestId("composer-chip");
+	first.unmount();
+	draw();
+	pasteLines(60, "m");
+	await waitFor(() => expect(screen.getAllByTestId("composer-chip")).toHaveLength(2));
+	expect(saveDroppedFile.mock.calls.map((call) => (call[3] as File).name)).toEqual([
+		"pasted-text.txt",
+		"pasted-text-2.txt",
+	]);
+});

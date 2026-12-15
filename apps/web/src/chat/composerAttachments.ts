@@ -14,11 +14,12 @@ import {
 import { useToast } from "@portikus/ui";
 import { useCallback, useState } from "react";
 import { useStore } from "zustand";
+import type { StoreApi } from "zustand/vanilla";
 import { fileErrorToast } from "../files/errors.js";
 import { displayName } from "../files/paths.js";
 import { saveDroppedFile, useFileMutations } from "../files/queries.js";
 import { dropNameError, dropPaths } from "../terminal/terminalDrop.js";
-import { composerDraft } from "./composerDraft.js";
+import type { ComposerDraft } from "./composerDraft.js";
 import { fitImage } from "./fitImage.js";
 
 export interface ComposerAttachment {
@@ -102,12 +103,11 @@ function savedStatus(
 export function useComposerAttachments(
 	workspaceId: string,
 	projectId: string,
-	terminalId: string,
+	// The files outlive this hook, so a save that ends after a remount still lands.
+	draft: StoreApi<ComposerDraft>,
 ) {
 	const toast = useToast();
 	const deleteFile = useFileMutations(workspaceId, projectId).remove.mutate;
-	// The files outlive this hook, so a save that ends after a remount still lands.
-	const draft = composerDraft(workspaceId, terminalId);
 	const items = useStore(draft, (state) => state.items);
 	const saving = useStore(draft, (state) => state.saving);
 	const [refusal, setRefusal] = useState("");

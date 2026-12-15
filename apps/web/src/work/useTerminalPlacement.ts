@@ -3,12 +3,14 @@
  * tab, a split, or the place of an ended pane (SPEC.md §9.3, §10.2, §10.8).
  */
 import type { CodingAgent, Terminal } from "@portikus/contracts";
+import { dropComposerDraft } from "../chat/composerDraft.js";
 import type { LayoutStore } from "../layout/store.js";
 import type { SplitDirection } from "../layout/tree.js";
 import type { Terminals } from "../terminal/useTerminals.js";
 import { type Launch, launchInit } from "./LauncherItems.js";
 
 export function useTerminalPlacement(
+	workspaceId: string,
 	store: LayoutStore,
 	terminals: Terminals,
 	byId: ReadonlyMap<string, Terminal>,
@@ -73,6 +75,7 @@ export function useTerminalPlacement(
 			(created) => {
 				store.getState().replaceLeaf(terminalId, created.id);
 				store.getState().setFocused(created.id);
+				dropComposerDraft(workspaceId, terminalId);
 			},
 			{ kind: "chat", agent: chatAgentOf(terminalId) },
 		);
@@ -90,15 +93,20 @@ export function useTerminalPlacement(
 			// the keyboard would land on nothing. Make the new terminal the
 			// focused one and its pane takes the keyboard.
 			store.getState().setFocused(created.id);
+			dropComposerDraft(workspaceId, terminalId);
 		});
 	}
 
 	/**
 	 * Delete the terminal and let the refreshed list remove the pane. The pane
-	 * may stay for one round trip; a failure shows a toast.
+	 * may stay for one round trip; a failure shows a toast and keeps the
+	 * chat's unsent draft.
 	 */
 	function closeTerminal(terminalId: string) {
-		void terminals.close(terminalId).catch(() => {});
+		void terminals
+			.close(terminalId)
+			.then(() => dropComposerDraft(workspaceId, terminalId))
+			.catch(() => {});
 	}
 
 	return { openTerminalTab, openTab, split, resume, newChat, replace, closeTerminal };

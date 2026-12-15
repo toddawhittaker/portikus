@@ -239,12 +239,10 @@ function ComposerBox({
 	}, []);
 	/** The student has moved through the open menu's list with the arrow keys. */
 	const arrowed = useRef(false);
-	/** Long pastes so far, so each gets its own file and chip name. */
-	const pastes = useRef(0);
 	/** The last long paste's chip, to take back if the same text is pasted again at once. */
 	const lastLongPaste = useRef<Promise<string[]> | null>(null);
-	const files = useComposerAttachments(workspaceId, projectId, terminalId);
 	const draft = composerDraft(workspaceId, terminalId);
+	const files = useComposerAttachments(workspaceId, projectId, draft);
 	const clearFiles = files.clear;
 	const addFiles = files.add;
 	// The preview's pick mode can send files here as a drop on the chat would.
@@ -262,7 +260,13 @@ function ComposerBox({
 	agentNow.current = agent;
 
 	const heldBack = useCallback(() => setError(HELD_BACK), []);
-	const { sending, setSending } = useSendTracking(store, editor, clearFiles, heldBack);
+	const { sending, setSending } = useSendTracking(
+		store,
+		draft,
+		editor,
+		clearFiles,
+		heldBack,
+	);
 	const { announced, announce } = useComposerAnnouncer({
 		warningMode,
 		inCode,
@@ -337,6 +341,7 @@ function ComposerBox({
 		setError("");
 		if (editor.current) history.sent(editor.current, text);
 		setSending({
+			chat: store,
 			seq,
 			text,
 			keys: files.items.map((item) => item.key),
@@ -372,9 +377,9 @@ function ComposerBox({
 	}
 
 	function addLongPaste(text: string, lines: number) {
-		pastes.current += 1;
-		const name =
-			pastes.current === 1 ? PASTED_NAME : `pasted-text-${pastes.current}.txt`;
+		const pastes = draft.getState().pastes + 1;
+		draft.setState({ pastes });
+		const name = pastes === 1 ? PASTED_NAME : `pasted-text-${pastes}.txt`;
 		lastLongPaste.current = files.add(
 			[new File([text], name, { type: "text/plain" })],
 			{ lines, text },

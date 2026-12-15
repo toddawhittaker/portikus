@@ -201,7 +201,7 @@ export function WorkArea({
 	useUrlIntents(store, loaded, terminals, urlIntents);
 
 	const { openTerminalTab, openTab, split, resume, newChat, replace, closeTerminal } =
-		useTerminalPlacement(store, terminals, byId);
+		useTerminalPlacement(workspaceId, store, terminals, byId);
 
 	/**
 	 * The empty screen's buttons stay off while their tab is being made, so a

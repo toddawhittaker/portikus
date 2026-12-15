@@ -8,6 +8,7 @@
 import type { Editor, JSONContent } from "@tiptap/core";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { ComposerAttachment } from "./composerAttachments.js";
+import type { Sending } from "./composerSending.js";
 
 export interface ComposerDraft {
 	/** The box's rich content as TipTap JSON; null when the box is empty. */
@@ -17,6 +18,10 @@ export interface ComposerDraft {
 	saving: number;
 	/** Attached and being saved, so a quick second paste cannot pass the cap. */
 	reserved: number;
+	/** The message on its way to the host, so a remount cannot offer it again. */
+	sending: Sending | null;
+	/** Long pastes so far, so each gets its own file and chip name. */
+	pastes: number;
 }
 
 const drafts = new Map<string, StoreApi<ComposerDraft>>();
@@ -34,6 +39,8 @@ export function composerDraft(
 			items: [],
 			saving: 0,
 			reserved: 0,
+			sending: null,
+			pastes: 0,
 		}));
 		drafts.set(key, draft);
 	}
@@ -48,6 +55,17 @@ export function keepDraft(editor: Editor, draft: StoreApi<ComposerDraft>): void 
 	editor.on("update", () => {
 		draft.setState({ doc: editor.isEmpty ? null : editor.getJSON() });
 	});
+}
+
+/** Forget a closed chat's draft and release its pictures' preview URLs. */
+export function dropComposerDraft(workspaceId: string, terminalId: string): void {
+	const key = `${workspaceId}/${terminalId}`;
+	const draft = drafts.get(key);
+	if (!draft) return;
+	for (const item of draft.getState().items) {
+		if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+	}
+	drafts.delete(key);
 }
 
 /** Forget every draft; for tests, which reuse chat ids. */
