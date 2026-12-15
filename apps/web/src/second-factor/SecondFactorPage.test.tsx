@@ -170,7 +170,8 @@ test("Sign out on the code page clears the browser-local layout", async () => {
 		if (url === "/auth/me") return json(200, { ...LOCAL, secondFactor: "verify" });
 		return json(403, GATED);
 	});
-	claimLocalLayouts("user-a");
+	// The earlier tests in this file loaded the app as USER, which fixed this tab's user.
+	claimLocalLayouts(USER.id);
 	writeLocalLayout("project-a", { activeTabId: "tab-1", viewStates: {} });
 	expect(readLocalLayout("project-a")?.activeTabId).toBe("tab-1");
 	renderApp("/");

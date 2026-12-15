@@ -55,3 +55,19 @@ test("learning who is signed in lets this tab save layouts again, as after a fai
 	expect(readLocalLayout("project-a")?.activeTabId).toBe("tab-1");
 	localStorage.clear();
 });
+
+test("a 401 from /auth/me drops the layout owner, so a sibling tab's late sign-out flush writes nothing", async () => {
+	// A /auth/me already in flight when sign-out was clicked answered 200 and
+	// claimed the owner again; this tab then gets the 401 and releases it.
+	localStorage.setItem("portikus.layoutOwner", USER.id);
+	stubFetch(() => json(401, { message: "Not signed in." }));
+	const client = new QueryClient();
+	const wrapper = ({ children }: { children: ReactNode }) => (
+		<QueryClientProvider client={client}>{children}</QueryClientProvider>
+	);
+	const { result } = renderHook(() => useMe(), { wrapper });
+	await waitFor(() => expect(result.current.status).toBe("anonymous"));
+
+	expect(localStorage.getItem("portikus.layoutOwner")).toBeNull();
+	localStorage.clear();
+});

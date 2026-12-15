@@ -78,9 +78,25 @@ export function clearLocalLayouts(): void {
  * signed in, so a failed sign-out leaves saving working (SPEC.md §24.2).
  */
 export function claimLocalLayouts(userId: string): void {
-	tabUser = userId;
+	// A tab already showing another user's project keeps that user, so it can
+	// never write their layout into this user's storage once the owner changes.
+	tabUser ??= userId;
 	try {
 		localStorage.setItem(OWNER, userId);
+	} catch {
+		// A blocked store saves nothing anyway.
+	}
+}
+
+/**
+ * Forget who owns this browser's layouts, without touching the layouts. Called
+ * when `/auth/me` answers 401: a tab that gets there is about to flush, and
+ * with no owner it writes nothing, even if a request already in flight at
+ * sign-out had claimed the owner again (SPEC.md §24.2).
+ */
+export function dropLayoutOwner(): void {
+	try {
+		localStorage.removeItem(OWNER);
 	} catch {
 		// A blocked store saves nothing anyway.
 	}

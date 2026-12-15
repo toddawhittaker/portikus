@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "vitest";
 import {
 	claimLocalLayouts,
 	clearLocalLayouts,
+	dropLayoutOwner,
 	readLocalLayout,
 	writeLocalLayout,
 } from "./local";
@@ -44,4 +45,24 @@ test("a tab saves layouts only while the browser's owner is the user it loaded f
 	claimLocalLayouts("user-a");
 	writeLocalLayout("project-a", { activeTabId: "tab-2", viewStates: {} });
 	expect(readLocalLayout("project-a")?.activeTabId).toBe("tab-2");
+});
+
+test("a tab left on one user's project does not save into another user's browser storage", () => {
+	// Tab 2 loaded for user A. A signs out and B signs in elsewhere; tab 2 then
+	// refetches who is signed in and is told B. It still shows A's project.
+	claimLocalLayouts("user-a");
+	claimLocalLayouts("user-b");
+
+	// The browser now belongs to B, but this tab's open project is still A's.
+	expect(localStorage.getItem("portikus.layoutOwner")).toBe("user-b");
+	writeLocalLayout("project-a", { activeTabId: "tab-1", viewStates: {} });
+	expect(readLocalLayout("project-a")).toBeNull();
+});
+
+test("dropping the owner stops this tab's saves", () => {
+	claimLocalLayouts("user-a");
+	dropLayoutOwner();
+	expect(localStorage.getItem("portikus.layoutOwner")).toBeNull();
+	writeLocalLayout("project-a", { activeTabId: "tab-1", viewStates: {} });
+	expect(readLocalLayout("project-a")).toBeNull();
 });
