@@ -1,4 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { readCapped } from "@portikus/agent-client";
+import { AgentHealthResponse } from "@portikus/contracts";
 import { errorMessage, type Logger } from "@portikus/observability";
 import type { z } from "zod";
 import { type IncusClient, IncusError } from "./incus.js";
@@ -271,6 +273,17 @@ export async function prepareRecoveryMount(
 	}
 }
 
+/** The health reply is a few bytes; anything bigger is not the agent. */
+const HEALTH_BODY_LIMIT_BYTES = 1024;
+
+function isHealthReply(body: Buffer): boolean {
+	try {
+		return AgentHealthResponse.safeParse(JSON.parse(body.toString("utf8"))).success;
+	} catch {
+		return false;
+	}
+}
+
 /**
  * Poll the workspace agent's /health until it answers 200 (SPEC.md 6.3).
  * `signal` only ends the wait early; the 15 s limit stays (ADR 0034).
@@ -290,13 +303,15 @@ export async function waitForAgent(
 		attempt += 1;
 		log.debug({ ipv4, attempt }, "polling the workspace agent");
 		try {
+			// A replaced agent must not steer the poll with a redirect or an endless body
+			// (SPEC.md 23.5, 24.2), so only a small 200 that is the health reply counts.
 			const res = await fetch(url, {
 				headers: { Authorization: `Bearer ${agentToken}` },
+				redirect: "manual",
 				signal: withCaller(signal, 2000),
 			});
-			// Read the body so the connection is released either way.
-			await res.arrayBuffer().catch(() => undefined);
-			if (res.status === 200) {
+			const body = await readCapped(res, HEALTH_BODY_LIMIT_BYTES, 2000);
+			if (res.status === 200 && body !== null && isHealthReply(body)) {
 				return;
 			}
 		} catch {
