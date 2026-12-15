@@ -4,12 +4,13 @@
 #
 # DEBS_DIR is cached by the apt-install action. When it is empty, the packages
 # and their missing dependencies are first downloaded into it from kernel.org's
-# Ubuntu mirror. If that mirror cannot be reached, the download is tried once
-# more from the MIT mirror, which carries the same suites and is signed by the
-# same Ubuntu archive key. Ubuntu's own mirrors are never tried: the runners'
-# lookups of them can hang for longer than the step's timeout, and a miss
-# happens about once per runner image. The install itself reads only the files
-# in DEBS_DIR, so a cache hit needs no network.
+# Ubuntu mirror. If that mirror cannot be reached, the download is tried from
+# the MIT mirror, then from the Berkeley Open Computing Facility mirror. All
+# three carry the same suites and are signed by the same Ubuntu archive key.
+# Ubuntu's own mirrors are never tried: the runners' lookups of them can hang
+# for longer than the step's timeout, and a miss happens about once per runner
+# image. The install itself reads only the files in DEBS_DIR, so a cache hit
+# needs no network.
 set -euo pipefail
 
 debs_dir=$1
@@ -58,16 +59,23 @@ download_from() {
 }
 
 if ! compgen -G "$debs_dir/*.deb" >/dev/null; then
-  primary=https://mirrors.edge.kernel.org/ubuntu/
-  fallback=https://mirrors.mit.edu/ubuntu/
-  # The first mirror gets one retry because a second mirror follows; the last
-  # one gets three.
-  if ! download_from "$primary" 1; then
-    echo "Download from $primary failed; trying $fallback" >&2
-    download_from "$fallback" 3 || {
-      echo "Could not download packages from $primary or $fallback" >&2
-      exit 1
-    }
+  # Three independent organisations run these mirrors. Each mirror but the
+  # last gets one retry because another mirror follows; the last gets three.
+  mirrors=(https://mirrors.edge.kernel.org/ubuntu/ https://mirrors.mit.edu/ubuntu/
+    https://mirrors.ocf.berkeley.edu/ubuntu/)
+  downloaded=false
+  for i in "${!mirrors[@]}"; do
+    retries=1
+    [ "$i" -eq $((${#mirrors[@]} - 1)) ] && retries=3
+    if download_from "${mirrors[$i]}" "$retries"; then
+      downloaded=true
+      break
+    fi
+    echo "Download from ${mirrors[$i]} failed" >&2
+  done
+  if ! $downloaded; then
+    echo "Could not download packages from any of: ${mirrors[*]}" >&2
+    exit 1
   fi
   sudo mv "$work"/archives/*.deb "$debs_dir"/
   sudo chown "$(id -u):$(id -g)" "$debs_dir"/*.deb
