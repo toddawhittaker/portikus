@@ -159,7 +159,9 @@ test.describe("tree file dragged onto a pane edge", () => {
 			"bottom",
 		);
 		// The editor replaces the loading page under the still pointer, so the
-		// next drag event, the one the release sends, is a dragenter.
+		// next drag event, the one the release sends, is a dragenter. The
+		// editor must still be held here, or the drop is over a settled editor.
+		await expect(notes.locator(".monaco-editor")).toHaveCount(0);
 		release();
 		await expect(notes.locator(".monaco-editor").first()).toBeVisible({
 			timeout: 60_000,
