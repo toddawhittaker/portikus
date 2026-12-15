@@ -343,6 +343,8 @@ async function helperWithTwoStudents(browser: Browser) {
 				await expect(tab.locator("h1")).toHaveText("Ada's app", { timeout: 20_000 });
 				return tab;
 			},
+			/** Open Ben's preview from live help without waiting for it to load. */
+			startBen: () => helperOpens(helperPage, courseId, benSession, ben.port),
 			/** Open Ben's preview from live help and wait for his app. */
 			openBen: async () => {
 				const tab = await helperOpens(helperPage, courseId, benSession, ben.port);
@@ -399,6 +401,48 @@ test.describe("a helper switching students", () => {
 				`Port ${world.benPort}`,
 				{ timeout: 20_000 },
 			);
+		} finally {
+			await world.close();
+		}
+	});
+
+	test("a clearing stop that never arrived is repeated on the next open", async ({
+		browser,
+	}) => {
+		const world = await helperWithTwoStudents(browser);
+		try {
+			const { helperContext, upstream } = world;
+			const adaTab = await world.openAda();
+			await plant(adaTab, "planted");
+			expect(await holds(helperContext, "planted")).toBe(true);
+
+			// The clearing host cannot be reached for the first try at Ben.
+			let blocked = 0;
+			await helperContext.route(
+				(url) => url.hostname === CLEARING_HOST,
+				async (route) => {
+					if (blocked === 0) {
+						blocked += 1;
+						await route.abort("connectionrefused");
+					} else {
+						await route.fallback();
+					}
+				},
+			);
+			const lostTab = await world.startBen();
+			await expect.poll(() => blocked, { timeout: 20_000 }).toBe(1);
+			await lostTab.close();
+			// Nothing cleared, and nothing reached Ben's application.
+			expect(await holds(helperContext, "planted")).toBe(true);
+
+			// The retry is still a switch: it stops at the clearing host.
+			const before = upstream.length;
+			const benTab = await world.openBen();
+			const benHost = new URL(benTab.url()).hostname;
+			expect(await holds(helperContext, "planted")).toBe(false);
+			const toBen = upstream.slice(before).filter((one) => one.host === benHost);
+			expect(toBen.length).toBeGreaterThan(0);
+			for (const one of toBen) expect(one.cookie).not.toContain("planted");
 		} finally {
 			await world.close();
 		}

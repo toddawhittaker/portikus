@@ -72,20 +72,50 @@ function workspaceOf(previewOrigin: string): string {
 	return first.replace(/-[0-9]+$/, "");
 }
 
+/** Marks a workspace whose clearing stop was made but not yet confirmed. */
+const PENDING = "pending:";
+
 /**
- * Remember that this browser is opening a preview of this origin's
- * workspace. True when the preview it opened before was another workspace's,
- * or it cannot say (SPEC.md §24.3, BROWSER-HANDLING.md §7.4).
+ * Whether a helper's tab must stop at the clearing host before this origin:
+ * the last confirmed preview was another workspace's, or this browser cannot
+ * say (SPEC.md §24.3, BROWSER-HANDLING.md §7.4).
  */
-export function recordPreview(previewOrigin: string): boolean {
-	const workspace = workspaceOf(previewOrigin);
+export function needsClearing(previewOrigin: string): boolean {
 	try {
-		const last = localStorage.getItem(LAST_PREVIEWED_KEY);
-		localStorage.setItem(LAST_PREVIEWED_KEY, workspace);
-		return last !== workspace;
+		return localStorage.getItem(LAST_PREVIEWED_KEY) !== workspaceOf(previewOrigin);
 	} catch {
 		// A blocked store remembers nothing, so every open is a switch.
 		return true;
+	}
+}
+
+/**
+ * Note that a tab was sent to the clearing host for this origin's workspace.
+ * This page cannot see whether the tab got there (pop-up closed, host
+ * unreachable), so the first stop only leaves a pending mark, which still
+ * counts as a switch; the workspace is recorded by the next stop for the
+ * same workspace, so one lost stop is repeated rather than trusted.
+ */
+export function recordClearingStop(previewOrigin: string): void {
+	const workspace = workspaceOf(previewOrigin);
+	try {
+		const confirmed =
+			localStorage.getItem(LAST_PREVIEWED_KEY) === `${PENDING}${workspace}`;
+		localStorage.setItem(
+			LAST_PREVIEWED_KEY,
+			confirmed ? workspace : `${PENDING}${workspace}`,
+		);
+	} catch {
+		// A blocked store remembers nothing, so every open is a switch.
+	}
+}
+
+/** Remember that this browser opened a preview of this origin's workspace directly. */
+function recordPreview(previewOrigin: string): void {
+	try {
+		localStorage.setItem(LAST_PREVIEWED_KEY, workspaceOf(previewOrigin));
+	} catch {
+		// A blocked store remembers nothing, so every open is a switch.
 	}
 }
 

@@ -16,12 +16,12 @@ import { type ReactNode, useRef, useState } from "react";
 import { errorText } from "../api/request.js";
 import { useOpenWorkspace } from "../api/workspace.js";
 import { useCourses } from "../course/queries.js";
-import { clearLocalLayouts } from "../layout/local.js";
 import { NotificationsDialog } from "../notifications/NotificationsDialog.js";
 import { useNotifications } from "../notifications/queries.js";
 import { initials } from "../settings/ProfilePane.js";
 import { useProfile } from "../settings/profileQueries.js";
 import { SettingsDialog } from "../settings/SettingsDialog.js";
+import { signOut } from "../signOut.js";
 import type { MeUser } from "../useMe.js";
 
 /** The badge text: the count, "9+" above nine, nothing at zero. */
@@ -331,9 +331,7 @@ export function AppHeader({
 						<MenuItem
 							icon="sign-out"
 							onSelect={() => {
-								// The next person at this browser starts clean (SPEC.md §24.2).
-								clearLocalLayouts();
-								signOutForm.current?.requestSubmit();
+								signOut(signOutForm.current);
 							}}
 						>
 							<span data-testid="signout">Sign out</span>

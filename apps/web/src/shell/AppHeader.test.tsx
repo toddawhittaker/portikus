@@ -1,6 +1,7 @@
 import type { Workspace } from "@portikus/contracts";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { readLocalLayout, writeLocalLayout } from "../layout/local.js";
 import {
 	json,
 	project,
@@ -81,6 +82,22 @@ test("signing out posts a form to the API", () => {
 	const form = document.querySelector("form");
 	expect(form?.getAttribute("action")).toBe("/auth/logout");
 	expect(form?.getAttribute("method")).toBe("post");
+});
+
+test("signing out clears the browser-local layout and stops later writes", async () => {
+	writeLocalLayout("project-a", { activeTabId: "tab-1", viewStates: {} });
+	renderHeader();
+	openAccountMenu();
+	const form = document.querySelector("form") as HTMLFormElement;
+	const submitted = vi.fn((event: Event) => event.preventDefault());
+	form.addEventListener("submit", submitted);
+
+	fireEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
+
+	await waitFor(() => expect(submitted).toHaveBeenCalled());
+	expect(readLocalLayout("project-a")).toBeNull();
+	writeLocalLayout("project-a", { activeTabId: "tab-1", viewStates: {} });
+	expect(readLocalLayout("project-a")).toBeNull();
 });
 
 test("an administrator gets an Administration link that opens in a new tab", () => {

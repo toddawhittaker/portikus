@@ -6,6 +6,7 @@ import { useEffect, useRef } from "react";
 import { z } from "zod";
 import { ApiError, errorText, request, sendJson } from "../api/request.js";
 import { StandalonePage } from "../pages/StandalonePage.js";
+import { signOut } from "../signOut.js";
 import { useMe } from "../useMe.js";
 
 /** Plain text; a blank line starts a new paragraph (SPEC.md section 5.1). */
@@ -111,7 +112,7 @@ export function AcceptableUsePage() {
 				<Button
 					variant="secondary"
 					iconStart="sign-out"
-					onClick={() => signOutForm.current?.requestSubmit()}
+					onClick={() => signOut(signOutForm.current)}
 				>
 					Sign out
 				</Button>

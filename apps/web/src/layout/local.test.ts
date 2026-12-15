@@ -1,5 +1,11 @@
 import { afterEach, expect, test } from "vitest";
-import { clearLocalLayouts, readLocalLayout, writeLocalLayout } from "./local";
+import {
+	clearLocalLayouts,
+	clearSigningOut,
+	markSigningOut,
+	readLocalLayout,
+	writeLocalLayout,
+} from "./local";
 
 afterEach(() => {
 	localStorage.clear();
@@ -16,4 +22,14 @@ test("signing out clears every project's browser-local layout", () => {
 	expect(readLocalLayout("project-b")).toBeNull();
 	// Only the layout keys go; other settings are not this function's business.
 	expect(localStorage.getItem("portikus.theme")).toBe("dark");
+});
+
+test("nothing is written while the signing-out marker is set", () => {
+	markSigningOut();
+	writeLocalLayout("project-a", { activeTabId: "tab-1", viewStates: {} });
+	expect(readLocalLayout("project-a")).toBeNull();
+
+	clearSigningOut();
+	writeLocalLayout("project-a", { activeTabId: "tab-1", viewStates: {} });
+	expect(readLocalLayout("project-a")?.activeTabId).toBe("tab-1");
 });

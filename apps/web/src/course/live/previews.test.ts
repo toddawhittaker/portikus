@@ -113,13 +113,71 @@ const BEN = "https://ws-ben00002-5173.preview.example.edu";
 
 test("a helper's first preview in this browser clears preview cookies first", async () => {
 	expect(await openedAt(ADA)).toBe(clearFor(ADA));
-	expect(localStorage.getItem(LAST_PREVIEWED_KEY)).toBe("ws-ada00001");
+	// Not yet the last workspace: nothing has shown the tab got through the clearing host.
+	expect(localStorage.getItem(LAST_PREVIEWED_KEY)).toBe("pending:ws-ada00001");
 });
 
-test("another port of the same student's workspace goes straight to the bootstrap", async () => {
+test("a second open of the same workspace clears again, then the workspace is recorded", async () => {
 	await openedAt(ADA);
-	expect(await openedAt(ADA_API, 8000)).toBe(`${ADA_API}/__portikus/bootstrap?t=tk`);
+	expect(await openedAt(ADA_API, 8000)).toBe(clearFor(ADA_API));
+	expect(localStorage.getItem(LAST_PREVIEWED_KEY)).toBe("ws-ada00001");
 	expect(await openedAt(ADA)).toBe(`${ADA}/__portikus/bootstrap?t=tk`);
+});
+
+test("an open that is not yet confirmed stays a switch for any destination", async () => {
+	await openedAt(ADA);
+	expect(await openedAt(BEN)).toBe(clearFor(BEN));
+	expect(localStorage.getItem(LAST_PREVIEWED_KEY)).toBe("pending:ws-ben00002");
+});
+
+/** An open whose tab the browser refused: window.open gives back null. */
+async function blockedOpen(origin: string): Promise<boolean> {
+	stubFetch(() =>
+		json(200, {
+			previewOrigin: origin,
+			bootstrapUrl: `${origin}/__portikus/bootstrap?t=tk`,
+			expiresAt: "2026-10-12T10:00:00.000Z",
+		}),
+	);
+	const open = vi.fn(() => null);
+	vi.stubGlobal("open", open);
+	const result = await openLivePreview(REF, 5173);
+	// One try, inside the click; a second one after the await would be blocked too.
+	expect(open).toHaveBeenCalledTimes(1);
+	return result;
+}
+
+test("a blocked pop-up reports failure and records nothing, so the retry still clears", async () => {
+	await openedAt(ADA);
+	await openedAt(ADA);
+	expect(localStorage.getItem(LAST_PREVIEWED_KEY)).toBe("ws-ada00001");
+
+	expect(await blockedOpen(BEN)).toBe(false);
+	expect(localStorage.getItem(LAST_PREVIEWED_KEY)).toBe("ws-ada00001");
+	expect(await openedAt(BEN)).toBe(clearFor(BEN));
+});
+
+test("a tab closed before the grant came back records nothing and reports failure", async () => {
+	stubFetch(() =>
+		json(200, {
+			previewOrigin: ADA,
+			bootstrapUrl: `${ADA}/__portikus/bootstrap?t=tk`,
+			expiresAt: "2026-10-12T10:00:00.000Z",
+		}),
+	);
+	const tab = {
+		opener: {},
+		closed: true,
+		location: { replace: vi.fn() },
+		close: vi.fn(),
+	};
+	vi.stubGlobal(
+		"open",
+		vi.fn(() => tab),
+	);
+	expect(await openLivePreview(REF, 5173)).toBe(false);
+	expect(tab.location.replace).not.toHaveBeenCalled();
+	expect(localStorage.getItem(LAST_PREVIEWED_KEY)).toBeNull();
 });
 
 test("switching to a different student clears on the destination host, every time", async () => {

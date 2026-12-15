@@ -13,6 +13,8 @@ export interface LocalLayout {
 }
 
 const PREFIX = "portikus.layout.";
+// In localStorage so every tab of this browser sees it, not only the one signing out.
+const SIGNING_OUT = "portikus.signingOut";
 
 function key(projectId: string): string {
 	return `${PREFIX}${projectId}`;
@@ -40,6 +42,8 @@ export function readLocalLayout(projectId: string): LocalLayout | null {
 
 export function writeLocalLayout(projectId: string, state: LocalLayout): void {
 	try {
+		// A tab closing after the clear would otherwise write its layout straight back.
+		if (localStorage.getItem(SIGNING_OUT) !== null) return;
 		localStorage.setItem(key(projectId), JSON.stringify(state));
 	} catch {
 		// A full or blocked store only costs the cursor position.
@@ -61,5 +65,22 @@ export function clearLocalLayouts(): void {
 		for (const name of doomed) localStorage.removeItem(name);
 	} catch {
 		// A blocked store has nothing to clear.
+	}
+}
+
+/** Stop every tab from saving layouts until the next sign-in page loads (SPEC.md §24.2). */
+export function markSigningOut(): void {
+	try {
+		localStorage.setItem(SIGNING_OUT, "1");
+	} catch {
+		// A blocked store keeps no layout to leak.
+	}
+}
+
+export function clearSigningOut(): void {
+	try {
+		localStorage.removeItem(SIGNING_OUT);
+	} catch {
+		// Nothing was set.
 	}
 }

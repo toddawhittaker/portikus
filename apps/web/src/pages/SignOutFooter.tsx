@@ -1,5 +1,6 @@
 import { Button } from "@portikus/ui";
 import { useRef } from "react";
+import { signOut } from "../signOut.js";
 
 /**
  * The foot of a standalone page that holds a signed-in account: a rule and a
@@ -14,7 +15,7 @@ export function SignOutFooter() {
 				<Button
 					variant="secondary"
 					iconStart="sign-out"
-					onClick={() => form.current?.requestSubmit()}
+					onClick={() => signOut(form.current)}
 				>
 					Sign out
 				</Button>
