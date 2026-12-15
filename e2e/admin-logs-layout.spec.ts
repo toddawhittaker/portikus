@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createStudent, loginAs, WEB_ORIGIN } from "./helpers";
+import { createStudent, loginAs, openLogsUntil, WEB_ORIGIN } from "./helpers";
 
 /**
  * The Logs table at the narrowest admin width (SPEC.md section 24.11): a
@@ -23,12 +23,11 @@ test("at 1024 px the message keeps a readable width and every column fits", asyn
 	await context.close();
 
 	await loginAs(page, "carol");
-	await expect(async () => {
-		await page.goto(
-			`/admin/logs?level=info&q=AGENT_UNAVAILABLE&user=${student.userId}`,
-		);
-		await expect(page.getByTestId("log-row").first()).toBeVisible({ timeout: 2_000 });
-	}).toPass({ timeout: 20_000 });
+	await openLogsUntil(
+		page,
+		`/admin/logs?level=info&q=AGENT_UNAVAILABLE&user=${student.userId}`,
+		() => expect(page.getByTestId("log-row").first()).toBeVisible({ timeout: 2_000 }),
+	);
 
 	const row = page.getByTestId("log-row").first();
 	await expect(row).toContainText("AGENT_UNAVAILABLE");

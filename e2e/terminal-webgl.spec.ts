@@ -78,6 +78,22 @@ async function browserHasWebgl(page: Page): Promise<boolean> {
 	);
 }
 
+/**
+ * Wait until the agent has `count` attachments of the terminal. It sends
+ * output only to the attachments it has, and an attach that lands after a
+ * print replays it into the scrollback, so a box printed sooner is not on screen.
+ */
+async function expectAttached(terminalId: string, count: number): Promise<void> {
+	await expect
+		.poll(async () => {
+			const response = await fetch(
+				`${FAKE_AGENT_URL}/__test/terminals/${terminalId}/attachments`,
+			);
+			return ((await response.json()) as { attachments: number }).attachments;
+		})
+		.toBeGreaterThanOrEqual(count);
+}
+
 async function openTerminal(
 	page: Page,
 	workspaceId: string,
@@ -91,6 +107,7 @@ async function openTerminal(
 	const [id] = await terminalIds(workspaceId);
 	if (!id) throw new Error("the terminal row was not created");
 	await expectConnected(page, id);
+	await expectAttached(id, 1);
 	await expect(pane(page, id).locator(".xterm-screen")).toBeVisible();
 	return { id, projectId: project.id };
 }
@@ -524,6 +541,8 @@ test("the live-help helper view draws the student's box on a canvas", async ({
 			timeout: 15_000,
 		});
 
+		// The student's attachment and the helper's.
+		await expectAttached(terminalId, 2);
 		await printLines(terminalId, BOX);
 		await expect.poll(() => canvasesIn(helper)).toBe(1);
 		await expect(helper.locator(".xterm-rows")).toHaveCount(0);

@@ -1,6 +1,13 @@
 import { appendFileSync } from "node:fs";
 import { type Browser, expect, type Page, test } from "@playwright/test";
-import { createStudent, loginAs, openToggletip, query, WEB_ORIGIN } from "./helpers";
+import {
+	createStudent,
+	loginAs,
+	openLogsUntil,
+	openToggletip,
+	query,
+	WEB_ORIGIN,
+} from "./helpers";
 import { E2E_JOURNAL_FILE } from "./journal-file";
 
 /**
@@ -10,7 +17,9 @@ import { E2E_JOURNAL_FILE } from "./journal-file";
  * filter to lines no other test wrote. The API runs at most two journalctl
  * processes at once, so these tests run one after another.
  */
-test.describe.configure({ mode: "serial" });
+// A read can wait seconds for one of the API's two journal slots, which every
+// Logs spec in the run shares (docs/adr/0036), and a test reads several times.
+test.describe.configure({ mode: "serial", timeout: 60_000 });
 
 /** The API's per-user limit on recorded notifications (apps/api/src/routes/notifications.ts). */
 const NOTIFICATION_RECORDS_PER_MINUTE = 30;
@@ -73,12 +82,9 @@ function logRows(page: Page) {
 
 /** Open a Logs URL, reloading until the journal has the line (tee may lag). */
 async function openUntil(page: Page, url: string, text: string): Promise<void> {
-	await expect(async () => {
-		await page.goto(url);
-		await expect(page.getByTestId("logs-table")).toContainText(text, {
-			timeout: 2_000,
-		});
-	}).toPass({ timeout: 20_000 });
+	await openLogsUntil(page, url, () =>
+		expect(page.getByTestId("logs-table")).toContainText(text, { timeout: 2_000 }),
+	);
 }
 
 test.describe("admin logs", () => {

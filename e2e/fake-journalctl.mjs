@@ -21,27 +21,52 @@ try {
 	// No file yet: an empty journal.
 }
 
-let lastMicros = 0n;
-const entries = text
-	.split("\n")
-	.filter((line) => line !== "")
-	.map((line, index) => {
+const lines = text.split("\n").filter((line) => line !== "");
+
+// A line's time is parsed only when it is read, as the real journal reads only
+// the entries it walks, so a read's cost does not grow with the whole run.
+const times = new Map();
+/** A line's time in microseconds; a line with none keeps the previous line's. */
+function microsAt(index) {
+	let at = index;
+	while (at >= 0 && !times.has(at)) {
+		let time = Number.NaN;
 		try {
-			const time = Date.parse(JSON.parse(line).time);
-			if (!Number.isNaN(time)) lastMicros = BigInt(time) * 1000n;
+			time = Date.parse(JSON.parse(lines[at]).time);
 		} catch {
 			// Not JSON: keeps the previous line's time.
 		}
-		if (line.startsWith("kernel:")) {
-			return { index, micros: lastMicros, unit: null, message: line.slice(7) };
+		if (!Number.isNaN(time)) {
+			times.set(at, BigInt(time) * 1000n);
+			break;
 		}
-		return {
-			index,
-			micros: lastMicros,
-			unit: "portikus-api.service",
-			message: line,
-		};
-	});
+		at -= 1;
+	}
+	const micros = at < 0 ? 0n : times.get(at);
+	for (let fill = at + 1; fill <= index; fill += 1) times.set(fill, micros);
+	return micros;
+}
+
+function entryAt(index) {
+	const line = lines[index];
+	const micros = microsAt(index);
+	if (line.startsWith("kernel:")) {
+		return { index, micros, unit: null, message: line.slice(7) };
+	}
+	return { index, micros, unit: "portikus-api.service", message: line };
+}
+
+/** The first line whose time is at or after `micros`; times never go back in a journal. */
+function firstAtOrAfter(micros) {
+	let low = 0;
+	let high = lines.length;
+	while (low < high) {
+		const middle = (low + high) >> 1;
+		if (microsAt(middle) < micros) low = middle + 1;
+		else high = middle;
+	}
+	return low;
+}
 
 // systemd 257 refuses a start time together with a cursor.
 if (
@@ -67,22 +92,41 @@ const grep = value("grep")[0];
 const reverse = args.includes("--reverse");
 const micros = (at) => BigInt(at.slice(1)) * 1_000_000n;
 
-let selected = entries.filter(
-	(entry) =>
-		(entry.unit === null ? kernel : units.includes(entry.unit)) &&
-		(!since || entry.micros >= micros(since)) &&
-		(!until || entry.micros <= micros(until)) &&
-		(!grep || new RegExp(grep, "i").test(entry.message)),
-);
-if (reverse) selected.reverse();
-if (after) {
-	const index = Number.parseInt(/;i=([0-9a-f]+);/.exec(after)?.[1] ?? "", 16);
-	selected = selected.filter((entry) =>
-		reverse ? entry.index < index : entry.index > index,
-	);
+const sinceMicros = since ? micros(since) : null;
+const untilMicros = until ? micros(until) : null;
+const afterIndex = after
+	? Number.parseInt(/;i=([0-9a-f]+);/.exec(after)?.[1] ?? "", 16)
+	: null;
+
+/**
+ * The lines in the window, in the order asked for: it starts where the window
+ * starts and stops where it ends, so a read the API stops early costs little.
+ */
+function* window() {
+	if (reverse) {
+		let index =
+			untilMicros === null ? lines.length - 1 : firstAtOrAfter(untilMicros + 1n) - 1;
+		if (afterIndex !== null) index = Math.min(index, afterIndex - 1);
+		for (; index >= 0; index -= 1) {
+			if (sinceMicros !== null && microsAt(index) < sinceMicros) return;
+			yield entryAt(index);
+		}
+	} else {
+		let index = sinceMicros === null ? 0 : firstAtOrAfter(sinceMicros);
+		if (afterIndex !== null) index = Math.max(index, afterIndex + 1);
+		for (; index < lines.length; index += 1) {
+			if (untilMicros !== null && microsAt(index) > untilMicros) return;
+			yield entryAt(index);
+		}
+	}
 }
 
-for (const entry of selected) {
+const pattern = grep ? new RegExp(grep, "i") : null;
+let matched = 0;
+for (const entry of window()) {
+	if (entry.unit === null ? !kernel : !units.includes(entry.unit)) continue;
+	if (pattern && !pattern.test(entry.message)) continue;
+	matched += 1;
 	const cursor = `s=${ZEROS};i=${entry.index.toString(16)};b=${ZEROS};m=0;t=${entry.micros.toString(16)};x=0`;
 	process.stdout.write(
 		`${JSON.stringify({
@@ -96,4 +140,4 @@ for (const entry of selected) {
 	);
 }
 // Like journalctl, --grep with no match exits 1.
-process.exitCode = grep && selected.length === 0 ? 1 : 0;
+process.exitCode = grep && matched === 0 ? 1 : 0;

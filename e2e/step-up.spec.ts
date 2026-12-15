@@ -11,6 +11,7 @@ import {
 	openDetail,
 	proveStepUp,
 	query,
+	SETTINGS_ROW_LOCK,
 	stepUpDialog,
 	type TestAuthenticator,
 } from "./helpers";
@@ -163,6 +164,8 @@ test("switching account email after the window lapses asks for the second factor
 	page,
 }) => {
 	const { userId, app } = await localAdmin(page, "step-up-mail");
+	// Account email is a switch in the one settings row that other specs turn on too.
+	const release = await holdSharedState(SETTINGS_ROW_LOCK);
 	await query("update settings set account_email_enabled = false where id = 1");
 	try {
 		await lapseStepUp(userId);
@@ -191,6 +194,7 @@ test("switching account email after the window lapses asks for the second factor
 		expect(saved?.on).toBe(true);
 	} finally {
 		await query("update settings set account_email_enabled = false where id = 1");
+		await release();
 	}
 });
 
