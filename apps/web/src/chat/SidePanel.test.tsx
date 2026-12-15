@@ -16,6 +16,7 @@ import {
 } from "../terminal/codingAgentStatus.js";
 import { FakeWebSocket } from "../test-utils.js";
 import { ChatView } from "./ChatView";
+import { forgetComposerDrafts } from "./composerDraft.js";
 import { SIDE_NOTE_CLAUDE, SIDE_NOTE_CODEX } from "./SidePanel.js";
 import { boxText, typeInto } from "./test-composer.js";
 
@@ -72,6 +73,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	forgetComposerDrafts();
 	vi.unstubAllGlobals();
 });
 

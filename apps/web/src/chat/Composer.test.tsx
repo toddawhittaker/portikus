@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
 	cleanup,
+	createEvent,
 	fireEvent,
 	render,
 	renderHook,
@@ -18,8 +19,9 @@ import type { TiptapEditorHTMLElement } from "@tiptap/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useAgentDropTargets } from "../agents/agentDropTargets.js";
 import { resetSpeechSupport } from "../voice/useSpeechInput.js";
-import { Composer, SIDE_TEXT_ONLY } from "./Composer.js";
+import { Composer, type ComposerHandle, SIDE_TEXT_ONLY } from "./Composer.js";
 import { type ChatStore, createChatStore } from "./chatStore.js";
+import { forgetComposerDrafts } from "./composerDraft.js";
 import { boxText, editorOf, placeCursor, setText, typeInto } from "./test-composer.js";
 
 const saveDroppedFile = vi.hoisted(() => vi.fn());
@@ -100,10 +102,14 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 	saveDroppedFile.mockReset();
 	deleteFile.mockReset();
+	forgetComposerDrafts();
 });
 
-function draw(onSide?: (question: string) => string | null) {
-	render(
+function draw(
+	onSide?: (question: string) => string | null,
+	handle?: { current: ComposerHandle | null },
+) {
+	return render(
 		<QueryClientProvider
 			client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
 		>
@@ -115,6 +121,7 @@ function draw(onSide?: (question: string) => string | null) {
 					projectId="p"
 					terminalId={TERMINAL}
 					onSide={onSide}
+					handle={handle}
 				/>
 			</ToastProvider>
 		</QueryClientProvider>,
@@ -146,8 +153,13 @@ function paste(files: File[]) {
 }
 
 /** The host's echo of the student's message, which ends the send. */
-function echo(text: string) {
-	emit("message", { id: `u-${seq}`, role: "user", markdown: text });
+function echo(text: string, id = `u-${seq}`, attachments?: { path: string }[]) {
+	emit("message", {
+		id,
+		role: "user",
+		markdown: text,
+		...(attachments ? { attachments } : {}),
+	});
 }
 
 function status(): string {
@@ -952,6 +964,20 @@ test("pasting plain text is left to the browser", () => {
 	expect(saveDroppedFile).not.toHaveBeenCalled();
 });
 
+test("a drag entering the composer is cancelled only when it carries files", () => {
+	draw();
+	const form = screen.getByTestId("chat-composer");
+	const other = createEvent.dragEnter(form, {
+		dataTransfer: { types: ["text/plain"] },
+	});
+	fireEvent(form, other);
+	expect(other.defaultPrevented).toBe(false);
+	const files = createEvent.dragEnter(form, { dataTransfer: { types: ["Files"] } });
+	fireEvent(form, files);
+	expect(files.defaultPrevented).toBe(true);
+	expect(form.className).toContain("is-dragging");
+});
+
 test("a dropped file is saved, and a drag without files does nothing", async () => {
 	draw();
 	const form = screen.getByTestId("chat-composer");
@@ -1505,4 +1531,295 @@ test("a mode the host marks as a warning takes the hint's line with its own word
 	expect(screen.getByTestId("chat-composer-status").textContent).toBe(
 		"Full access is on. Full access lets Codex run every command without asking you first.",
 	);
+});
+
+test("a remount, as a pane split does, keeps the draft's text, formatting and all, and its file", async () => {
+	const first = draw();
+	typeInto(input(), "make it **bold**");
+	paste([file("notes.pdf", "application/pdf")]);
+	await screen.findByTestId("composer-chip");
+	first.unmount();
+	draw();
+	expect(value()).toBe("make it **bold**");
+	expect(input().querySelector("strong")?.textContent).toBe("bold");
+	const chips = screen.getAllByTestId("composer-chip");
+	expect(chips.map((chip) => chip.textContent)).toEqual([
+		expect.stringContaining("notes.pdf"),
+	]);
+	fireEvent.keyDown(input(), { key: "Enter" });
+	expect(sent).toEqual([
+		{
+			type: "send",
+			text: "make it **bold**",
+			attachments: [{ path: await saveDroppedFile.mock.results[0]?.value }],
+		},
+	]);
+});
+
+test("a file still saving when the composer remounts lands once, and Send waits for it", async () => {
+	let finish: (path: string) => void = () => {};
+	saveDroppedFile.mockImplementation(
+		() =>
+			new Promise<string>((resolve) => {
+				finish = resolve;
+			}),
+	);
+	const first = draw();
+	paste([file("notes.pdf", "application/pdf")]);
+	await waitFor(() => expect(saveDroppedFile).toHaveBeenCalledTimes(1));
+	first.unmount();
+	draw();
+	const send = screen.getByTestId("chat-composer-send");
+	expect(
+		document.getElementById(send.getAttribute("aria-describedby") ?? "")?.textContent,
+	).toBe("Wait for the files to finish saving.");
+	await act(async () => finish(".portikus/pastes/x/notes.pdf"));
+	const chips = await screen.findAllByTestId("composer-chip");
+	expect(chips).toHaveLength(1);
+	expect(saveDroppedFile).toHaveBeenCalledTimes(1);
+	fireEvent.keyDown(input(), { key: "Enter" });
+	expect(sent).toEqual([
+		{ type: "send", text: "", attachments: [{ path: ".portikus/pastes/x/notes.pdf" }] },
+	]);
+});
+
+test("a sent message is gone from the draft, so a remount after the echo is empty", async () => {
+	const first = draw();
+	type("hello");
+	paste([file("notes.pdf", "application/pdf")]);
+	await screen.findByTestId("composer-chip");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	echo("hello");
+	first.unmount();
+	draw();
+	expect(value()).toBe("");
+	expect(screen.queryByTestId("composer-chip")).toBeNull();
+});
+
+test("a starter's text does not replace a draft kept across a remount", () => {
+	const first = draw();
+	type("my own words");
+	first.unmount();
+	const handle: { current: ComposerHandle | null } = { current: null };
+	draw(undefined, handle);
+	act(() => handle.current?.fill("Explain this project"));
+	expect(value()).toBe("my own words");
+});
+
+function sendReason(): string | null {
+	const send = screen.getByTestId("chat-composer-send");
+	return (
+		document.getElementById(send.getAttribute("aria-describedby") ?? "")?.textContent ??
+		null
+	);
+}
+
+/**
+ * The chat's new store and socket after a split: it opens, then the host
+ * replays the conversation numbered afresh and sends the settings after it.
+ */
+function reattach(
+	...messages: (
+		| string
+		| { text: string; id: string; attachments?: { path: string }[] }
+	)[]
+) {
+	store = createChatStore((message) => {
+		sent.push(message);
+		return accept;
+	});
+	return () => {
+		act(() => store.getState().setConnection("open"));
+		emit("snapshot", { cards: [], turnRunning: false, truncated: false });
+		for (const message of messages) {
+			if (typeof message === "string") echo(message);
+			else echo(message.text, message.id, message.attachments);
+		}
+		settings();
+	};
+}
+
+test("a message sent just before a split still empties the box and drops its files when the echo comes", async () => {
+	const first = draw();
+	type("hello");
+	paste([file("notes.pdf", "application/pdf")]);
+	await screen.findByTestId("composer-chip");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	first.unmount();
+	const replay = reattach("earlier");
+	draw();
+	replay();
+	expect(value()).toBe("hello");
+	echo("hello");
+	expect(value()).toBe("");
+	expect(screen.queryByTestId("composer-chip")).toBeNull();
+});
+
+test("after a split, a message still on its way cannot be sent again", () => {
+	const first = draw();
+	type("hello");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	first.unmount();
+	// The replay renumbers an older message past the send; it is not the echo.
+	const replay = reattach("earlier");
+	draw();
+	replay();
+	expect(value()).toBe("hello");
+	expect(screen.getByTestId("chat-composer-send").getAttribute("aria-disabled")).toBe(
+		"true",
+	);
+	expect(sendReason()).toBe("Wait for your last message to reach Claude.");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	expect(sent).toHaveLength(1);
+});
+
+test("an echo that came before the split is found in the replay and empties the box", async () => {
+	const first = draw();
+	type("hello");
+	paste([file("notes.pdf", "application/pdf")]);
+	await screen.findByTestId("composer-chip");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	first.unmount();
+	echo("hello");
+	const replay = reattach("earlier", "hello");
+	draw();
+	replay();
+	expect(value()).toBe("");
+	expect(screen.queryByTestId("composer-chip")).toBeNull();
+	expect(sendReason()).toBe("Type a message or attach a file first.");
+});
+
+test("a `!` command sent before a split is found in the replay by its command", () => {
+	const first = draw();
+	type("!pwd");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	first.unmount();
+	reattach();
+	draw();
+	act(() => store.getState().setConnection("open"));
+	emit("snapshot", { cards: [], turnRunning: false, truncated: false });
+	emit("shell", { ...SHELL, state: "done", exitCode: 0 });
+	settings();
+	expect(value()).toBe("");
+});
+
+test("an older message with the same text in the replay is not taken for the send", () => {
+	draw();
+	echo("yes", "m-1");
+	type("yes");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	cleanup();
+	// The host refused the second "yes" on the socket the split closed.
+	const replay = reattach({ text: "yes", id: "m-1" });
+	draw();
+	replay();
+	expect(value()).toBe("yes");
+	expect(sendReason()).toBe("Wait for your last message to reach Claude.");
+	echo("yes", "m-2");
+	expect(value()).toBe("");
+});
+
+test("an older message of files only in the replay is not taken for a send of files only", async () => {
+	draw();
+	echo("", "m-1", [{ path: "old.pdf" }]);
+	paste([file("notes.pdf", "application/pdf")]);
+	await screen.findByTestId("composer-chip");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	expect(sent).toHaveLength(1);
+	cleanup();
+	const replay = reattach({ text: "", id: "m-1", attachments: [{ path: "old.pdf" }] });
+	draw();
+	replay();
+	expect(screen.getByTestId("composer-chip")).toBeTruthy();
+	expect(sendReason()).toBe("Wait for your last message to reach Claude.");
+});
+
+test("a send carried over a split that never echoes is given up after 30 seconds, leaving the draft to send again", async () => {
+	const first = draw();
+	type("hello");
+	paste([file("notes.pdf", "application/pdf")]);
+	await screen.findByTestId("composer-chip");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	first.unmount();
+	vi.useFakeTimers();
+	try {
+		const replay = reattach("earlier");
+		draw();
+		replay();
+		act(() => vi.advanceTimersByTime(29_999));
+		expect(sendReason()).toBe("Wait for your last message to reach Claude.");
+		act(() => vi.advanceTimersByTime(1));
+		expect(value()).toBe("hello");
+		expect(screen.getByTestId("composer-chip")).toBeTruthy();
+		expect(screen.getByTestId("chat-composer-send").hasAttribute("aria-disabled")).toBe(
+			false,
+		);
+		fireEvent.keyDown(input(), { key: "Enter" });
+		expect(sent).toHaveLength(2);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test("an echo inside the 30 seconds ends a carried-over send as sent, and the time running out changes nothing", async () => {
+	const first = draw();
+	type("hello");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	first.unmount();
+	vi.useFakeTimers();
+	try {
+		const replay = reattach("earlier");
+		draw();
+		replay();
+		act(() => vi.advanceTimersByTime(10_000));
+		echo("hello");
+		expect(value()).toBe("");
+		type("next");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		expect(sent).toHaveLength(2);
+		act(() => vi.advanceTimersByTime(30_000));
+		// The new send still waits for its own echo.
+		expect(sendReason()).toBe("Wait for your last message to reach Claude.");
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test("an echo that comes while the composer is unmounted, with the same store, empties the box on remount", async () => {
+	const first = draw();
+	type("hello");
+	paste([file("notes.pdf", "application/pdf")]);
+	await screen.findByTestId("composer-chip");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	first.unmount();
+	echo("hello");
+	draw();
+	expect(value()).toBe("");
+	expect(screen.queryByTestId("composer-chip")).toBeNull();
+});
+
+test("a new connection ends the wait for a send, leaving the draft to send again", () => {
+	draw();
+	act(() => store.getState().setConnection("open"));
+	type("hello");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	act(() => store.getState().setConnection("reconnecting"));
+	expect(value()).toBe("hello");
+	expect(screen.getByTestId("chat-composer-send").hasAttribute("aria-disabled")).toBe(
+		false,
+	);
+});
+
+test("long pastes keep counting across a remount, so a second gets its own name", async () => {
+	const first = draw();
+	pasteLines(50);
+	await screen.findByTestId("composer-chip");
+	first.unmount();
+	draw();
+	pasteLines(60, "m");
+	await waitFor(() => expect(screen.getAllByTestId("composer-chip")).toHaveLength(2));
+	expect(saveDroppedFile.mock.calls.map((call) => (call[3] as File).name)).toEqual([
+		"pasted-text.txt",
+		"pasted-text-2.txt",
+	]);
 });

@@ -21,6 +21,7 @@ import {
 	expectConnected,
 	expectNoViolations,
 	loginAs,
+	openLogsUntil,
 	query,
 	seedFile,
 	terminalIds,
@@ -313,6 +314,8 @@ test.describe("the workspace at 320 by 640", () => {
 	test("the file tree shows several rows", async ({ page, context }) => {
 		await openSeededWorkspace(page, context);
 		await openDrawer(page, "Files");
+		// The tree's box is only as tall as its rows, so measure once the last one is drawn.
+		await expect(page.getByTestId("file-row-e.md")).toBeVisible();
 		const body = await boxOf(page.getByTestId("file-tree-body"));
 		const row = await boxOf(page.getByTestId("file-row-a.md"));
 		expect(body.height).toBeGreaterThanOrEqual(4 * row.height);
@@ -343,14 +346,14 @@ for (const viewport of SHORT) {
 			// which can time out while a loaded dev server is still compiling.
 			await apiLoginAs(page.request, "carol");
 			for (const { path, table, name } of ADMIN_TABLES) {
-				await expect(async () => {
-					await page.goto(path);
-					await expect(page.getByTestId(table).locator("tbody tr").first()).toBeVisible(
-						{
-							timeout: 2_000,
-						},
-					);
-				}).toPass({ timeout: 20_000 });
+				const row = page.getByTestId(table).locator("tbody tr").first();
+				const shown = () => expect(row).toBeVisible({ timeout: 2_000 });
+				if (table === "logs-table") await openLogsUntil(page, path, shown);
+				else
+					await expect(async () => {
+						await page.goto(path);
+						await shown();
+					}).toPass({ timeout: 20_000 });
 				const region = page.getByRole("region", { name });
 				await expect(region).toHaveCount(1);
 

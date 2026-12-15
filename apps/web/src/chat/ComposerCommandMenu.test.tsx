@@ -20,6 +20,7 @@ import {
 	sideQuestion,
 } from "./ComposerCommandMenu.js";
 import { type ChatStore, createChatStore } from "./chatStore.js";
+import { forgetComposerDrafts } from "./composerDraft.js";
 import { boxText, typeInto } from "./test-composer.js";
 
 /**
@@ -114,6 +115,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	forgetComposerDrafts();
 	vi.unstubAllGlobals();
 });
 

@@ -22,7 +22,7 @@ export function registerChatTestRoutes(
 	const { chats, chatOf, emit, record, setContext, side } = deps;
 	const { auto: autoHandoff, editNote, failNext } = deps.handoff;
 
-	// How the next agent swap goes: turns it drops, a delay, or a refusal.
+	// How the next agent swap goes: turns it drops, a delay, a refusal, or a new host slow to listen.
 	app.post("/__test/chats/:id/swap", async (request, reply) => {
 		const id = (request.params as { id: string }).id;
 		const chat = chatOf(id);

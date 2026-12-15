@@ -1,7 +1,7 @@
 /**
  * The control-plane UI's content security policy (SPEC.md section 24.3),
- * written into index.html as a meta tag at build time so the dev server the
- * Playwright suite drives serves the same policy as the package.
+ * written into index.html as a meta tag at build time, so the dev server and
+ * the build the Playwright suite serves carry the same policy as the package.
  *
  * Only the build reads this module; nothing in the bundle imports it.
  */

@@ -13,6 +13,7 @@ import {
 } from "./helpers";
 import {
 	IMAGE_JOBS_DIR,
+	IMAGE_STORE_LOCK,
 	IMAGES_DIR,
 	putCodingAgents,
 	putImage,
@@ -30,8 +31,19 @@ import {
  * log, manifest and health the real job would write.
  */
 
-// One job directory for the whole file, so the tests run in order.
+// One job directory for the whole file, so the tests run in order, and a
+// repeat of the file on another worker waits for this one.
 test.describe.configure({ mode: "serial" });
+
+let releaseStore: (() => Promise<void>) | undefined;
+
+test.beforeAll(async () => {
+	releaseStore = await holdSharedState(IMAGE_STORE_LOCK);
+});
+
+test.afterAll(async () => {
+	await releaseStore?.();
+});
 
 const OLD = "2026.09.8";
 const CURRENT = "2026.09.9";

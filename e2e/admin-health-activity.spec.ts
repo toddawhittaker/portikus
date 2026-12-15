@@ -3,6 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import {
 	createStudent,
 	expectNoViolations,
+	holdSharedState,
 	loginAs,
 	query,
 	settledAxe,
@@ -18,6 +19,12 @@ test.describe.configure({ mode: "serial" });
 const GIB = 1024 ** 3;
 /** This worker's own audit rows, so another copy of this file never deletes them. */
 const TARGET = `e2e-activity-${randomUUID()}`;
+/**
+ * Held for the whole file: its tests count the heat map's rows and the guard
+ * events, so a repeat on another worker must not seed its own at the same time.
+ */
+const HEALTH_ACTIVITY_LOCK = "e2e-health-activity";
+let release: (() => Promise<void>) | undefined;
 
 async function seedUsage(
 	workspaceId: string,
@@ -96,8 +103,13 @@ test.describe("admin health activity", () => {
 		await query("delete from audit_events where target = $1", [TARGET]);
 	});
 
+	test.beforeAll(async () => {
+		release = await holdSharedState(HEALTH_ACTIVITY_LOCK);
+	});
+
 	test.afterAll(async () => {
 		await query("delete from audit_events where target = $1", [TARGET]);
+		await release?.();
 	});
 
 	test("the heat map reads each workspace, flags the threshold and links to the detail panel", async ({

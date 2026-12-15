@@ -14,6 +14,7 @@ import { FakeWebSocket } from "../test-utils.js";
 import { ChatView } from "./ChatView";
 import { ChatAgentContext } from "./chatAgent";
 import { createChatStore, receiveChatEvent } from "./chatStore";
+import { forgetComposerDrafts } from "./composerDraft.js";
 import { SubagentPanel } from "./SubagentPanel";
 import type { SubagentTarget } from "./subagentView.js";
 import {
@@ -97,6 +98,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	forgetComposerDrafts();
 	vi.unstubAllGlobals();
 });
 

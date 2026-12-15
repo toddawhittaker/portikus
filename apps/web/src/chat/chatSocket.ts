@@ -30,7 +30,25 @@ export interface ChatSocket {
 	send: (message: ChatClientMessage) => boolean;
 	/** Close the socket and never reconnect. */
 	stop: () => void;
+	/**
+	 * The chat's host is about to be replaced (an agent swap, SPEC.md §10.8):
+	 * until a new socket brings its first frame, or for a minute, a drop
+	 * retries from `RESTART_RECONNECT_MS`, however often, and a missing chat or
+	 * an agent that did not answer in time is retried too.
+	 */
+	expectRestart: () => void;
+	/** The swap was refused, so the host stays: retrying is as usual again. */
+	endRestart: () => void;
 }
+
+/**
+ * The first wait after a host is replaced. The workspace agent holds the
+ * attach until the new host listens, so a ready host costs only this.
+ */
+const RESTART_RECONNECT_MS = 250;
+
+/** A swap the host never takes up is taken back after a minute (SPEC.md §10.8). */
+const RESTART_WINDOW_MS = 60_000;
 
 export function chatSocketPath(workspaceId: string, terminalId: string): string {
 	return `/workspaces/${workspaceId}/terminals/${terminalId}/chat`;
@@ -42,23 +60,43 @@ export function openChatSocket(path: string, events: ChatSocketEvents): ChatSock
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	const wait = backoff(RECONNECT_MS, MAX_RECONNECT_MS);
 	let attempts = 0;
+	const restartWait = backoff(RESTART_RECONNECT_MS, MAX_RECONNECT_MS);
+	let restartUntil = 0;
+	// Sockets made so far, and how many there were when a restart was expected.
+	let made = 0;
+	let madeBeforeRestart = 0;
 
 	function connect() {
 		if (stopped) return;
 		const next = new WebSocket(wsUrl(path));
 		socket = next;
+		const number = ++made;
 		next.onopen = () => {
 			wait.reset();
 			attempts = 0;
 			events.onOpen();
 		};
-		next.onmessage = (event: MessageEvent) => events.onFrame(event.data);
+		next.onmessage = (event: MessageEvent) => {
+			// The API accepts before the agent answers, so only a frame means the
+			// new host is there; the old host's last frames do not.
+			if (number > madeBeforeRestart) restartUntil = 0;
+			events.onFrame(event.data);
+		};
 		next.onclose = (event: CloseEvent) => {
 			if (stopped) return;
 			if (event.code === CloseCode.SESSION_ENDED) {
 				stopped = true;
 				sessionEnded();
 				return;
+			}
+			if (Date.now() < restartUntil) {
+				const fatal =
+					FATAL_CLOSE_CODES.has(event.code) && event.code !== CloseCode.SERVER_ERROR;
+				if (event.code !== CloseCode.TOO_MANY_SOCKETS && !fatal) {
+					events.onReconnecting();
+					retry = setTimeout(connect, restartWait.next());
+					return;
+				}
 			}
 			if (event.code === CloseCode.NOT_FOUND) {
 				stopped = true;
@@ -93,6 +131,14 @@ export function openChatSocket(path: string, events: ChatSocketEvents): ChatSock
 			stopped = true;
 			if (retry !== undefined) clearTimeout(retry);
 			socket?.close();
+		},
+		expectRestart() {
+			restartUntil = Date.now() + RESTART_WINDOW_MS;
+			madeBeforeRestart = made;
+			restartWait.reset();
+		},
+		endRestart() {
+			restartUntil = 0;
 		},
 	};
 }

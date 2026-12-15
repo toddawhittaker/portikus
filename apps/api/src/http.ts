@@ -21,6 +21,20 @@ export const PID_PATTERN = /^[1-9]\d{0,9}$/;
 /** The workspace id and process id of a process action. */
 export const ProcessParam = UuidParam.extend({ pid: z.string().regex(PID_PATTERN) });
 
+/**
+ * Aborted when the browser goes away before the answer was sent, so the work
+ * behind the request stops with it. A response that already closed (the
+ * browser left during earlier awaits) will not close again, so it aborts at once.
+ */
+export function cancelOnDisconnect(reply: FastifyReply): AbortSignal {
+	const gone = new AbortController();
+	reply.raw.once("close", () => {
+		if (!reply.raw.writableEnded) gone.abort();
+	});
+	if (reply.raw.destroyed) gone.abort();
+	return gone.signal;
+}
+
 /** Send the standard `{ code, message }` error body. */
 export function sendError(
 	reply: FastifyReply,

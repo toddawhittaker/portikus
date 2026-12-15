@@ -23,6 +23,7 @@ import {
 import { SEND_FRESH, SEND_HERE } from "./ColdSendChoice.js";
 import { Composer, HELD_BACK } from "./Composer.js";
 import { type ChatStore, createChatStore } from "./chatStore.js";
+import { forgetComposerDrafts } from "./composerDraft.js";
 import {
 	askNotePrompt,
 	type ChatAutoHandoffItem,
@@ -96,6 +97,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	forgetComposerDrafts();
 	vi.unstubAllGlobals();
 	vi.useRealTimers();
 });

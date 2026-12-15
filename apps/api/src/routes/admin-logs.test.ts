@@ -1,4 +1,6 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -270,4 +272,39 @@ dbTest("counts error and warn lines per bucket", async () => {
 	);
 	expect(total).toEqual({ e: 2, w: 1 });
 	expect(counts.oldestAt).not.toBeNull();
+});
+
+dbTest("a cancelled request frees its journal read at once", async () => {
+	// journalctl hangs until the marker exists, like a long scan of a big journal.
+	const marker = join(dir, "released");
+	const slow = join(dir, "slow-journalctl");
+	writeFileSync(slow, `#!/bin/sh\n[ -e '${marker}' ] && exit 0\nexec sleep 30\n`, {
+		mode: 0o755,
+	});
+	const other = buildTestServer(world.db, world.mock.issuer, { JOURNALCTL_PATH: slow });
+	await other.listen({ port: 0, host: "127.0.0.1" });
+	try {
+		const jar = new CookieJar();
+		await loginAs(other, "carol", jar);
+		const { port } = other.server.address() as AddressInfo;
+		// Fill both read slots, then cancel both, as a browser reload does.
+		const cancelled = ["/admin/logs", "/admin/logs/counts?range=1h"].map((path) => {
+			const req = httpRequest({ port, path, headers: { cookie: jar.cookieHeader() } });
+			req.on("error", () => {});
+			req.end();
+			return req;
+		});
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		for (const req of cancelled) req.destroy();
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		writeFileSync(marker, "");
+		const res = await other.inject({
+			method: "GET",
+			url: "/admin/logs",
+			headers: { cookie: jar.cookieHeader() },
+		});
+		expect(res.statusCode).toBe(200);
+	} finally {
+		await other.close();
+	}
 });

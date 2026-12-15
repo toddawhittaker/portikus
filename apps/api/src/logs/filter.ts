@@ -123,6 +123,7 @@ export async function readLogPage(
 	query: LogQuery,
 	instanceName: string | null,
 	workspaceAddress: string | null = null,
+	signal?: AbortSignal,
 ): Promise<FoundPage> {
 	const filter: LineFilter = {
 		levels: query.level,
@@ -164,6 +165,7 @@ export async function readLogPage(
 			lines.push({ cursor: entry.cursor, at: entry.at, service: entry.service, line });
 			return lines.length >= LOG_PAGE_SIZE ? "stop" : "continue";
 		},
+		signal,
 	);
 	return {
 		lines,

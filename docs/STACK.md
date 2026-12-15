@@ -854,6 +854,12 @@ Use **Playwright**.
 
 This is mandatory for Portikus because important behavior crosses many subsystem boundaries.
 
+The tests drive a production build of the web app, served by
+`vite preview` with the dev server's API proxy, not the Vite dev server:
+its on-demand transforms made page loads stall for seconds under load.
+Each run builds the app from the current source before serving it
+(docs/WORKFLOW.md, "Browser end-to-end tests").
+
 `playwright.config.ts` leaves out `e2e/demo/`, the walk-through video's
 recorder, which runs only through `make demo-check` and `make demo`
 against the rehearsal VM (section 31).

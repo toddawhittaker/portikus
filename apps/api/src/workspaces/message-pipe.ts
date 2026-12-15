@@ -19,6 +19,8 @@ export interface MessagePipeOptions {
 	log: FastifyBaseLogger;
 	/** The largest frame accepted from the agent, which is student-controlled (SPEC.md §24.1). */
 	maxAgentFrameBytes: number;
+	/** How long the agent may take to answer the upgrade; 5 s when not given. */
+	handshakeTimeoutMs?: number;
 	/**
 	 * Whether frames the browser sends travel to the agent. When false they are
 	 * dropped, so a hostile page cannot reach the agent through this socket
@@ -54,6 +56,7 @@ export async function pipeMessages(options: MessagePipeOptions): Promise<void> {
 		sessionToken: options.sessionToken,
 		log: options.log,
 		maxAgentFrameBytes: options.maxAgentFrameBytes,
+		handshakeTimeoutMs: options.handshakeTimeoutMs,
 		maxQueuedBytes: MAX_QUEUED_BYTES,
 		queueFullReason: "too much input before the server was ready",
 		// The agent is told only that the browser went away, never the browser's

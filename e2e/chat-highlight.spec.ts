@@ -74,8 +74,11 @@ for (const colorScheme of ["light", "dark"] as const) {
 			.getByTestId("chat-assistant-message");
 		const [python, rust] = [reply.locator("pre").nth(0), reply.locator("pre").nth(1)];
 
-		// The scrolling box carries the same name for a screen reader.
-		await expect(reply.getByRole("group", { name: "Python code" })).toHaveCount(1);
+		// The scrolling box carries the same name for a screen reader. The
+		// first draw after a reload waits for the chat's code chunks to load.
+		await expect(reply.getByRole("group", { name: "Python code" })).toHaveCount(1, {
+			timeout: 15_000,
+		});
 		await expect(reply.getByRole("group", { name: "rust code" })).toHaveCount(1);
 
 		// Named at once, plain until the highlighter arrives.

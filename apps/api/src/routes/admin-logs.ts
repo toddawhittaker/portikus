@@ -2,15 +2,22 @@ import { requireRole } from "@portikus/auth";
 import { LogCountsQuery, type LogPage, LogQuery } from "@portikus/contracts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ServerDeps } from "../deps.js";
-import { sendNoStoreError } from "../http.js";
+import { cancelOnDisconnect, sendNoStoreError } from "../http.js";
 import { LogCounter } from "../logs/counts.js";
 import { readLogPage } from "../logs/filter.js";
-import { JournalReader, LogsBusyError, LogsUnavailableError } from "../logs/journal.js";
+import {
+	JournalReader,
+	LogsBusyError,
+	LogsCancelledError,
+	LogsUnavailableError,
+} from "../logs/journal.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Map the reader's two failures to their answers; anything else is a real error. */
+/** Map the reader's failures to their answers; anything else is a real error. */
 function sendReadFailure(request: FastifyRequest, reply: FastifyReply, error: unknown) {
+	// Nobody is left to read the answer; 499 marks it in the request log.
+	if (error instanceof LogsCancelledError) return reply.code(499).send();
 	if (error instanceof LogsBusyError) {
 		return sendNoStoreError(
 			reply,
@@ -50,6 +57,7 @@ export function registerAdminLogRoutes(
 		"/admin/logs",
 		{ preHandler: requireRole("administrator") },
 		async (request, reply) => {
+			const signal = cancelOnDisconnect(reply);
 			const parsed = LogQuery.safeParse(request.query);
 			if (!parsed.success) {
 				return sendNoStoreError(reply, 400, "VALIDATION_FAILED", "invalid log query");
@@ -70,7 +78,13 @@ export function registerAdminLogRoutes(
 
 			let found: Awaited<ReturnType<typeof readLogPage>>;
 			try {
-				found = await readLogPage(reader, query, instanceName, workspaceAddress);
+				found = await readLogPage(
+					reader,
+					query,
+					instanceName,
+					workspaceAddress,
+					signal,
+				);
 			} catch (error) {
 				return sendReadFailure(request, reply, error);
 			}
@@ -148,7 +162,7 @@ export function registerAdminLogRoutes(
 				);
 			}
 			try {
-				const body = await counter.counts(parsed.data.range);
+				const body = await counter.counts(parsed.data.range, cancelOnDisconnect(reply));
 				return reply.header("cache-control", "no-store").send(body);
 			} catch (error) {
 				return sendReadFailure(request, reply, error);
