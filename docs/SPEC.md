@@ -10398,3 +10398,16 @@ The pilot is successful when an authorized student can perform this end-to-end w
 19. continue working.
 
 At no point should the student need SSH, a locally installed IDE, Docker Desktop, port-forwarding software, or administrator access to the platform infrastructure.
+
+### Epic 105 — Fix batch: layout, chat and browser tests
+
+Built on `epic/105-fix-batch`. It closes #3120, #3121, #3122, #3127 and #3135. No migrations. See sections 9, 9.3, 10.8 and 24.11, and STACK.md section 13.
+
+Includes:
+
+- a tab opened before the saved layout arrives is added back when it lands, and no layout save is sent before the saved one is read;
+- a chat pane's unsent message and files survive a split, a message still on its way is not offered again, and a closed chat's draft is dropped;
+- every drop target accepts a drag entering it as it accepts one moving over it, so a drop is not refused when the element under a still pointer changes;
+- a chat whose agent is swapped reconnects as soon as the new host listens, and the API waits up to 12 seconds for it;
+- a Logs read stops when the browser leaves, freeing its place;
+- the browser tests serve a build of the web app, the tests that failed under heavy load are fixed at their causes, and CI's package downloads fall back to a third Ubuntu mirror.
