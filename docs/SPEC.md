@@ -3454,7 +3454,8 @@ password are refused here; a Dex password keeps its own Remove.
 Added by Epic 101 (#3066, ADR 0089): the Users table gains CPU, Network and
 Storage columns. CPU and Network are each workspace's average CPU percent
 of its limit and Mbit/s down and up over a window of 1, 5 or 15 minutes
-(default 5), chosen beside the other Users filters, from the guard's
+(default 5), chosen beside the other Users filters and remembered per
+browser (the other filters are not), from the guard's
 samples through `usageOverWindow` (section 19.4); a window cut short by a
 restart is marked, and the hover shows all three windows and the caps.
 Storage is the workspace's thin-pool use (root, home, Docker and recovery
@@ -6384,6 +6385,8 @@ once. Each preview session may make 2,000 authorized requests per 10
 seconds; past that the gateway answers 429 with a small "Too many
 requests" page and a `Retry-After` header, and logs one warning per session
 per window.
+
+The one preview path answered without sign-in is `/__portikus/ping`: Caddy replies `200` and `ok` itself, identically for every preview name except `clear.<suffix>` (its own site, a 404) whether or not it belongs to a workspace or a running one, and the request never reaches the API or an application, so it reveals nothing and adds nothing to the API's request metrics.
 
 Added by Epic 15: Caddy's admin interface can load any configuration,
 including one that drops the authorization step above, so it listens only
@@ -10215,6 +10218,18 @@ Includes:
 - `e2e/helpers.ts` split by topic under `e2e/helpers/`, shared helpers for steps several specs copied, and every `ws-` instance name in tests built with `workspaceInstanceName`;
 - a workspace-agent unit suite that passes in any test order;
 - the unreliable tests seen since Epic 90 fixed at their cause, including one product fix: a stopped terminal socket's late close no longer marks the pane that replaced it as disconnected, while a shell's exit still does.
+
+### Epic 103 — Fix batch 103: site loopback pin, preview ping and the Users window
+
+Built on `epic/103-fix-batch`. It closes #3103 and #3105. No migrations. See sections 20.1, 23 and 24.7.
+
+Includes:
+
+- the Users tab's usage window (1, 5 or 15 minutes) is kept in the browser's local storage;
+- Caddy answers `/__portikus/ping` itself on every preview name except `clear.<suffix>`: 200, body `ok`, `Cache-Control: no-store`, with no sign-in, API call or application;
+- `portikus-hosts-pin.service` makes `/etc/hosts` end with the site's marked loopback line at every boot after cloud-init, and setup removes the lines an earlier edit of cloud-init's hosts template wrote.
+
+Acceptance: each fix's failing-first test passes; the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
 
 ### Estimated total
 

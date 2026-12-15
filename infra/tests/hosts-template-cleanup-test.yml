@@ -1,0 +1,79 @@
+---
+# The caddy role's cleanup of cloud-init's hosts template with no VM: the
+# lines an earlier setup wrote go and the package's own text returns exactly;
+# a template setup never touched stays byte for byte, and a missing one stays
+# missing.  `make infra-check` runs it.
+- name: Check the hosts template cleanup
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+
+  vars:
+    package_text: |
+      127.0.1.1 {{ '{{fqdn}}' }} {{ '{{hostname}}' }}
+      127.0.0.1 localhost
+      # custom line # portikus site address, set by hand
+    edited_text: |
+      127.0.1.1 {{ '{{fqdn}}' }} {{ '{{hostname}}' }}
+      127.0.0.1 localhost
+      # custom line # portikus site address, set by hand
+      {{ "{# Portikus pins its site to loopback (its egress proxy allows only 127.0.0.1). Last, as Ansible writes it: squid keeps a name's last entry. -#}" }}
+      127.0.0.1 portikus.example.edu # portikus site address
+
+  tasks:
+    - name: Make a scratch root
+      ansible.builtin.tempfile:
+        state: directory
+      register: root
+
+    - name: Run every case
+      vars:
+        caddy_hosts_template: "{{ root.path }}/hosts.debian.tmpl"
+      block:
+        - name: Write an edited template
+          ansible.builtin.copy:
+            dest: "{{ caddy_hosts_template }}"
+            content: "{{ edited_text }}"
+            mode: "0644"
+
+        - name: Clean it
+          ansible.builtin.include_tasks: ../ansible/roles/caddy/tasks/hosts-template-cleanup.yml
+
+        - name: Read it back
+          ansible.builtin.slurp:
+            path: "{{ caddy_hosts_template }}"
+          register: cleaned
+
+        - name: The package's text is back, exactly
+          ansible.builtin.assert:
+            that: cleaned.content | b64decode == package_text
+
+        - name: Clean it again
+          ansible.builtin.include_tasks: ../ansible/roles/caddy/tasks/hosts-template-cleanup.yml
+
+        - name: A clean template does not change
+          ansible.builtin.assert:
+            that: not (caddy_hosts_cleanup.changed | default(false))
+
+        - name: A missing template stays missing
+          ansible.builtin.file:
+            path: "{{ caddy_hosts_template }}"
+            state: absent
+
+        - name: Clean the missing one
+          ansible.builtin.include_tasks: ../ansible/roles/caddy/tasks/hosts-template-cleanup.yml
+
+        - name: It was not created
+          ansible.builtin.stat:
+            path: "{{ caddy_hosts_template }}"
+          register: missing
+
+        - name: Check it is still missing
+          ansible.builtin.assert:
+            that: not missing.stat.exists
+      always:
+        - name: Remove the scratch root
+          ansible.builtin.file:
+            path: "{{ root.path }}"
+            state: absent

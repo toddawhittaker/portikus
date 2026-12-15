@@ -648,6 +648,12 @@ https://*.{{ portikus_preview_suffix }}:{{ portikus_public_port }} {
 
 	# Reserved edge paths.  They are answered before any proxying and never
 	# reach the student application (BROWSER-HANDLING 12).
+	# A fixed answer for an uptime check: the same for every name, with no
+	# sign-in, no API call and no application (BROWSER-HANDLING 12, SPEC 24.7).
+	handle /__portikus/ping {
+		header Cache-Control no-store
+		respond "ok" 200
+	}
 	handle /__portikus/bootstrap {
 		route {
 			import portikus_forget_forwarded

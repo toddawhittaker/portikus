@@ -9,6 +9,14 @@ echo "--- Egress proxy ---"
 echo ""
 check "squid is active"  ssh_cmd systemctl is-active squid
 check "squid is enabled" ssh_cmd systemctl is-enabled squid
+# Boot restores the site's loopback pin that cloud-init's /etc/hosts rebuild drops (SPEC.md section 23).
+check "the hosts pin unit is enabled" ssh_cmd systemctl is-enabled portikus-hosts-pin.service
+# A oneshot that kept its result reads active; failed reads failed.
+check_output "the hosts pin unit has not failed" "active" \
+  ssh_cmd "systemctl is-failed portikus-hosts-pin.service || true"
+last_hosts_line() { ssh_cmd "grep -v '^[[:space:]]*\$' /etc/hosts | tail -n 1"; }
+check_output "the last line of /etc/hosts pins the site name to loopback" \
+  "127.0.0.1 ${PUBLIC_HOST} # portikus site address" last_hosts_line
 check_output "squid restarts when it fails" "Restart=on-failure" \
   ssh_cmd "systemctl show squid -p Restart"
 proxy_listeners() {

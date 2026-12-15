@@ -75,6 +75,10 @@
     group: root
     mode: "0755"
 
+# The live pin above covers this run; the boot unit covers every reboot.
+- name: Keep the pin through a reboot
+  ansible.builtin.include_tasks: hosts-pin.yml
+
 - name: Create the Caddy drop-in directory
   ansible.builtin.file:
     path: /etc/systemd/system/caddy.service.d

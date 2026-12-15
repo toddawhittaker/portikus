@@ -920,6 +920,23 @@ egress rules.
   through Caddy on the same VM. The play prints the list, and it is in
   `/etc/squid/squid.conf` on the VM. The Network page reads the same list
   from `/etc/portikus/operator-proxy-hosts.json`.
+- **The loopback pin and cloud-init.** Setup pins the site name to
+  `127.0.0.1` in `/etc/hosts` with the marker `# portikus site address`.
+  Where cloud-init manages `/etc/hosts` (`manage_etc_hosts: true`, which
+  Proxmox's generated user data sets; it is not cloud-init's default), it
+  rebuilds the file at every boot and drops the line. The name then falls
+  back to cloud-init's `127.0.1.1` entry, which the proxy refuses, so
+  sign-in fails with "identity provider discovery failed". The unit
+  `portikus-hosts-pin.service` puts the line back at every boot, last,
+  because the proxy keeps a name's last entry. It runs after cloud-init
+  and before Squid, Caddy, Dex, the API and the worker, and it reads the
+  site name from `/etc/portikus/hosts-pin.env`, which setup rewrites when
+  the site address moves. Portikus does not edit cloud-init's template,
+  `/etc/cloud/templates/hosts.debian.tmpl`, because it is a conffile of
+  the `cloud-init` package: an edit would stop a cloud-init update at a
+  prompt, and unattended upgrades would hold the package back. Setup
+  removes the lines an earlier version wrote there, which restores the
+  package's text. `apt purge` removes the unit, the script and the line.
 - **Adding a host.** List it with its port if that is not 443, separated
   by commas, and run the play again:
   `make configure-vm PORTIKUS_EGRESS_EXTRA_HOSTS=keys.example.edu,192.0.2.10:8443`.
@@ -2510,6 +2527,12 @@ the page.
   with a Portikus password for the second-factor check first, unless one
   was made in the last 30 minutes (docs/SPEC.md section 5.3). Sending a
   test alert changes nothing and asks for none.
+
+**Uptime check for previews.** Point an external uptime check at
+`https://<any name>.<preview suffix>/__portikus/ping` and expect 200 with the
+body `ok`. It covers the wildcard DNS record, the tunnel's wildcard rule,
+the preview certificate and Caddy's preview block, but not the API's
+preview sign-in. Do not use `clear.<suffix>`: it answers 404.
 
 ## Logs
 
