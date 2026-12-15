@@ -89,6 +89,7 @@ import { useComposerHistory } from "./composerHistory.js";
 import {
 	CODE_HINT,
 	newestShell,
+	newestUserKey,
 	useComposerAnnouncer,
 	useSendTracking,
 } from "./composerSending.js";
@@ -325,6 +326,7 @@ function ComposerBox({
 		}
 		setChoosing(false);
 		const seq = store.getState().lastSeq;
+		const after = newestUserKey(store.getState());
 		const sent =
 			to === "fresh" && coldNote
 				? store.getState().startFreshFromNote(coldNote.id, { text, attachments })
@@ -346,6 +348,8 @@ function ComposerBox({
 			text,
 			keys: files.items.map((item) => item.key),
 			shell: newestShell(store.getState()),
+			after,
+			inherited: false,
 			fresh: to === "fresh" && coldNote !== null,
 		});
 	}

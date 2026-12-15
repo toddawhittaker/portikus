@@ -9,7 +9,7 @@ import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 import { useStore } from "zustand";
 import type { StoreApi } from "zustand/vanilla";
 import { currentPlatform } from "../platform.js";
-import type { ChatState, ChatStore } from "./chatStore.js";
+import type { ChatMessageItem, ChatState, ChatStore } from "./chatStore.js";
 import type { ComposerDraft } from "./composerDraft.js";
 import { composerText } from "./composerEditor.js";
 import { isShellCommand, shellCommandText } from "./shellCommand.js";
@@ -27,6 +27,10 @@ export interface Sending {
 	keys: string[];
 	/** The newest `!` command in the conversation when it was sent. */
 	shell: string;
+	/** The key of the newest message the student sent before it, or "". */
+	after: string;
+	/** Sent through a store a remount replaced and not found in this one's replay. */
+	inherited: boolean;
 	/**
 	 * Held to follow a fresh start's note: only its own echo ends the send,
 	 * not the note's, and a failure leaves it in the box.
@@ -34,29 +38,44 @@ export interface Sending {
 	fresh: boolean;
 }
 
-/** The text of the newest message the student sent, as the conversation shows it. */
-function newestUserText(state: ChatState): string | null {
+/**
+ * How long a send carried over a remount waits for an echo: a refusal went
+ * to the socket the remount closed, so none may come.
+ */
+const INHERITED_SEND_WAIT_MS = 30_000;
+
+/** The newest message the student sent, as the conversation shows it. */
+function newestUserMessage(state: ChatState): ChatMessageItem | null {
 	for (let at = state.items.length - 1; at >= 0; at--) {
 		const item = state.items[at];
-		if (item?.kind === "message" && item.role === "user") return item.markdown;
+		if (item?.kind === "message" && item.role === "user") return item;
 	}
 	return null;
 }
 
-/** The newest `!` command the conversation shows, or null. */
-function newestShellCommand(state: ChatState): string | null {
-	for (let at = state.items.length - 1; at >= 0; at--) {
-		const item = state.items[at];
-		if (item?.kind === "shell") return item.command;
-	}
-	return null;
+/** The key of the newest message the student sent, or "". */
+export function newestUserKey(state: ChatState): string {
+	return newestUserMessage(state)?.key ?? "";
 }
 
-/** Whether the conversation ends with the send, as a message or a `!` command. */
-function endsWith(state: ChatState, text: string): boolean {
-	return isShellCommand(text)
-		? newestShellCommand(state) === shellCommandText(text)
-		: newestUserText(state) === text;
+/**
+ * Whether the conversation holds the send: its newest message, or `!`
+ * command, is the send's and newer than the one newest when it was sent.
+ * Keys come from the host's ids, which a replay keeps, so an older message
+ * with the same text is not taken for it.
+ */
+function holds(state: ChatState, sending: Sending): boolean {
+	const shell = isShellCommand(sending.text);
+	const before = shell ? sending.shell : sending.after;
+	for (let at = state.items.length - 1; at >= 0; at--) {
+		const item = state.items[at];
+		if (!item || item.key === before) return false;
+		if (shell && item.kind === "shell")
+			return item.command === shellCommandText(sending.text);
+		if (!shell && item.kind === "message" && item.role === "user")
+			return item.markdown === sending.text;
+	}
+	return false;
 }
 
 /** The key of the newest `!` command in the conversation, or "". */
@@ -104,16 +123,18 @@ export function useSendTracking(
 		};
 		if (sending.chat !== store) {
 			// Sent before a remount: once this store's replay is in, the send
-			// is found by its text, or waited for from here on.
+			// is found as a newer message with its text, or waited for from here on.
 			if (!replayed) return;
 			const state = store.getState();
-			if (endsWith(state, sending.text)) done();
+			if (holds(state, sending)) done();
 			else
 				setSending({
 					...sending,
 					chat: store,
 					seq: state.lastSeq,
 					shell: newestShell(state),
+					after: newestUserKey(state),
+					inherited: true,
 				});
 			return;
 		}
@@ -121,7 +142,8 @@ export function useSendTracking(
 		const ran = isShellCommand(sending.text) && lastShell !== sending.shell;
 		const own =
 			echoed > sending.seq &&
-			(!sending.fresh || newestUserText(store.getState()) === sending.text);
+			(!sending.fresh ||
+				newestUserMessage(store.getState())?.markdown === sending.text);
 		if (own || ran) done();
 		else if (lastError && lastError.seq > sending.seq) {
 			// The error shows in the conversation; the draft stays to send again.
@@ -140,6 +162,15 @@ export function useSendTracking(
 		editor,
 		onHeldBack,
 	]);
+
+	// Its refusal may have gone to the old socket; the draft stays to send again.
+	useEffect(() => {
+		if (!sending?.inherited || sending.chat !== store) return;
+		const timer = setTimeout(() => {
+			if (draft.getState().sending === sending) setSending(null);
+		}, INHERITED_SEND_WAIT_MS);
+		return () => clearTimeout(timer);
+	}, [sending, store, draft, setSending]);
 
 	// A new socket may never echo a send the old one carried. Only a change
 	// seen here counts: a remount keeps the send it inherited.

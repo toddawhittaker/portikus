@@ -152,8 +152,13 @@ function paste(files: File[]) {
 }
 
 /** The host's echo of the student's message, which ends the send. */
-function echo(text: string) {
-	emit("message", { id: `u-${seq}`, role: "user", markdown: text });
+function echo(text: string, id = `u-${seq}`, attachments?: { path: string }[]) {
+	emit("message", {
+		id,
+		role: "user",
+		markdown: text,
+		...(attachments ? { attachments } : {}),
+	});
 }
 
 function status(): string {
@@ -1598,7 +1603,12 @@ function sendReason(): string | null {
  * The chat's new store and socket after a split: it opens, then the host
  * replays the conversation numbered afresh and sends the settings after it.
  */
-function reattach(...userTexts: string[]) {
+function reattach(
+	...messages: (
+		| string
+		| { text: string; id: string; attachments?: { path: string }[] }
+	)[]
+) {
 	store = createChatStore((message) => {
 		sent.push(message);
 		return accept;
@@ -1606,7 +1616,10 @@ function reattach(...userTexts: string[]) {
 	return () => {
 		act(() => store.getState().setConnection("open"));
 		emit("snapshot", { cards: [], turnRunning: false, truncated: false });
-		for (const text of userTexts) echo(text);
+		for (const message of messages) {
+			if (typeof message === "string") echo(message);
+			else echo(message.text, message.id, message.attachments);
+		}
 		settings();
 	};
 }
@@ -1673,6 +1686,88 @@ test("a `!` command sent before a split is found in the replay by its command", 
 	emit("shell", { ...SHELL, state: "done", exitCode: 0 });
 	settings();
 	expect(value()).toBe("");
+});
+
+test("an older message with the same text in the replay is not taken for the send", () => {
+	draw();
+	echo("yes", "m-1");
+	type("yes");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	cleanup();
+	// The host refused the second "yes" on the socket the split closed.
+	const replay = reattach({ text: "yes", id: "m-1" });
+	draw();
+	replay();
+	expect(value()).toBe("yes");
+	expect(sendReason()).toBe("Wait for your last message to reach Claude.");
+	echo("yes", "m-2");
+	expect(value()).toBe("");
+});
+
+test("an older message of files only in the replay is not taken for a send of files only", async () => {
+	draw();
+	echo("", "m-1", [{ path: "old.pdf" }]);
+	paste([file("notes.pdf", "application/pdf")]);
+	await screen.findByTestId("composer-chip");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	expect(sent).toHaveLength(1);
+	cleanup();
+	const replay = reattach({ text: "", id: "m-1", attachments: [{ path: "old.pdf" }] });
+	draw();
+	replay();
+	expect(screen.getByTestId("composer-chip")).toBeTruthy();
+	expect(sendReason()).toBe("Wait for your last message to reach Claude.");
+});
+
+test("a send carried over a split that never echoes is given up after 30 seconds, leaving the draft to send again", async () => {
+	const first = draw();
+	type("hello");
+	paste([file("notes.pdf", "application/pdf")]);
+	await screen.findByTestId("composer-chip");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	first.unmount();
+	vi.useFakeTimers();
+	try {
+		const replay = reattach("earlier");
+		draw();
+		replay();
+		act(() => vi.advanceTimersByTime(29_999));
+		expect(sendReason()).toBe("Wait for your last message to reach Claude.");
+		act(() => vi.advanceTimersByTime(1));
+		expect(value()).toBe("hello");
+		expect(screen.getByTestId("composer-chip")).toBeTruthy();
+		expect(screen.getByTestId("chat-composer-send").hasAttribute("aria-disabled")).toBe(
+			false,
+		);
+		fireEvent.keyDown(input(), { key: "Enter" });
+		expect(sent).toHaveLength(2);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test("an echo inside the 30 seconds ends a carried-over send as sent, and the time running out changes nothing", async () => {
+	const first = draw();
+	type("hello");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	first.unmount();
+	vi.useFakeTimers();
+	try {
+		const replay = reattach("earlier");
+		draw();
+		replay();
+		act(() => vi.advanceTimersByTime(10_000));
+		echo("hello");
+		expect(value()).toBe("");
+		type("next");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		expect(sent).toHaveLength(2);
+		act(() => vi.advanceTimersByTime(30_000));
+		// The new send still waits for its own echo.
+		expect(sendReason()).toBe("Wait for your last message to reach Claude.");
+	} finally {
+		vi.useRealTimers();
+	}
 });
 
 test("an echo that comes while the composer is unmounted, with the same store, empties the box on remount", async () => {

@@ -16,7 +16,7 @@ import { MAX_RECONNECT_ATTEMPTS, RECONNECT_MS } from "../terminal/terminalSocket
 import { FakeWebSocket } from "../test-utils.js";
 import { speakingId } from "../voice/speak.js";
 import { ChatView } from "./ChatView";
-import { forgetComposerDrafts } from "./composerDraft.js";
+import { composerDraft, forgetComposerDrafts } from "./composerDraft.js";
 import { boxText, setText } from "./test-composer.js";
 import { installFakeSpeech, removeFakeSpeech } from "./test-speech.js";
 
@@ -943,6 +943,18 @@ test("choosing Codex in an empty chat makes a Codex chat in its place and closes
 	);
 	// Nothing went to the agent: the swap is the work area's, not the host's.
 	expect(latest().sentJson()).toEqual([]);
+});
+
+test("choosing Codex in an empty chat drops the closed chat's unsent draft", async () => {
+	const { calls } = drawSwappable();
+	snapshot();
+	emit("settings", { agent: "claude", model: "opus", effort: "medium", mode: "auto" });
+	const draft = composerDraft(WORKSPACE, TERMINAL);
+	chooseAgent("Codex");
+	await vi.waitFor(() =>
+		expect(calls.some((call) => call.method === "DELETE")).toBe(true),
+	);
+	await vi.waitFor(() => expect(composerDraft(WORKSPACE, TERMINAL)).not.toBe(draft));
 });
 
 test("a failed create in an empty chat is told once, by the toast, and the chat stays", async () => {
