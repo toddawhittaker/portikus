@@ -614,6 +614,13 @@ function ComposerBox({
 		return event.dataTransfer.types.includes("Files");
 	}
 
+	function acceptFileDrag(event: DragEvent) {
+		if (!hasFiles(event)) return;
+		event.preventDefault();
+		event.dataTransfer.dropEffect = "copy";
+		setDragging(true);
+	}
+
 	const waitReason =
 		files.saving > 0
 			? SAVING
@@ -639,12 +646,9 @@ function ComposerBox({
 				className={`pk-composer ${dragging ? "is-dragging" : ""} ${shell ? "is-shell" : ""}`}
 				data-testid="chat-composer"
 				onSubmit={submit}
-				onDragOver={(event) => {
-					if (!hasFiles(event)) return;
-					event.preventDefault();
-					event.dataTransfer.dropEffect = "copy";
-					setDragging(true);
-				}}
+				// Chrome refuses a drop unless the `dragenter` is cancelled as well.
+				onDragEnter={acceptFileDrag}
+				onDragOver={acceptFileDrag}
 				onDragLeave={(event) => {
 					const next = event.relatedTarget;
 					if (next instanceof Node && event.currentTarget.contains(next)) return;

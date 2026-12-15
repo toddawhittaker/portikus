@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
 	cleanup,
+	createEvent,
 	fireEvent,
 	render,
 	renderHook,
@@ -950,6 +951,20 @@ test("pasting plain text is left to the browser", () => {
 	draw();
 	paste([]);
 	expect(saveDroppedFile).not.toHaveBeenCalled();
+});
+
+test("a drag entering the composer is cancelled only when it carries files", () => {
+	draw();
+	const form = screen.getByTestId("chat-composer");
+	const other = createEvent.dragEnter(form, {
+		dataTransfer: { types: ["text/plain"] },
+	});
+	fireEvent(form, other);
+	expect(other.defaultPrevented).toBe(false);
+	const files = createEvent.dragEnter(form, { dataTransfer: { types: ["Files"] } });
+	fireEvent(form, files);
+	expect(files.defaultPrevented).toBe(true);
+	expect(form.className).toContain("is-dragging");
 });
 
 test("a dropped file is saved, and a drag without files does nothing", async () => {
