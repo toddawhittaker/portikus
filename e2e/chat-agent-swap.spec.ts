@@ -15,10 +15,15 @@ import { FAKE_AGENT_URL } from "./ports";
 const WARNING =
 	"Codex starts fresh with this conversation as context; the cache is lost. If the conversation is too long for Codex, its oldest turns are left out.";
 
-/** How the fake's next swap goes: turns it drops, a delay, or a refusal. */
+/** How the fake's next swap goes: turns it drops, a delay, a refusal, or a new host slow to listen. */
 async function nextSwap(
 	id: string,
-	swap: { droppedTurns?: number; delayMs?: number; refuse?: boolean },
+	swap: {
+		droppedTurns?: number;
+		delayMs?: number;
+		refuse?: boolean;
+		listenDelayMs?: number;
+	},
 ): Promise<void> {
 	const set = await fetch(`${FAKE_AGENT_URL}/__test/chats/${id}/swap`, {
 		method: "POST",
@@ -119,6 +124,24 @@ test("a chat with history swaps to Codex and back in its own tab, with a divider
 	);
 	await expect(page.getByRole("tab", { name: /Claude Code \(GUI\)/ })).toBeVisible();
 	await expect.poll(() => rowAgent(id)).toBe("claude");
+});
+
+test("a chat reconnects to a swapped-in agent that takes 7 s to start listening", async ({
+	page,
+	context,
+}) => {
+	const student = await createStudent(context);
+	const { id, view } = await openChat(page, student.workspaceId, "Slow swap");
+	await expect(view.getByText("Earlier answer")).toBeVisible();
+	await nextSwap(id, { listenDelayMs: 7_000 });
+	const menu = await openAgentMenu(page, view);
+	await menu.getByRole("menuitemradio", { name: "Codex" }).click();
+	await expect(view.getByTestId("chat-composer-status")).toHaveText(
+		"Now chatting with Codex",
+		{ timeout: 15_000 },
+	);
+	await expect(view.getByTestId("chat-handoff")).toBeVisible();
+	await expect(view.getByTestId("chat-connection")).toHaveText("");
 });
 
 test("a refused swap leaves the chat on its agent and says why", async ({

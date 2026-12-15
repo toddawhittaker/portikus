@@ -32,10 +32,13 @@ export interface ChatSocket {
 	stop: () => void;
 	/**
 	 * The chat's host is about to be replaced (an agent swap, SPEC.md §10.8):
-	 * until the next open, or for a minute, a drop retries from
-	 * `RESTART_RECONNECT_MS` and a missing chat is retried too.
+	 * until a new socket brings its first frame, or for a minute, a drop
+	 * retries from `RESTART_RECONNECT_MS`, however often, and a missing chat or
+	 * an agent that did not answer in time is retried too.
 	 */
 	expectRestart: () => void;
+	/** The swap was refused, so the host stays: retrying is as usual again. */
+	endRestart: () => void;
 }
 
 /**
@@ -59,18 +62,26 @@ export function openChatSocket(path: string, events: ChatSocketEvents): ChatSock
 	let attempts = 0;
 	const restartWait = backoff(RESTART_RECONNECT_MS, MAX_RECONNECT_MS);
 	let restartUntil = 0;
+	// Sockets made so far, and how many there were when a restart was expected.
+	let made = 0;
+	let madeBeforeRestart = 0;
 
 	function connect() {
 		if (stopped) return;
 		const next = new WebSocket(wsUrl(path));
 		socket = next;
+		const number = ++made;
 		next.onopen = () => {
 			wait.reset();
 			attempts = 0;
-			restartUntil = 0;
 			events.onOpen();
 		};
-		next.onmessage = (event: MessageEvent) => events.onFrame(event.data);
+		next.onmessage = (event: MessageEvent) => {
+			// The API accepts before the agent answers, so only a frame means the
+			// new host is there; the old host's last frames do not.
+			if (number > madeBeforeRestart) restartUntil = 0;
+			events.onFrame(event.data);
+		};
 		next.onclose = (event: CloseEvent) => {
 			if (stopped) return;
 			if (event.code === CloseCode.SESSION_ENDED) {
@@ -78,8 +89,16 @@ export function openChatSocket(path: string, events: ChatSocketEvents): ChatSock
 				sessionEnded();
 				return;
 			}
-			const restarting = Date.now() < restartUntil;
-			if (event.code === CloseCode.NOT_FOUND && !restarting) {
+			if (Date.now() < restartUntil) {
+				const fatal =
+					FATAL_CLOSE_CODES.has(event.code) && event.code !== CloseCode.SERVER_ERROR;
+				if (event.code !== CloseCode.TOO_MANY_SOCKETS && !fatal) {
+					events.onReconnecting();
+					retry = setTimeout(connect, restartWait.next());
+					return;
+				}
+			}
+			if (event.code === CloseCode.NOT_FOUND) {
 				stopped = true;
 				events.onNotFound();
 				return;
@@ -92,12 +111,11 @@ export function openChatSocket(path: string, events: ChatSocketEvents): ChatSock
 			attempts++;
 			if (FATAL_CLOSE_CODES.has(event.code) || attempts >= MAX_RECONNECT_ATTEMPTS) {
 				stopped = true;
-				if (event.code === CloseCode.NOT_FOUND) events.onNotFound();
-				else events.onLost();
+				events.onLost();
 				return;
 			}
 			events.onReconnecting();
-			retry = setTimeout(connect, restarting ? restartWait.next() : wait.next());
+			retry = setTimeout(connect, wait.next());
 		};
 	}
 
@@ -116,7 +134,11 @@ export function openChatSocket(path: string, events: ChatSocketEvents): ChatSock
 		},
 		expectRestart() {
 			restartUntil = Date.now() + RESTART_WINDOW_MS;
+			madeBeforeRestart = made;
 			restartWait.reset();
+		},
+		endRestart() {
+			restartUntil = 0;
 		},
 	};
 }

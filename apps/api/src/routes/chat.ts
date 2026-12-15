@@ -17,6 +17,12 @@ import { terminalSockets } from "../workspaces/terminal-sockets.js";
 /** Browser attachments per chat tab, as for a terminal (SPEC.md §9.7). */
 const chatAttachments = createSocketSlots(MAX_ATTACHMENTS_PER_TERMINAL);
 
+/**
+ * The workspace agent holds a chat attach for up to 10 s while a swapped-in
+ * host starts listening (SPEC.md §10.8), so the relay waits longer than that.
+ */
+const CHAT_HANDSHAKE_TIMEOUT_MS = 12_000;
+
 /** The browser hears these words, never the agent's own reason bytes (SPEC.md §24.1). */
 function browserCloseReason(code: number): string {
 	if (code === CloseCode.NOT_FOUND) return "chat not found";
@@ -121,6 +127,7 @@ export function registerChatSocket(
 					log: request.log,
 					sessionToken: request.sessionToken,
 					maxAgentFrameBytes: MAX_CHAT_SERVER_FRAME_BYTES,
+					handshakeTimeoutMs: CHAT_HANDSHAKE_TIMEOUT_MS,
 					forwardBrowserFrames: true,
 					closeReason: browserCloseReason,
 					missingRoute: { code: CloseCode.NOT_FOUND, reason: "chat not found" },

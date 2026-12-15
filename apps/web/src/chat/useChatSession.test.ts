@@ -23,6 +23,7 @@ vi.mock("./chatSocket.js", () => ({
 			},
 			stop: () => {},
 			expectRestart: () => {},
+			endRestart: () => {},
 		};
 	},
 }));

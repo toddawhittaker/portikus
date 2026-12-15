@@ -381,6 +381,33 @@ dbTest("the browser hears fixed words when the agent closes", async () => {
 	}
 });
 
+dbTest(
+	"a chat waits past the terminals' 5 s for a swapped-in host that is slow to listen",
+	{ timeout: 20_000 },
+	async () => {
+		await fetch(`http://127.0.0.1:${apiWorld.agent.port}/__test/chats/${chatId}/swap`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ listenDelayMs: 6_000 }),
+		});
+		const swapped = await apiWorld.app.inject({
+			method: "PATCH",
+			url: `/workspaces/${world.a.workspaceId}/terminals/${chatId}`,
+			headers: csrfHeaders(world.a.jar, PUBLIC_URL),
+			payload: { agent: "codex" },
+		});
+		expect(swapped.statusCode).toBe(200);
+		const socket = await open(path());
+		const first = await Promise.race([
+			socket.next().then((frame) => JSON.parse(frame).type as string),
+			socket.closed,
+		]);
+		expect(first).toBe("snapshot");
+		socket.ws.close();
+		await socket.closed;
+	},
+);
+
 dbTest("a user at the terminal socket cap is refused with 4429", async () => {
 	for (let i = 0; i < MAX_TERMINAL_SOCKETS_PER_USER; i += 1) {
 		terminalSockets.take(world.a.userId);

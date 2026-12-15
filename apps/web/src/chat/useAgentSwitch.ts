@@ -5,6 +5,7 @@ import { LayoutStoreContext } from "../layout/store.js";
 import { useTerminals } from "../terminal/useTerminals.js";
 import { AgentSwitchReported } from "./ComposerPickers.js";
 import { dropComposerDraft } from "./composerDraft.js";
+import type { ChatRestart } from "./useChatSession.js";
 
 /**
  * Swap the other agent into this chat (SPEC.md §10.8). An empty chat is
@@ -19,7 +20,7 @@ export function useAgentSwitch(
 	projectId: string,
 	terminalId: string,
 	empty: boolean,
-	expectRestart: () => void,
+	restart: ChatRestart,
 ): ((agent: CodingAgent) => Promise<void>) | null {
 	const layout = useContext(LayoutStoreContext);
 	// The work area polls the list; this only creates, changes and closes.
@@ -32,13 +33,19 @@ export function useAgentSwitch(
 		if (!empty) {
 			return async (agent: CodingAgent) => {
 				// The old host can go before the API answers.
-				expectRestart();
-				await sendJson(
-					Terminal,
-					`/workspaces/${workspaceId}/terminals/${terminalId}`,
-					{ agent },
-					"PATCH",
-				);
+				restart.expectRestart();
+				try {
+					await sendJson(
+						Terminal,
+						`/workspaces/${workspaceId}/terminals/${terminalId}`,
+						{ agent },
+						"PATCH",
+					);
+				} catch (error) {
+					// A refused swap leaves the host in place.
+					restart.endRestart();
+					throw error;
+				}
 				// The left pane and a reload follow the tab's new agent.
 				terminalsNow.current.refetch();
 			};
@@ -56,5 +63,5 @@ export function useAgentSwitch(
 				.catch(() => {});
 			terminalsNow.current.refetch();
 		};
-	}, [layout, empty, workspaceId, terminalId, expectRestart]);
+	}, [layout, empty, workspaceId, terminalId, restart]);
 }

@@ -367,7 +367,7 @@ function ChatViewBody({
 	focused,
 	onLeave,
 }: ChatViewProps) {
-	const { store, expectRestart } = useChatSession(workspaceId, projectId, terminalId);
+	const { store, restart } = useChatSession(workspaceId, projectId, terminalId);
 	const state = useStore(store, useShallow(selectView));
 	const { on: readingAloud, set: setReadAloud } = useReadAloud(workspaceId, projectId);
 	// One object while the setting holds, so the composer is not drawn again for it.
@@ -384,7 +384,7 @@ function ChatViewBody({
 		projectId,
 		terminalId,
 		empty,
-		expectRestart,
+		restart,
 	);
 	const openAgentTerminal = useAgentTerminal(workspaceId, projectId);
 	const program = CODING_AGENT_NAME[agentOf(state)];
