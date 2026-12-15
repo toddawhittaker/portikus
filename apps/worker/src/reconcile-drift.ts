@@ -28,12 +28,44 @@ interface TrackedRow {
 	error_code: string | null;
 }
 
+interface DriftAudit {
+	action: string;
+	result: "ok" | "failed";
+	metadata?: Record<string, unknown>;
+}
+
+/**
+ * Move a row from one state to another, close its open terminals when asked,
+ * and write its audit row in one transaction, so no sweep can leave the row
+ * changed without its audit row (SPEC.md section 24.11). False when the row
+ * had moved on, and then nothing is written.
+ */
+async function moveAndAudit(
+	ctx: SweepContext,
+	id: string,
+	fromState: WorkspaceState,
+	updates: Parameters<typeof casUpdate>[3],
+	audit: DriftAudit,
+	endTerminals: boolean,
+): Promise<boolean> {
+	const { db, now } = ctx;
+	const moved = await db.transaction().execute(async (trx) => {
+		const updated = await casUpdate(trx, id, fromState, updates, now);
+		if (!updated) return false;
+		if (endTerminals) await endOpenTerminals(trx, id, now);
+		await recordAudit(trx, { actor: "worker", target: id, ...audit });
+		return true;
+	});
+	if (moved) ctx.transitions++;
+	return moved;
+}
+
 /** Step 4: the instance the row tracks is gone (SPEC §25.4). */
 async function resolveMissingInstance(
 	ctx: SweepContext,
 	ws: TrackedRow,
 ): Promise<void> {
-	const { db, now, record } = ctx;
+	const { db, record } = ctx;
 	// An error row with no instance keeps its error, but its old address may be leased elsewhere.
 	if (ws.state === "error") {
 		if (ws.agent_address !== null) {
@@ -47,8 +79,8 @@ async function resolveMissingInstance(
 	}
 
 	// Say so instead of reporting a state that cannot be true.
-	const updated = await casUpdate(
-		db,
+	const moved = await moveAndAudit(
+		ctx,
 		ws.id,
 		ws.state,
 		{
@@ -58,22 +90,16 @@ async function resolveMissingInstance(
 			shutdown_deadline: null,
 			disconnected_at: null,
 		},
-		now,
-	);
-	if (updated) {
-		ctx.transitions++;
-		await endOpenTerminals(db, ws.id, now);
-		await clearGuardAtStop(db, ws.id);
-		record(ws.id, "instance missing");
-		await recordAudit(db, {
-			actor: "worker",
-			target: ws.id,
+		{
 			action: "workspace.instance_missing",
 			result: "failed",
-			metadata: {
-				instanceName: ws.incus_instance_name,
-			},
-		});
+			metadata: { instanceName: ws.incus_instance_name },
+		},
+		true,
+	);
+	if (moved) {
+		await clearGuardAtStop(db, ws.id);
+		record(ws.id, "instance missing");
 	}
 }
 
@@ -107,20 +133,17 @@ async function markObservedStopped(
 	recordText: string,
 	audit: { action: string; metadata?: Record<string, unknown> },
 ): Promise<void> {
-	const { db, now, record } = ctx;
-	const updated = await casUpdate(
-		db,
+	const moved = await moveAndAudit(
+		ctx,
 		id,
 		fromState,
 		{ state: "stopped", shutdown_deadline: null, disconnected_at: null },
-		now,
+		{ ...audit, result: "ok" },
+		true,
 	);
-	if (!updated) return;
-	ctx.transitions++;
-	await endOpenTerminals(db, id, now);
-	await clearGuardAtStop(db, id);
-	record(id, recordText);
-	await recordAudit(db, { actor: "worker", target: id, ...audit, result: "ok" });
+	if (!moved) return;
+	await clearGuardAtStop(ctx.db, id);
+	ctx.record(id, recordText);
 }
 
 /** Step 4: a running or stopped row whose instance says otherwise. */
@@ -139,23 +162,15 @@ async function resolveDrift(
 
 	// Drift: row says stopped but instance is Running.
 	if (ws.state === "stopped" && inst.status === "Running") {
-		const updated = await casUpdate(
-			db,
+		const moved = await moveAndAudit(
+			ctx,
 			ws.id,
 			"stopped",
 			{ state: "running", ...startedNow(now) },
-			now,
+			{ action: "workspace.observed_running", result: "ok" },
+			false,
 		);
-		if (updated) {
-			ctx.transitions++;
-			record(ws.id, "observed running");
-			await recordAudit(db, {
-				actor: "worker",
-				target: ws.id,
-				action: "workspace.observed_running",
-				result: "ok",
-			});
-		}
+		if (moved) record(ws.id, "observed running");
 	}
 	// Stop on an errored workspace whose instance still runs (SPEC.md §6.5).
 	// A failed stop is tried once per Stop; the student's next Stop clears it.
@@ -189,31 +204,20 @@ async function resolveStarting(
 	ws: TrackedRow,
 	inst: ListedInstance,
 ): Promise<void> {
-	const { db, now, record } = ctx;
+	const { now, record } = ctx;
 	if (inst.status === "Running") {
-		const updated = await casUpdate(
-			db,
+		const moved = await moveAndAudit(
+			ctx,
 			ws.id,
 			"starting",
 			{ state: "running", ...startedNow(now) },
-			now,
+			{ action: "workspace.start", result: "ok", metadata: { resolvedFromList: true } },
+			false,
 		);
-		if (updated) {
-			ctx.transitions++;
-			record(ws.id, "start resolved as running");
-			await recordAudit(db, {
-				actor: "worker",
-				target: ws.id,
-				action: "workspace.start",
-				result: "ok",
-				metadata: {
-					resolvedFromList: true,
-				},
-			});
-		}
+		if (moved) record(ws.id, "start resolved as running");
 	} else if (inst.status === "Stopped") {
-		const updated = await casUpdate(
-			db,
+		const moved = await moveAndAudit(
+			ctx,
 			ws.id,
 			"starting",
 			{
@@ -221,22 +225,14 @@ async function resolveStarting(
 				error_code: "OPERATION_FAILED",
 				error_message: userMessage("OPERATION_FAILED"),
 			},
-			now,
-		);
-		if (updated) {
-			ctx.transitions++;
-			await endOpenTerminals(db, ws.id, now);
-			record(ws.id, "start resolved as failed");
-			await recordAudit(db, {
-				actor: "worker",
-				target: ws.id,
+			{
 				action: "workspace.start_failed",
 				result: "failed",
-				metadata: {
-					resolvedFromList: true,
-				},
-			});
-		}
+				metadata: { resolvedFromList: true },
+			},
+			true,
+		);
+		if (moved) record(ws.id, "start resolved as failed");
 	}
 }
 
@@ -246,7 +242,6 @@ async function resolveStopping(
 	ws: TrackedRow,
 	inst: ListedInstance,
 ): Promise<void> {
-	const { db, now, record } = ctx;
 	if (inst.status === "Stopped") {
 		await markObservedStopped(ctx, ws.id, "stopping", "stop resolved as stopped", {
 			action: "workspace.stop",
@@ -255,20 +250,19 @@ async function resolveStopping(
 			},
 		});
 	} else if (inst.status === "Running") {
-		const updated = await casUpdate(db, ws.id, "stopping", { state: "running" }, now);
-		if (updated) {
-			ctx.transitions++;
-			record(ws.id, "stop resolved as running");
-			await recordAudit(db, {
-				actor: "worker",
-				target: ws.id,
+		const moved = await moveAndAudit(
+			ctx,
+			ws.id,
+			"stopping",
+			{ state: "running" },
+			{
 				action: "workspace.observed_running",
 				result: "ok",
-				metadata: {
-					resolvedFromList: true,
-				},
-			});
-		}
+				metadata: { resolvedFromList: true },
+			},
+			false,
+		);
+		if (moved) ctx.record(ws.id, "stop resolved as running");
 	}
 }
 
