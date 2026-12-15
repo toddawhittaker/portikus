@@ -121,6 +121,21 @@ describe.skipIf(skip)("the egress apply loop (ADR 0038)", () => {
 		expect((await audits()).map((a) => a.action)).toEqual(["egress.applied"]);
 	});
 
+	test("a failed apply whose audit insert fails records no error, and the next tick audits it once", async () => {
+		await setPolicy({ version: 3, applied: 2 });
+		const controller = new FakeControllerClient();
+		controller.egressResult = new Error("helper refused");
+		const options = { controller, logger: collectingLogger().logger };
+		await createEgressSync({ ...options, db: tdb.db.withPlugin(failAudits) })();
+
+		expect((await settings()).egress_apply_error).toBeNull();
+		expect(await audits()).toEqual([]);
+
+		await createEgressSync({ ...options, db: tdb.db })();
+		expect((await settings()).egress_apply_error).toBe("helper refused");
+		expect((await audits()).map((a) => a.action)).toEqual(["egress.apply_failed"]);
+	});
+
 	test("an apply that lost the race to a newer one writes no applied audit row", async () => {
 		await setPolicy({ version: 3, applied: 2 });
 		const controller = new FakeControllerClient();
