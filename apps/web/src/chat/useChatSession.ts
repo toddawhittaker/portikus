@@ -73,6 +73,12 @@ export function changeToward(
 	return Object.keys(change).length > 0 ? change : null;
 }
 
+export interface ChatSession {
+	store: ChatStore;
+	/** Tell the socket its host is about to be replaced by an agent swap. */
+	expectRestart: () => void;
+}
+
 /**
  * The store for one chat tab, connected for as long as the view is mounted.
  * Closing the socket never stops the session; deleting the tab does. Every
@@ -86,9 +92,12 @@ export function useChatSession(
 	workspaceId: string,
 	projectId: string,
 	terminalId: string,
-): ChatStore {
+): ChatSession {
 	const [session] = useState(() => {
-		const link: { send: ChatTransport } = { send: () => false };
+		const link: { send: ChatTransport; expectRestart: () => void } = {
+			send: () => false,
+			expectRestart: () => {},
+		};
 		// A student's change, sent and not yet confirmed by a `settings` event.
 		const asked = { change: false };
 		const store = createChatStore((message) => {
@@ -96,15 +105,18 @@ export function useChatSession(
 			if (sent && message.type === "set") asked.change = true;
 			return sent;
 		});
-		return { link, store, asked };
+		const expectRestart = () => link.expectRestart();
+		return { link, store, asked, expectRestart };
 	});
 
 	useEffect(() => {
 		const { link, store } = session;
 		const socket = connectChatStore(chatSocketPath(workspaceId, terminalId), store);
 		link.send = socket.send;
+		link.expectRestart = socket.expectRestart;
 		return () => {
 			link.send = () => false;
+			link.expectRestart = () => {};
 			socket.stop();
 		};
 	}, [session, workspaceId, terminalId]);
@@ -158,5 +170,5 @@ export function useChatSession(
 		};
 	}, [session, workspaceId, projectId]);
 
-	return session.store;
+	return { store: session.store, expectRestart: session.expectRestart };
 }

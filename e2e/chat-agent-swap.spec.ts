@@ -51,10 +51,6 @@ test("a chat with history swaps to Codex and back in its own tab, with a divider
 	page,
 	context,
 }) => {
-	// Each swap closes the chat's socket by design (SPEC.md section 10.8), and
-	// the tab reconnects after its first 3 s wait; two swaps, a reload and an
-	// axe pass do not fit 30 s on a loaded machine.
-	test.setTimeout(60_000);
 	await page.emulateMedia({ colorScheme: "dark" });
 	const student = await createStudent(context);
 	const { id, view } = await openChat(page, student.workspaceId, "Swap");

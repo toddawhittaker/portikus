@@ -42,7 +42,7 @@ import { speakingId, stop as stopReading } from "../voice/speak.js";
 import { Composer, type ComposerHandle } from "./Composer.js";
 import { AgentSwitchReported } from "./ComposerPickers.js";
 import { ChatAgentContext } from "./chatAgent.js";
-import { type ChatState, isEmptyChat, sideBusy } from "./chatStore.js";
+import { type ChatState, type ChatStore, isEmptyChat, sideBusy } from "./chatStore.js";
 import { dropComposerDraft } from "./composerDraft.js";
 import { ChatFilesProvider, useChatFiles } from "./FileLinks.js";
 import { askNotePrompt } from "./freshStart.js";
@@ -257,7 +257,7 @@ function CardDock({
 	takeReviewFocus,
 	onFocus,
 }: {
-	store: ReturnType<typeof useChatSession>;
+	store: ChatStore;
 	state: ViewState;
 	takeFocus: () => boolean;
 	takeReviewFocus: () => boolean;
@@ -311,9 +311,7 @@ function CardDock({
  * What a fresh start's divider can do: open its note in the work area's
  * editor, and send a failed first message again (SPEC.md §10.8).
  */
-function useFreshStartActions(
-	store: ReturnType<typeof useChatSession>,
-): FreshStartActions {
+function useFreshStartActions(store: ChatStore): FreshStartActions {
 	const layout = useContext(LayoutStoreContext);
 	return useMemo(
 		() => ({
@@ -332,14 +330,15 @@ function useFreshStartActions(
  * replaced by a new chat of the other agent, through the same create and
  * close a New chat uses: with nothing said yet, nothing is lost. A chat with
  * history keeps its tab: the API swaps its agent in place, handing over the
- * conversation, and the chat reconnects to the new agent. Null outside a
- * work area.
+ * conversation, and the chat reconnects to the new agent as soon as it
+ * listens. Null outside a work area.
  */
 function useAgentSwitch(
 	workspaceId: string,
 	projectId: string,
 	terminalId: string,
 	empty: boolean,
+	expectRestart: () => void,
 ): ((agent: CodingAgent) => Promise<void>) | null {
 	const layout = useContext(LayoutStoreContext);
 	// The work area polls the list; this only creates, changes and closes.
@@ -351,6 +350,8 @@ function useAgentSwitch(
 		if (layout === null) return null;
 		if (!empty) {
 			return async (agent: CodingAgent) => {
+				// The old host can go before the API answers.
+				expectRestart();
 				await sendJson(
 					Terminal,
 					`/workspaces/${workspaceId}/terminals/${terminalId}`,
@@ -374,7 +375,7 @@ function useAgentSwitch(
 				.catch(() => {});
 			terminalsNow.current.refetch();
 		};
-	}, [layout, empty, workspaceId, terminalId]);
+	}, [layout, empty, workspaceId, terminalId, expectRestart]);
 }
 
 /**
@@ -422,7 +423,7 @@ function ChatViewBody({
 	focused,
 	onLeave,
 }: ChatViewProps) {
-	const store = useChatSession(workspaceId, projectId, terminalId);
+	const { store, expectRestart } = useChatSession(workspaceId, projectId, terminalId);
 	const state = useStore(store, useShallow(selectView));
 	const { on: readingAloud, set: setReadAloud } = useReadAloud(workspaceId, projectId);
 	// One object while the setting holds, so the composer is not drawn again for it.
@@ -434,7 +435,13 @@ function ChatViewBody({
 	const files = useChatFiles(workspaceId, projectId, opener?.slug);
 	const freshStart = useFreshStartActions(store);
 	const empty = useStore(store, isEmptyChat);
-	const switchAgent = useAgentSwitch(workspaceId, projectId, terminalId, empty);
+	const switchAgent = useAgentSwitch(
+		workspaceId,
+		projectId,
+		terminalId,
+		empty,
+		expectRestart,
+	);
 	const openAgentTerminal = useAgentTerminal(workspaceId, projectId);
 	const program = CODING_AGENT_NAME[agentOf(state)];
 	useReadNewReplies(store, readAloud.on, visible);

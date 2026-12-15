@@ -997,6 +997,34 @@ test("a chat with history swaps its agent in place through the API, and says the
 	expect(screen.getByTestId("composer-agent").textContent).toBe("Agent Codex");
 });
 
+test("a swap in place reconnects to the new agent's chat well before the usual 3 s retry", async () => {
+	const { calls } = drawSwappable();
+	snapshot();
+	emit("settings", { agent: "claude", model: "opus", effort: "medium", mode: "auto" });
+	replayTurn(1_000, 1_000, "hi", "hello");
+	chooseAgent("Codex");
+	await vi.waitFor(() =>
+		expect(calls.some((call) => call.method === "PATCH")).toBe(true),
+	);
+	// The old host goes when the new one replaces it; the new one is ready at once.
+	act(() => latest().onclose?.({ code: 1000 }));
+	act(() => vi.advanceTimersByTime(500));
+	expect(FakeWebSocket.all).toHaveLength(2);
+	open();
+	seq = 0;
+	snapshot();
+	emit("settings", {
+		agent: "codex",
+		model: "gpt-5.5",
+		effort: "medium",
+		mode: "auto",
+	});
+	expect(screen.getByTestId("chat-composer-status").textContent).toBe(
+		"Now chatting with Codex",
+	);
+	expect(screen.getByTestId("chat-connection").textContent).toBe("");
+});
+
 test("after a swap the divider says what changed, and each stretch keeps its own agent's byline", () => {
 	draw();
 	snapshot();
