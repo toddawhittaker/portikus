@@ -500,11 +500,11 @@ class RequestAcceptance(Host):
         self.run_pending()
         self.assert_refused_and_removed()
 
-    def test_a_request_that_cannot_be_removed_is_taken_once(self):
+    def test_a_request_that_cannot_be_removed_is_dropped_unacted(self):
         self.request("proxy-hosts", raw=self.doc)
-        with _unlink_refused("request-"):
+        with _unlink_refused("request-"), contextlib.redirect_stderr(io.StringIO()):
             self.run_pending()
-        self.assertEqual(self.status()["state"], "done")
+        self.assertFalse(Path(self.path(site_common.JOBS_DIR), "status", f"{JOB}.json").exists())
 
 
 class ProxyHosts(Host):

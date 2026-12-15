@@ -160,6 +160,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Only the archive key servers trust, to check the signature against.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: packaging/portikus-archive-keyring.asc
+          sparse-checkout-cone-mode: false
       - name: Download the image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -176,7 +182,10 @@ jobs:
           trap 'gpgconf --kill all || true; rm -rf "$GNUPGHOME"' EXIT
           printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --quiet --import 2>/dev/null
           gpg --batch --yes --armor --detach-sign -o SHA256SUMS.asc SHA256SUMS
-          gpg --batch --verify SHA256SUMS.asc SHA256SUMS
+          # Servers trust only the committed archive key, so a secret that signs
+          # with another key must stop the release here.
+          gpg --batch --dearmor <"$GITHUB_WORKSPACE/packaging/portikus-archive-keyring.asc" >"$GNUPGHOME/archive-key.gpg"
+          gpgv --keyring "$GNUPGHOME/archive-key.gpg" SHA256SUMS.asc SHA256SUMS
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

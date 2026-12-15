@@ -23,8 +23,22 @@ gpg --batch --quiet --passphrase '' --faked-system-time "$(($(date +%s) - 120))"
   --quick-gen-key "Portikus test <test@invalid>" rsa4096 sign never
 APT_SIGNING_KEY="$(gpg --batch --armor --export-secret-keys)"
 export APT_SIGNING_KEY
+# The script checks its signatures against the committed archive key; the
+# throwaway key stands in for it, except in the case that proves the check.
+gpg --batch --armor --export >"$WORK/archive-key.asc"
+export PORTIKUS_ARCHIVE_KEY="$WORK/archive-key.asc"
 gpgconf --kill all
 unset GNUPGHOME
+
+# A key other than the one the servers trust must stop the release before it is declared ready.
+mkdir -p "$WORK/wrong-key/pool/main/p/portikus"
+if wrong_out="$(env -u PORTIKUS_ARCHIVE_KEY "$ROOT/scripts/publish-apt-repo.sh" "$WORK/wrong-key" 2>&1)"; then
+  echo "FAIL: a repository signed with a key the committed archive key does not match was published" >&2
+  exit 1
+fi
+grep -q 'archive key' <<<"$wrong_out" || { echo "FAIL: no word about the archive key: $wrong_out" >&2; exit 1; }
+if grep -q 'apt repository ready' <<<"$wrong_out"; then echo "FAIL: declared ready after a failed check" >&2; exit 1; fi
+echo "ok: signatures from another key are refused before the repository is ready"
 
 make_deb() {
   local dir="$WORK/build/$1"

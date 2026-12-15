@@ -253,6 +253,7 @@ published_package() { # BUILT_VERSION
 
 publish() { # DEB...
   APT_SIGNING_KEY="$(gpg --homedir "$KEYHOME" --batch --armor --export-secret-keys)" \
+    PORTIKUS_ARCHIVE_KEY="${LOGS}/rehearsal-key.asc" \
     bash "${ROOT}/scripts/publish-apt-repo.sh" "${SERVE}/apt" "$@"
 }
 
