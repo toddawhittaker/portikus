@@ -1,6 +1,8 @@
-import Fastify from "fastify";
+import { EventEmitter } from "node:events";
+import Fastify, { type FastifyReply } from "fastify";
 import { expect, test } from "vitest";
 import {
+	cancelOnDisconnect,
 	escapeHtml,
 	parseOr400,
 	requireDirOr404,
@@ -94,4 +96,35 @@ test("requireDirOr404 answers 404 only while the path is unset", async () => {
 	const off = await server.inject({ url: "/unset" });
 	expect(off.statusCode).toBe(404);
 	expect(off.json()).toEqual({ code: "NOT_FOUND", message: "Not found." });
+});
+
+/** A reply whose raw response is a bare emitter with the two flags the helper reads. */
+function fakeReply(state: { writableEnded?: boolean; destroyed?: boolean } = {}) {
+	const raw = Object.assign(new EventEmitter(), {
+		writableEnded: false,
+		destroyed: false,
+		...state,
+	});
+	return { raw, reply: { raw } as unknown as FastifyReply };
+}
+
+test("cancelOnDisconnect aborts when the response closes before it was sent", () => {
+	const { raw, reply } = fakeReply();
+	const signal = cancelOnDisconnect(reply);
+	expect(signal.aborted).toBe(false);
+	raw.emit("close");
+	expect(signal.aborted).toBe(true);
+});
+
+test("cancelOnDisconnect does not abort when the response closes after it was sent", () => {
+	const { raw, reply } = fakeReply();
+	const signal = cancelOnDisconnect(reply);
+	raw.writableEnded = true;
+	raw.emit("close");
+	expect(signal.aborted).toBe(false);
+});
+
+test("cancelOnDisconnect is already aborted when the response was destroyed", () => {
+	const { reply } = fakeReply({ destroyed: true });
+	expect(cancelOnDisconnect(reply).aborted).toBe(true);
 });

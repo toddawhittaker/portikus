@@ -314,6 +314,8 @@ test.describe("the workspace at 320 by 640", () => {
 	test("the file tree shows several rows", async ({ page, context }) => {
 		await openSeededWorkspace(page, context);
 		await openDrawer(page, "Files");
+		// The tree's box is only as tall as its rows, so measure once the last one is drawn.
+		await expect(page.getByTestId("file-row-e.md")).toBeVisible();
 		const body = await boxOf(page.getByTestId("file-tree-body"));
 		const row = await boxOf(page.getByTestId("file-row-a.md"));
 		expect(body.height).toBeGreaterThanOrEqual(4 * row.height);

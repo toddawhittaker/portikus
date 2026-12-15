@@ -2,7 +2,7 @@ import { requireRole } from "@portikus/auth";
 import { LogCountsQuery, type LogPage, LogQuery } from "@portikus/contracts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ServerDeps } from "../deps.js";
-import { sendNoStoreError } from "../http.js";
+import { cancelOnDisconnect, sendNoStoreError } from "../http.js";
 import { LogCounter } from "../logs/counts.js";
 import { readLogPage } from "../logs/filter.js";
 import {
@@ -13,20 +13,6 @@ import {
 } from "../logs/journal.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/**
- * Aborted when the browser goes away (a reload or a filter change), so its
- * journal read stops and frees one of the two slots at once (ADR 0036).
- */
-function cancelOnDisconnect(reply: FastifyReply): AbortSignal {
-	const gone = new AbortController();
-	reply.raw.once("close", () => {
-		if (!reply.raw.writableEnded) gone.abort();
-	});
-	// A browser that left during the sign-in check will not close again.
-	if (reply.raw.destroyed) gone.abort();
-	return gone.signal;
-}
 
 /** Map the reader's failures to their answers; anything else is a real error. */
 function sendReadFailure(request: FastifyRequest, reply: FastifyReply, error: unknown) {

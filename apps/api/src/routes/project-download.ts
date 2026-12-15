@@ -13,7 +13,7 @@ import {
 	archiveQuery,
 	readAgentError,
 } from "../agent-client.js";
-import { ProjectParam, parseOr400, sendError } from "../http.js";
+import { cancelOnDisconnect, ProjectParam, parseOr400, sendError } from "../http.js";
 import { cappedDownload } from "../workspaces/capped-download.js";
 import { DOWNLOAD_IDLE_MS, idleWatch } from "../workspaces/file-relay.js";
 import {
@@ -43,11 +43,7 @@ export function registerProjectDownloadRoute(
 		reply: FastifyReply,
 	) {
 		// A browser that gives up must not leave the agent walking the tree.
-		const gone = new AbortController();
-		reply.raw.once("close", () => gone.abort());
-		// A browser that left during the awaits before this point has already
-		// closed, and will not say so again.
-		if (reply.raw.destroyed) gone.abort();
+		const gone = cancelOnDisconnect(reply);
 		let checked: Response;
 		try {
 			checked = await agent.fetchRaw(
@@ -55,7 +51,7 @@ export function registerProjectDownloadRoute(
 				`/projects/${encodeURIComponent(slug)}/archive${archiveQuery(subPaths, true)}`,
 				{
 					signal: AbortSignal.any([
-						gone.signal,
+						gone,
 						AbortSignal.timeout(AGENT_DOWNLOAD_HEADERS_TIMEOUT_MS),
 					]),
 				},
@@ -113,13 +109,13 @@ export function registerProjectDownloadRoute(
 		if (!claimLongOperation(scope.workspaceId, reply)) return;
 		const release = () => releaseLongOperation(scope.workspaceId);
 
-		// A browser that gives up must not leave the agent zipping.
-		const cancel = new AbortController();
-		reply.raw.once("close", () => cancel.abort());
-		if (reply.raw.destroyed) cancel.abort();
+		// A browser that gives up must not leave the agent zipping, and
+		// neither may a stalled zip.
+		const stalled = new AbortController();
+		const cancel = AbortSignal.any([cancelOnDisconnect(reply), stalled.signal]);
 		let upstream: Response;
 		try {
-			upstream = await agent.downloadProject(row.slug, subPaths, cancel.signal);
+			upstream = await agent.downloadProject(row.slug, subPaths, cancel);
 		} catch (error) {
 			release();
 			return sendAgentError(reply, error);
@@ -131,7 +127,7 @@ export function registerProjectDownloadRoute(
 
 		// No total limit, as a project may be large, but a stalled zip is dropped.
 		const stream = cappedDownload(
-			idleWatch(upstream.body, DOWNLOAD_IDLE_MS, () => cancel.abort()),
+			idleWatch(upstream.body, DOWNLOAD_IDLE_MS, () => stalled.abort()),
 		);
 		stream.on("close", release);
 		stream.on("error", release);
