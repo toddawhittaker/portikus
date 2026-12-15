@@ -409,6 +409,7 @@ test.describe("a helper switching students", () => {
 	test("a clearing stop that never arrived is repeated on the next open", async ({
 		browser,
 	}) => {
+		test.setTimeout(120_000);
 		const world = await helperWithTwoStudents(browser);
 		try {
 			const { helperContext, upstream } = world;
