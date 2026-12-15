@@ -5,7 +5,12 @@ import {
 } from "@portikus/contracts";
 import { seriesWindow } from "../health-series/range.js";
 import { levelOf, parsePortikusLine } from "./filter.js";
-import { type JournalReader, LogsBusyError, SCAN_TIMEOUT_MS } from "./journal.js";
+import {
+	type JournalReader,
+	LogsBusyError,
+	LogsCancelledError,
+	SCAN_TIMEOUT_MS,
+} from "./journal.js";
 
 const WINDOW_MS = HEALTH_RANGE_SECONDS["7d"] * 1000;
 const MINUTE_MS = 60_000;
@@ -57,15 +62,17 @@ export class LogCounter {
 	) {}
 
 	/** Count what is not yet counted (unless a read is already running), then bucket for `range`. */
-	async counts(range: HealthRange): Promise<LogCounts> {
+	async counts(range: HealthRange, signal?: AbortSignal): Promise<LogCounts> {
 		if (!this.reading) {
 			this.reading = true;
 			try {
-				await this.catchUp();
-				await this.findOldest();
+				await this.catchUp(signal);
+				await this.findOldest(signal);
 			} catch (error) {
-				// Busy: answer from memory; the next request reads on.
-				if (!(error instanceof LogsBusyError)) throw error;
+				// Busy or cancelled: answer from memory; the next request reads on.
+				if (!(error instanceof LogsBusyError || error instanceof LogsCancelledError)) {
+					throw error;
+				}
 			} finally {
 				this.reading = false;
 			}
@@ -73,7 +80,7 @@ export class LogCounter {
 		return this.bucket(range);
 	}
 
-	private async catchUp(): Promise<void> {
+	private async catchUp(signal: AbortSignal | undefined): Promise<void> {
 		const now = this.now().getTime();
 		const present = Math.floor(now / 1000) * 1000;
 		const windowStart = now - WINDOW_MS;
@@ -87,13 +94,19 @@ export class LogCounter {
 			if (slice > 0 && this.clock() - started >= REQUEST_BUDGET_MS) break;
 			if (this.newestCounted < present) {
 				const to = Math.min(this.newestCounted + this.sliceMs, present);
-				this.newestCounted = await this.countSlice(this.newestCounted, to, "forward");
+				this.newestCounted = await this.countSlice(
+					this.newestCounted,
+					to,
+					"forward",
+					signal,
+				);
 			} else if (this.oldestCounted > windowStart) {
 				const from = Math.max(this.oldestCounted - this.sliceMs, windowStart);
 				this.oldestCounted = await this.countSlice(
 					from,
 					this.oldestCounted,
 					"backward",
+					signal,
 				);
 			} else break;
 		}
@@ -113,9 +126,15 @@ export class LogCounter {
 		from: number,
 		to: number,
 		direction: Direction,
+		signal: AbortSignal | undefined,
 	): Promise<number> {
 		const forward = direction === "forward";
-		const { finished, seen, lastAt } = await this.readSlice(from, to, direction);
+		const { finished, seen, lastAt } = await this.readSlice(
+			from,
+			to,
+			direction,
+			signal,
+		);
 		if (finished) {
 			for (const hit of seen) this.add(hit.at, hit.level);
 			return forward ? to : from;
@@ -139,6 +158,7 @@ export class LogCounter {
 		from: number,
 		to: number,
 		direction: Direction,
+		signal: AbortSignal | undefined,
 	): Promise<{ finished: boolean; seen: LevelHit[]; lastAt: number | undefined }> {
 		const seen: LevelHit[] = [];
 		let lastAt: number | undefined;
@@ -158,6 +178,7 @@ export class LogCounter {
 				if (level === "error" || level === "warn") seen.push({ at, level });
 				return "continue";
 			},
+			signal,
 		);
 		return { finished: result.reason === "end", seen, lastAt };
 	}
@@ -185,16 +206,20 @@ export class LogCounter {
 	}
 
 	/** The oldest entry the journal still holds for the three units, looked up at most hourly. */
-	private async findOldest(): Promise<void> {
+	private async findOldest(signal: AbortSignal | undefined): Promise<void> {
 		const now = this.clock();
 		if (this.oldestCheckedAt !== null && now - this.oldestCheckedAt < OLDEST_CHECK_MS) {
 			return;
 		}
 		let oldest: Date | null = null;
-		await this.reader.read({ reverse: false }, (entry) => {
-			oldest = entry.at;
-			return "stop";
-		});
+		await this.reader.read(
+			{ reverse: false },
+			(entry) => {
+				oldest = entry.at;
+				return "stop";
+			},
+			signal,
+		);
 		this.oldestAt = oldest;
 		this.oldestCheckedAt = now;
 	}

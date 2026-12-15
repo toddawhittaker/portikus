@@ -200,3 +200,12 @@ test("when every journalctl slot is taken it answers from memory", async () => {
 	expect(calls).toHaveLength(0);
 	expect(counts).toMatchObject({ bucketSeconds: 3600, buckets: [], complete: false });
 });
+
+test("a cancelled request stops counting and answers from memory", async () => {
+	const cancel = new AbortController();
+	const { counter, calls } = counterWith(() => cancel.abort());
+	const counts = await counter.counts("7d", cancel.signal);
+	expect(calls).toHaveLength(1);
+	expect(calls[0]?.child.killed).toBe("SIGKILL");
+	expect(counts).toMatchObject({ buckets: [], complete: false });
+});

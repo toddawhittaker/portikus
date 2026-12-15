@@ -6954,7 +6954,9 @@ request text never reaches an argument, and the text, user and workspace
 filters run in the API after parsing. Only the API process has the
 `systemd-journal` group, through its systemd unit. One request reads at
 most 20,000 entries or 5 seconds and says when it stopped short; at most
-two reads run at once, and a third gets 429 `RATE_LIMITED`; a missing or
+two reads run at once, and a third gets 429 `RATE_LIMITED`; a read whose
+request the browser cancels (a reload or a new filter) is stopped at once and
+frees its place; a missing or
 refused `journalctl` gives 503 `LOGS_UNAVAILABLE`. Lines that are not
 Portikus JSON (systemd's own lines, raw stack traces) are skipped and
 counted. The one exception is the host firewall's workspace outbound-limit

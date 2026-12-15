@@ -17,6 +17,14 @@ export const SCAN_TIMEOUT_MS = 5_000;
 /** journalctl processes running at once across the API. */
 export const MAX_CONCURRENT_READS = 2;
 
+/** The request went away (the browser reloaded or moved on), so the read was stopped. */
+export class LogsCancelledError extends Error {
+	constructor() {
+		super("log read cancelled");
+		this.name = "LogsCancelledError";
+	}
+}
+
 /** journalctl is missing, failed, or may not read the journal. */
 export class LogsUnavailableError extends Error {
 	constructor(reason: string) {
@@ -221,16 +229,22 @@ export class JournalReader {
 		this.maxConcurrent = options.maxConcurrent ?? MAX_CONCURRENT_READS;
 	}
 
-	/** Call `onEntry` for each entry until it answers "stop", the journal ends, or a cap is hit. */
+	/**
+	 * Call `onEntry` for each entry until it answers "stop", the journal ends,
+	 * or a cap is hit. Aborting `signal` kills journalctl and frees the slot
+	 * at once, so a cancelled request does not hold a slot for the time cap.
+	 */
 	async read(
 		request: ReadRequest,
 		onEntry: (entry: JournalEntry) => "continue" | "stop",
+		signal?: AbortSignal,
 	): Promise<ReadResult> {
+		if (signal?.aborted) throw new LogsCancelledError();
 		if (this.running >= this.maxConcurrent) throw new LogsBusyError();
 		const args = journalArgs(request);
 		this.running++;
 		try {
-			return await this.run(args, onEntry);
+			return await this.run(args, onEntry, signal);
 		} finally {
 			this.running--;
 		}
@@ -239,6 +253,7 @@ export class JournalReader {
 	private run(
 		args: string[],
 		onEntry: (entry: JournalEntry) => "continue" | "stop",
+		signal: AbortSignal | undefined,
 	): Promise<ReadResult> {
 		return new Promise((resolve, reject) => {
 			let child: JournalChild;
@@ -256,10 +271,21 @@ export class JournalReader {
 			let failed = false;
 
 			let settled = false;
+			const finish = () => {
+				clearTimeout(timer);
+				signal?.removeEventListener("abort", cancel);
+			};
 			const settle = (result: ReadResult) => {
 				if (settled) return;
 				settled = true;
+				finish();
 				resolve(result);
+			};
+			const fail = (error: Error) => {
+				if (settled) return;
+				settled = true;
+				finish();
+				reject(error);
 			};
 			const stop = (reason: "stopped" | "limit") => {
 				if (stopReason) return;
@@ -272,6 +298,13 @@ export class JournalReader {
 				stop("limit");
 				settle({ lastCursor, reason: stopReason ?? "limit" });
 			}, this.timeoutMs);
+			// Like the time cap, a cancel settles without waiting for the close.
+			const cancel = () => {
+				stop("stopped");
+				fail(new LogsCancelledError());
+			};
+			signal?.addEventListener("abort", cancel, { once: true });
+			if (signal?.aborted) cancel();
 
 			const handleLine = (text: string) => {
 				if (stopReason || text === "") return;
@@ -299,13 +332,10 @@ export class JournalReader {
 			});
 			child.on("error", (error) => {
 				failed = true;
-				clearTimeout(timer);
-				if (settled) return;
-				settled = true;
-				reject(new LogsUnavailableError(`journalctl failed: ${error.message}`));
+				fail(new LogsUnavailableError(`journalctl failed: ${error.message}`));
 			});
 			child.on("close", (code) => {
-				clearTimeout(timer);
+				finish();
 				if (failed || settled) return;
 				if (stopReason) {
 					settle({ lastCursor, reason: stopReason });
@@ -314,8 +344,7 @@ export class JournalReader {
 				// A truncated last line (no newline) is dropped as unreadable.
 				const failure = exitFailure(code, stderr);
 				if (failure) {
-					settled = true;
-					reject(failure);
+					fail(failure);
 					return;
 				}
 				settle({ lastCursor, reason: "end" });

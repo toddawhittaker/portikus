@@ -1,11 +1,20 @@
 import { expect, test } from "@playwright/test";
-import { createStudent, loginAs, openLogsUntil, WEB_ORIGIN } from "./helpers";
+import {
+	createStudent,
+	LOGS_OPEN_TIMEOUT_MS,
+	loginAs,
+	openLogsUntil,
+	WEB_ORIGIN,
+} from "./helpers";
 
 /**
  * The Logs table at the narrowest admin width (SPEC.md section 24.11): a
  * long route must not squeeze the Message column to one word a
  * line, and no column may be cut off.
  */
+// Opening the Logs tab may wait its turn for a journal read.
+test.describe.configure({ timeout: LOGS_OPEN_TIMEOUT_MS + 30_000 });
+
 test.use({ viewport: { width: 1024, height: 800 } });
 
 test("at 1024 px the message keeps a readable width and every column fits", async ({

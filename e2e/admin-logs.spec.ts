@@ -2,6 +2,7 @@ import { appendFileSync } from "node:fs";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import {
 	createStudent,
+	LOGS_OPEN_TIMEOUT_MS,
 	loginAs,
 	openLogsUntil,
 	openToggletip,
@@ -19,7 +20,7 @@ import { E2E_JOURNAL_FILE } from "./journal-file";
  */
 // A read can wait seconds for one of the API's two journal slots, which every
 // Logs spec in the run shares (docs/adr/0036), and a test reads several times.
-test.describe.configure({ mode: "serial", timeout: 60_000 });
+test.describe.configure({ mode: "serial", timeout: LOGS_OPEN_TIMEOUT_MS + 30_000 });
 
 /** The API's per-user limit on recorded notifications (apps/api/src/routes/notifications.ts). */
 const NOTIFICATION_RECORDS_PER_MINUTE = 30;

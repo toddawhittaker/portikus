@@ -82,11 +82,15 @@ export async function openDetail(
 	return panel;
 }
 
+/** How long `openLogsUntil` keeps trying; a test that calls it needs more than this. */
+export const LOGS_OPEN_TIMEOUT_MS = 60_000;
+
 /**
  * Open a Logs tab address until `ready` passes, reloading only once the
  * page's own read has finished. The API runs two journal reads at a time and
- * answers the rest "busy" (docs/adr/0036), and a reload does not stop the read
- * the page had asked for, so reloading sooner keeps the slots full.
+ * answers the rest "busy" (docs/adr/0036), so when many tests open the Logs
+ * tab at once they take turns: under heavy load a read takes up to its 5 s
+ * cap, and forty reads on two slots need about a minute.
  */
 export async function openLogsUntil(
 	page: Page,
@@ -101,5 +105,5 @@ export async function openLogsUntil(
 		await page.goto(url);
 		await expect(settled.first()).toBeVisible({ timeout: 15_000 });
 		await ready();
-	}).toPass({ timeout: 20_000 });
+	}).toPass({ timeout: LOGS_OPEN_TIMEOUT_MS });
 }
