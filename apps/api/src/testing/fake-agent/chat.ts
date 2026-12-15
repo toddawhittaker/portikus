@@ -238,7 +238,15 @@ export function registerChatRoutes(
 
 	app.get(
 		"/terminals/:id/chat",
-		{ websocket: true },
+		{
+			websocket: true,
+			// The workspace agent holds an attach until the chat's host listens.
+			preValidation: async (request) => {
+				const id = (request.params as { id: string }).id;
+				const wait = (state.chats.get(id)?.listensAt ?? 0) - Date.now();
+				if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+			},
+		},
 		(socket: WebSocket, request: FastifyRequest) => {
 			const id = (request.params as { id: string }).id;
 			if (!terminals.has(id)) {
@@ -283,7 +291,7 @@ export function registerChatRoutes(
 			previousInstitutionalEnv?: Record<string, string>;
 		};
 		const to = body.agent;
-		const { droppedTurns, delayMs, refuse } = chat.swap;
+		const { droppedTurns, delayMs, refuse, listenDelayMs } = chat.swap;
 		if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
 		if (typeof refuse === "string") {
 			return reply.status(409).send({ error: { code: refuse, message: "refused" } });
@@ -316,6 +324,7 @@ export function registerChatRoutes(
 				: {}),
 		});
 		side.clear(id);
+		chat.listensAt = Date.now() + listenDelayMs;
 		for (const peer of chat.sockets) peer.close(1000, "chat closed");
 		return reply.status(204).send();
 	});

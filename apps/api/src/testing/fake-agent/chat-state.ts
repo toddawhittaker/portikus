@@ -75,8 +75,18 @@ export interface FakeChat {
 	growth: FakeGrowth;
 	sockets: Set<WebSocket>;
 	/** How the next agent swap goes, as a test set it. */
-	/** `refuse` true answers CHAT_BUSY; a string answers with that code. */
-	swap: { droppedTurns: number; delayMs: number; refuse: boolean | string };
+	/**
+	 * `refuse` true answers CHAT_BUSY; a string answers with that code.
+	 * `listenDelayMs` is how long the new host takes to listen after the swap.
+	 */
+	swap: {
+		droppedTurns: number;
+		delayMs: number;
+		refuse: boolean | string;
+		listenDelayMs: number;
+	};
+	/** When the chat's host listens; an attach before then is held, as the agent holds it. */
+	listensAt: number;
 	/**
 	 * When set, the next settings change fails with this message at its
 	 * effort step, as a test set it: the model and mode are taken, the
@@ -152,7 +162,8 @@ export function fakeChatState(s: FakeAgentState) {
 				context: null,
 				growth: noGrowth(),
 				sockets: new Set(),
-				swap: { droppedTurns: 0, delayMs: 0, refuse: false },
+				swap: { droppedTurns: 0, delayMs: 0, refuse: false, listenDelayMs: 0 },
+				listensAt: 0,
 				settingsFailure: null,
 				review: null,
 			};

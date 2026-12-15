@@ -122,6 +122,8 @@ export interface RelayOptions {
 	log: FastifyBaseLogger;
 	/** The largest frame accepted from the agent, which is student-controlled (SPEC.md §24.1). */
 	maxAgentFrameBytes: number;
+	/** How long the agent may take to answer the upgrade; 5 s when not given. */
+	handshakeTimeoutMs?: number;
 	/** Bytes a browser may queue before the agent socket is open (SPEC.md §24.1). */
 	maxQueuedBytes: number;
 	/** The reason the browser hears when it queues too much. */
@@ -177,7 +179,7 @@ export function startRelay(options: RelayOptions): Relay & { done: Promise<void>
 
 	const upstream = new WebSocketClient(options.url, {
 		headers: { authorization: options.authHeader },
-		handshakeTimeout: AGENT_HANDSHAKE_TIMEOUT_MS,
+		handshakeTimeout: options.handshakeTimeoutMs ?? AGENT_HANDSHAKE_TIMEOUT_MS,
 		maxPayload: options.maxAgentFrameBytes,
 	});
 

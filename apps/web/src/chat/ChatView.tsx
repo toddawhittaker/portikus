@@ -12,7 +12,6 @@ import {
 	CODING_AGENT_LABEL,
 	type CodingAgent,
 	MAX_CHAT_SIDE_TEXT_CHARS,
-	Terminal,
 } from "@portikus/contracts";
 import { IconButton, PaneHandle, Skeleton } from "@portikus/ui";
 import {
@@ -30,7 +29,6 @@ import { Group, Panel } from "react-resizable-panels";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { agentTabName, CODING_AGENT_NAME } from "../agents/codingAgentName.js";
-import { sendJson } from "../api/request.js";
 import { useGitStatus } from "../files/useGitStatus.js";
 import { LayoutStoreContext } from "../layout/store.js";
 import { layoutTerminalIds, tabOfPane } from "../layout/tree.js";
@@ -40,10 +38,8 @@ import { isLeaveShortcut } from "../terminal/leaveShortcut.js";
 import { useTerminals } from "../terminal/useTerminals.js";
 import { speakingId, stop as stopReading } from "../voice/speak.js";
 import { Composer, type ComposerHandle } from "./Composer.js";
-import { AgentSwitchReported } from "./ComposerPickers.js";
 import { ChatAgentContext } from "./chatAgent.js";
-import { type ChatState, isEmptyChat, sideBusy } from "./chatStore.js";
-import { dropComposerDraft } from "./composerDraft.js";
+import { type ChatState, type ChatStore, isEmptyChat, sideBusy } from "./chatStore.js";
 import { ChatFilesProvider, useChatFiles } from "./FileLinks.js";
 import { askNotePrompt } from "./freshStart.js";
 import { type FreshStartActions, FreshStartContext } from "./HandoffDivider.js";
@@ -76,6 +72,7 @@ import {
 	useSubagentRequest,
 } from "./subagentView.js";
 import { requestedTitle } from "./toolView.js";
+import { useAgentSwitch } from "./useAgentSwitch.js";
 import { useChatSession } from "./useChatSession.js";
 import { useFollowEnd } from "./useFollowEnd.js";
 import { waitingText } from "./waiting.js";
@@ -257,7 +254,7 @@ function CardDock({
 	takeReviewFocus,
 	onFocus,
 }: {
-	store: ReturnType<typeof useChatSession>;
+	store: ChatStore;
 	state: ViewState;
 	takeFocus: () => boolean;
 	takeReviewFocus: () => boolean;
@@ -311,9 +308,7 @@ function CardDock({
  * What a fresh start's divider can do: open its note in the work area's
  * editor, and send a failed first message again (SPEC.md §10.8).
  */
-function useFreshStartActions(
-	store: ReturnType<typeof useChatSession>,
-): FreshStartActions {
+function useFreshStartActions(store: ChatStore): FreshStartActions {
 	const layout = useContext(LayoutStoreContext);
 	return useMemo(
 		() => ({
@@ -325,56 +320,6 @@ function useFreshStartActions(
 		}),
 		[layout, store],
 	);
-}
-
-/**
- * Swap the other agent into this chat (SPEC.md §10.8). An empty chat is
- * replaced by a new chat of the other agent, through the same create and
- * close a New chat uses: with nothing said yet, nothing is lost. A chat with
- * history keeps its tab: the API swaps its agent in place, handing over the
- * conversation, and the chat reconnects to the new agent. Null outside a
- * work area.
- */
-function useAgentSwitch(
-	workspaceId: string,
-	projectId: string,
-	terminalId: string,
-	empty: boolean,
-): ((agent: CodingAgent) => Promise<void>) | null {
-	const layout = useContext(LayoutStoreContext);
-	// The work area polls the list; this only creates, changes and closes.
-	const terminals = useTerminals(workspaceId, projectId, false);
-	// Read through a ref so the swap keeps its identity, and the composer is not drawn again, as the list changes.
-	const terminalsNow = useRef(terminals);
-	terminalsNow.current = terminals;
-	return useMemo(() => {
-		if (layout === null) return null;
-		if (!empty) {
-			return async (agent: CodingAgent) => {
-				await sendJson(
-					Terminal,
-					`/workspaces/${workspaceId}/terminals/${terminalId}`,
-					{ agent },
-					"PATCH",
-				);
-				// The left pane and a reload follow the tab's new agent.
-				terminalsNow.current.refetch();
-			};
-		}
-		return async (agent: CodingAgent) => {
-			// A failed create is the hook's toast; this chat stays, and says no more.
-			const created = await terminalsNow.current
-				.create({ kind: "chat", agent })
-				.catch(() => Promise.reject(new AgentSwitchReported()));
-			layout.getState().replaceLeaf(terminalId, created.id);
-			layout.getState().setFocused(created.id);
-			void terminalsNow.current
-				.close(terminalId)
-				.then(() => dropComposerDraft(workspaceId, terminalId))
-				.catch(() => {});
-			terminalsNow.current.refetch();
-		};
-	}, [layout, empty, workspaceId, terminalId]);
 }
 
 /**
@@ -422,7 +367,7 @@ function ChatViewBody({
 	focused,
 	onLeave,
 }: ChatViewProps) {
-	const store = useChatSession(workspaceId, projectId, terminalId);
+	const { store, restart } = useChatSession(workspaceId, projectId, terminalId);
 	const state = useStore(store, useShallow(selectView));
 	const { on: readingAloud, set: setReadAloud } = useReadAloud(workspaceId, projectId);
 	// One object while the setting holds, so the composer is not drawn again for it.
@@ -434,7 +379,13 @@ function ChatViewBody({
 	const files = useChatFiles(workspaceId, projectId, opener?.slug);
 	const freshStart = useFreshStartActions(store);
 	const empty = useStore(store, isEmptyChat);
-	const switchAgent = useAgentSwitch(workspaceId, projectId, terminalId, empty);
+	const switchAgent = useAgentSwitch(
+		workspaceId,
+		projectId,
+		terminalId,
+		empty,
+		restart,
+	);
 	const openAgentTerminal = useAgentTerminal(workspaceId, projectId);
 	const program = CODING_AGENT_NAME[agentOf(state)];
 	useReadNewReplies(store, readAloud.on, visible);
