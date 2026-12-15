@@ -36,6 +36,10 @@ import {
 import { FAKE_AGENT_URL } from "./ports";
 import { previewGateway } from "./preview-gateway";
 
+// Each test signs in two browsers and runs eight axe passes in openSession
+// alone: every step is quick, but together they pass 30 s on a loaded machine.
+test.describe.configure({ timeout: 60_000 });
+
 /** The suffix of every preview host the end-to-end API names. */
 const PREVIEW_SUFFIX = ".preview.localhost";
 
@@ -180,9 +184,6 @@ test("the instructor watches, cannot type until allowed, then types, and End clo
 	context,
 	browser,
 }) => {
-	// Two signed-in browsers, three echo round trips and eight axe passes:
-	// each step is quick, but together they pass 30 s on a loaded machine.
-	test.setTimeout(60_000);
 	const setup = await setUp(page, context, browser);
 	try {
 		const instructor = setup.instructor;
