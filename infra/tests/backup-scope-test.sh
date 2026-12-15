@@ -491,6 +491,8 @@ expect "restore marks every workspace stopped right after pg_restore" \
   "[[ \"\$restore_sql\" == *\"UPDATE workspaces SET state = 'stopped', desired_state = 'stopped';\"* ]]"
 expect "restore ends every session and preview session in the same transaction" \
   "[[ \"\$restore_sql\" == 'sql BEGIN; '*'DELETE FROM preview_sessions; DELETE FROM sessions; COMMIT;' ]]"
+expect "restore clears the applied egress policy, so the worker applies the saved one on this server" \
+  "[[ \"\$restore_sql\" == *\"UPDATE settings SET egress_applied_version = NULL, egress_applied_at = NULL, egress_apply_error = NULL;\"* ]]"
 expect "restore loads Dex's accounts with Dex stopped, then starts it" \
   "grep -A2 'systemctl stop portikus-dex' '$log' | grep -q 'pg_restore' && grep -q 'systemctl start portikus-dex' '$log'"
 # The protobuf IDTokenSubject{user_id: "local-admin", conn_id: "local"}, as
@@ -990,25 +992,6 @@ expect "and it restores, with its files still sampled and the HEAD in no command
 d=$(doctored m6)
 printf '%s\n' '{"git": "../x", "ref": null, "head": null}' | with_index "$d"
 refuse_set "restore still refuses a Git path that climbs out of the volume" "$d"
-
-echo "--- restore_uses_only_verified_bytes ---"
-# Once the set is checked, another account that can write it swaps in a
-# dump and a home of its own, encrypted to the public recipient.
-d=$(doctored swap)
-mkdir "${work}/swap-in"
-age -R "${work}/recipients.txt" -o "${work}/swap-in/db.dump.age" <<<"PGDMP swapped dump"
-printf 'swapped home' | gzip | age -R "${work}/recipients.txt" -o "${work}/swap-in/${HOME_VOL}.age"
-: >"$log"
-FAKE_SWAP_SET="$d" FAKE_SWAP_FROM="${work}/swap-in" \
-  run_restore --target-name portikus-rehearsal 10.101.0.210 "$d" >"${work}/restore.out" 2>&1
-# shellcheck disable=SC2034  # read inside expect's eval
-verified=$(for f in db.dump dex.dump "$HOME_VOL" "$REC_VOL"; do age -d -i "${work}/key.txt" "${newest}/${f}.age" | sha256sum | cut -d' ' -f1; done)
-expect "restore_uses_only_verified_bytes: the set changed after its checks" \
-  "[ -e '${d}.swapped' ] && cmp -s '${work}/swap-in/db.dump.age' '${d}/db.dump.age'"
-expect "restore_uses_only_verified_bytes: PostgreSQL and Incus get only the bytes that were verified" \
-  "[ \$(grep -c '^consumed ' '$log') = 4 ] && ! grep '^consumed ' '$log' | awk '{ print \$NF }' | grep -qvxF \"\$verified\""
-expect "restore_uses_only_verified_bytes: the restore's private copy is gone afterwards" \
-  "! find '$(dirname "$d")' -maxdepth 1 -name '.restore.*' | grep -q ."
 
 echo "--- restore_uses_only_verified_bytes ---"
 # Once the set is checked, another account that can write it swaps in a

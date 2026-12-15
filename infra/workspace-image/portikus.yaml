@@ -2243,15 +2243,18 @@ actions:
     mkdir -p /etc/apt/keyrings
 
     # verify_key URL EXPECTED_FINGERPRINT OUTPUT_FILE [dearmor]
-    # Downloads a GPG key, checks its primary-key fingerprint, and writes
-    # the result (dearmored if the fourth arg is "dearmor"). Exits 1 on
-    # mismatch so the image build fails immediately.
+    # Downloads a GPG key file, checks that it holds exactly one primary key
+    # and that its fingerprint is the expected one, and writes the result
+    # (dearmored if the fourth arg is "dearmor"). Exits 1 on mismatch so the
+    # image build fails immediately.
     verify_key() {
       _url="$1"; _expected="$2"; _out="$3"; _dearmor="${4:-}"
       _tmp="$(mktemp)"
       curl -fsSL "$_url" -o "$_tmp"
-      _actual="$(gpg --import-options show-only --import --with-colons "$_tmp" 2>/dev/null \
-        | awk -F: '/^fpr:/{print $10; exit}')"
+      _listing="$(gpg --import-options show-only --import --with-colons "$_tmp" 2>/dev/null || true)"
+      # The fingerprint after each primary-key (pub) record; subkeys are
+      # allowed, but a second primary key would be trusted by apt too.
+      _actual="$(printf '%s\n' "$_listing" | awk -F: '/^pub:/{want=1; next} /^fpr:/{if (want) {print $10; want=0}}')"
       if [ "$_actual" != "$_expected" ]; then
         echo "FATAL: key fingerprint mismatch for $_url"
         echo "  expected: $_expected"
