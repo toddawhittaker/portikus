@@ -5,8 +5,8 @@ import {
 	addAuthenticatorApp,
 	DEX_ACCOUNT_ISSUER,
 	expectNoViolations,
+	holdSharedState,
 	lapseStepUp,
-	lockSharedState,
 	openAdmin,
 	openDetail,
 	proveStepUp,
@@ -307,8 +307,7 @@ test.describe("alert destinations", () => {
 	// Every worker shares the one fake store, so this block holds it alone.
 	let release: (() => Promise<void>) | undefined;
 	test.beforeAll(async () => {
-		test.setTimeout(600_000);
-		release = await lockSharedState("e2e-notify-store");
+		release = await holdSharedState("e2e-notify-store");
 	});
 	test.afterAll(async () => {
 		await release?.();

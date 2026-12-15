@@ -1,5 +1,6 @@
 import * as crypto from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
+import { workspaceInstanceName } from "../packages/contracts/dist/workspace-names.js";
 import {
 	createStudent,
 	DEX_ACCOUNT_ISSUER,
@@ -9,6 +10,7 @@ import {
 	openToggletip,
 	query,
 	routeApi,
+	scrollAdminToTop,
 	settledAxe,
 	studentIn,
 	toast,
@@ -570,9 +572,7 @@ for (const scheme of ["light", "dark"] as const) {
 		await expect(panel.getByTestId("detail-state")).toHaveText("Rebuilding…");
 		// Opening the panel scrolls the page, and a row left under the sticky header
 		// reads as a neighbour of its sort button; the scan is of the layout, not of where it stopped.
-		await page.locator("main").evaluate((main) => {
-			main.scrollTop = 0;
-		});
+		await scrollAdminToTop(page);
 		const results = await (await settledAxe(page)).withTags(WCAG_TAGS).analyze();
 		expect(results.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
 	});
@@ -715,7 +715,7 @@ test.describe("the Users table layout", () => {
 					workspace,
 					id,
 					`ws-${workspace.slice(0, 8)}`,
-					`ws-${workspace.replace(/-/g, "").slice(0, 24)}`,
+					workspaceInstanceName(workspace),
 				],
 			);
 		}

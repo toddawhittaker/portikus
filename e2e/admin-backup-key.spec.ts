@@ -12,8 +12,8 @@ import {
 	createLocalPasswordAdmin,
 	expectNoViolations,
 	gotoAdmin,
+	holdSharedState,
 	lapseStepUp,
-	lockSharedState,
 	loginAs,
 	proveStepUp,
 	query,
@@ -36,9 +36,7 @@ test.describe.configure({ mode: "serial" });
 let release: (() => Promise<void>) | undefined;
 
 test.beforeAll(async () => {
-	// Another holder may run a whole file first, one-time-code waits and all.
-	test.setTimeout(300_000);
-	release = await lockSharedState(BACKUP_CHANNEL_LOCK);
+	release = await holdSharedState(BACKUP_CHANNEL_LOCK);
 });
 
 test.afterAll(async () => {

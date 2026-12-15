@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { AI_NOTICE_VERSION } from "../packages/contracts/dist/ai.js";
-import { lockSharedState, query, WEB_ORIGIN } from "./helpers";
+import { holdSharedState, query, WEB_ORIGIN } from "./helpers";
 import { FAKE_MODEL_PORT } from "./ports";
 
 /**
@@ -12,7 +12,7 @@ import { FAKE_MODEL_PORT } from "./ports";
 const MODEL = `http://127.0.0.1:${FAKE_MODEL_PORT}`;
 
 /** Held alone: these specs turn the site's one AI settings row on and off. */
-const AI_SETTINGS_LOCK = "e2e-ai-settings";
+export const AI_SETTINGS_LOCK = "e2e-ai-settings";
 
 const ROW_COLUMNS =
 	"enabled, provider_kind, base_url, model, key_sealed, key_hint, monthly_token_cap, conversation_token_budget, notice_version, notice_accepted_by, notice_accepted_at";
@@ -33,7 +33,7 @@ export async function script(match: string, steps: unknown[]): Promise<void> {
  * puts the row back as the other holder of the lock left it, then releases.
  */
 export async function holdAiSettings(): Promise<() => Promise<void>> {
-	const release = await lockSharedState(AI_SETTINGS_LOCK);
+	const release = await holdSharedState(AI_SETTINGS_LOCK);
 	const [saved] = await query(`select ${ROW_COLUMNS} from ai_settings where id = 1`);
 	return async () => {
 		if (saved) {

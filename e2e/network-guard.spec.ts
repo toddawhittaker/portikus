@@ -3,7 +3,7 @@ import {
 	createStudent,
 	expectNoViolations,
 	expectReflowAt320,
-	lockSharedState,
+	holdSharedState,
 	openAdmin,
 	openDetail,
 	query,
@@ -407,9 +407,7 @@ test.describe("the Network guard section of Settings", () => {
 	let release: (() => Promise<void>) | undefined;
 
 	test.beforeAll(async () => {
-		// The wait for other workers' repeats counts against this hook.
-		test.setTimeout(600_000);
-		release = await lockSharedState(SETTINGS_ROW_LOCK);
+		release = await holdSharedState(SETTINGS_ROW_LOCK);
 		before = await saved();
 	});
 

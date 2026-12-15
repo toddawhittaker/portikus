@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { EGRESS_PRESETS } from "../packages/contracts/dist/egress.js";
 import {
 	expectNoViolations,
-	lockSharedState,
+	holdSharedState,
 	loginAs,
 	openToggletip,
 	query,
@@ -47,9 +47,7 @@ async function markApplied(): Promise<void> {
 let release: (() => Promise<void>) | undefined;
 
 test.beforeAll(async () => {
-	// The wait for other workers' repeats counts against this hook.
-	test.setTimeout(600_000);
-	release = await lockSharedState(SETTINGS_ROW_LOCK);
+	release = await holdSharedState(SETTINGS_ROW_LOCK);
 });
 
 test.afterAll(async () => {
@@ -386,6 +384,14 @@ test("a second Enter while a dialog saves sends nothing more, in both dialogs", 
 	expect(Number(count)).toBe(2);
 });
 
+/**
+ * The ports form's own error. A failed host job elsewhere in the run shows
+ * every administrator an alert toast, so a page-wide alert can be another's.
+ */
+function portsAlert(page: Page) {
+	return page.getByRole("region", { name: "Ports", exact: true }).getByRole("alert");
+}
+
 test("ports are checked and saved", async ({ page }) => {
 	await reset("allow-list");
 	await open(page);
@@ -393,10 +399,10 @@ test("ports are checked and saved", async ({ page }) => {
 	await expect(field).toHaveValue("22, 80, 443");
 	await field.fill("443, 99999");
 	await page.getByTestId("egress-ports-save").click();
-	await expect(page.getByRole("alert")).toContainText("99999 is not a port");
+	await expect(portsAlert(page)).toContainText("99999 is not a port");
 	await field.fill("443, 443");
 	await field.press("Enter");
-	await expect(page.getByRole("alert")).toContainText("Port 443 is listed twice.");
+	await expect(portsAlert(page)).toContainText("Port 443 is listed twice.");
 	await field.fill("8443 443 22");
 	await field.press("Enter");
 	await expect(field).toHaveValue("22, 443, 8443");
@@ -462,9 +468,9 @@ for (const colorScheme of ["light", "dark"] as const) {
 		await page.getByTestId("egress-ports").fill("22, 443");
 		await changeElsewhere(page);
 		await page.getByTestId("egress-ports-save").click();
-		await expect(page.getByRole("alert")).toHaveText(REFUSED);
+		await expect(portsAlert(page)).toHaveText(REFUSED);
 		await page.getByTestId("egress-ports-save").click();
-		await expect(page.getByRole("alert")).toHaveCount(0);
+		await expect(portsAlert(page)).toHaveCount(0);
 		await expect(page.getByTestId("egress-ports")).toHaveValue("22, 443");
 
 		await markApplied();

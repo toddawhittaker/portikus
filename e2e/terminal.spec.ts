@@ -817,8 +817,16 @@ async function framesSentToAgent(terminalId: string): Promise<string[]> {
 /** The escape a terminal sends for the down and up arrow keys. */
 const ARROW_KEY = /\\u001b\[[AB]|\\u001bO[AB]/;
 
-/** Say a full-screen program has taken the terminal, or given it back. */
+/**
+ * Say a full-screen program has taken the terminal, or given it back, and
+ * wait for the page to know it. The fake agent answers once it has sent the
+ * screen frame, which may still be on its way to the page, so a wheel turned
+ * at once can land in the old mode. The page applies frames in the order the
+ * agent sent them, so a line printed after the screen frame is drawn only
+ * once the page has the new mode.
+ */
 async function setAlternateScreen(
+	page: Page,
 	terminalId: string,
 	alternate: boolean,
 ): Promise<void> {
@@ -831,6 +839,9 @@ async function setAlternateScreen(
 		},
 	);
 	if (!response.ok) throw new Error(`could not set the screen: ${response.status}`);
+	const marker = alternate ? "PROGRAM-STARTED" : "PROGRAM-ENDED";
+	await printLines(terminalId, [marker]);
+	await expect(rowsOf(page, terminalId)).toContainText(marker);
 }
 
 /**
@@ -849,7 +860,7 @@ test("the wheel moves a full-screen program a line at a time", async ({
 
 	await printUntilVisible(page, terminalId, manyLines(200));
 
-	await setAlternateScreen(terminalId, true);
+	await setAlternateScreen(page, terminalId, true);
 	const before = (await framesSentToAgent(terminalId)).length;
 	await wheelOverTerminal(page, -1);
 	await expect
@@ -859,7 +870,7 @@ test("the wheel moves a full-screen program a line at a time", async ({
 	await expect(rows).toContainText("SCROLL-0200");
 
 	// Giving the screen back puts the wheel on the terminal's own output.
-	await setAlternateScreen(terminalId, false);
+	await setAlternateScreen(page, terminalId, false);
 	const afterLeaving = (await framesSentToAgent(terminalId)).length;
 	await wheelOverTerminal(page, -80);
 	await expect(rows).toContainText("SCROLL-0001");

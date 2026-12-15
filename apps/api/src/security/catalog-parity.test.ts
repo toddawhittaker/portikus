@@ -3,26 +3,15 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApiKey } from "@portikus/auth";
-import {
-	type CookieJar,
-	type MockOidcProvider,
-	startMockOidcProvider,
-} from "@portikus/auth/testing";
+import type { CookieJar } from "@portikus/auth/testing";
 import type { ApiKeyScope } from "@portikus/contracts";
-import {
-	createTestDb,
-	dbDescribe,
-	dbTest,
-	hasTestDb,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbDescribe, dbTest, hasTestDb } from "@portikus/db/testing";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import WebSocket from "ws";
 import { OPERATIONS, operationByKey } from "../catalog/index.js";
 import { type RunResult, runOperation } from "../catalog/run.js";
 import { ROUTE_POLICY, splitKey } from "../route-policy.js";
-import { type FakeAgent, startFakeAgent } from "../testing/fake-agent/index.js";
 import {
 	type FakeBackupKey,
 	fakeKey,
@@ -43,7 +32,7 @@ import {
 	userIdOf,
 	type ParityWorld as World,
 } from "../testing/parity-world.js";
-import { MATRIX_MOCK_USERS, PUBLIC_URL } from "../testing/test-support.js";
+import { MATRIX_MOCK_USERS, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
  * Authorization parity for API keys (SPEC.md sections 24.1, 24.8 and 24.13).
@@ -70,37 +59,29 @@ const DOORS = new Set([
 const TIMEOUT = 60_000;
 
 let runSeeded: WithWorld<World>;
-let testDb: TestDb;
-let mock: MockOidcProvider;
-let agent: FakeAgent;
+const api = useApiWorld({ users: MATRIX_MOCK_USERS, agent: AGENT_TOKEN, reset: false });
 let keyHelper: FakeBackupKey;
 let keyDir: string;
 const PARITY_KEY = fakeKey("parity server");
 
 beforeAll(async () => {
 	if (skip) return;
-	testDb = await createTestDb();
-	mock = await startMockOidcProvider({ users: MATRIX_MOCK_USERS });
-	agent = await startFakeAgent(AGENT_TOKEN);
 	keyDir = mkdtempSync(join(tmpdir(), "catalog-parity-key-"));
 	keyHelper = await startFakeBackupKey(join(keyDir, "helper.sock"), {
 		identity: PARITY_KEY.identity,
 		handedOut: null,
 	});
 	runSeeded = await prepareMatrix(
-		testDb,
-		mock.issuer,
-		agent,
-		(app) => buildParityWorld(app, testDb.db, AGENT_TOKEN),
+		api.testDb,
+		api.mock.issuer,
+		api.agent,
+		(app) => buildParityWorld(app, api.db, AGENT_TOKEN),
 		keyHelper.socketPath,
 	);
 });
 
 afterAll(async () => {
 	if (skip) return;
-	await testDb.close();
-	await mock.close();
-	await agent.close();
 	await keyHelper.close();
 	rmSync(keyDir, { recursive: true, force: true });
 });
@@ -115,7 +96,7 @@ async function withWorld(
 
 /** A fresh key for a matrix staff member. */
 async function keyOf(subject: string, scope: ApiKeyScope): Promise<string> {
-	const made = await createApiKey(testDb.db, await userIdOf(testDb.db, subject), {
+	const made = await createApiKey(api.db, await userIdOf(api.db, subject), {
 		name: "Parity key",
 		scope,
 		periodDays: 30,
@@ -144,7 +125,7 @@ async function ask(
 		if (!operation) throw new Error(`${key} is not an operation`);
 		const result: RunResult = await runOperation(
 			app,
-			testDb.db,
+			api.db,
 			{ kind: "api_key", apiKey: holder.secret, ip: "127.0.0.1" },
 			operation.name,
 			{
@@ -448,7 +429,7 @@ dbDescribe("a destructive key is refused every route outside the catalog", () =>
 
 dbTest("a student cannot hold a key", () =>
 	withWorld(async (_app, world) => {
-		const made = await createApiKey(testDb.db, world.a.userId, {
+		const made = await createApiKey(api.db, world.a.userId, {
 			name: "Student key",
 			scope: "read",
 			periodDays: 30,

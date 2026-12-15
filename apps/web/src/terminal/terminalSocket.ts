@@ -222,6 +222,8 @@ export function openTerminalSocket(
 		stop() {
 			halt();
 			if (retry !== undefined) clearTimeout(retry);
+			// A browser delivers this close late, after a pane's next socket may have opened.
+			if (socket) socket.onclose = null;
 			socket?.close();
 		},
 	};

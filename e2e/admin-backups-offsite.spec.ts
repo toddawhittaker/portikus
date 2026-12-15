@@ -9,7 +9,7 @@ import {
 import {
 	expectNoViolations,
 	expectReflowAt320,
-	lockSharedState,
+	holdSharedState,
 	loginAs,
 	openToggletip,
 } from "./helpers";
@@ -31,9 +31,7 @@ let release: (() => Promise<void>) | undefined;
 
 // Each test holds the channel only while it runs, as other specs share it.
 test.beforeEach(async () => {
-	// Waiting for another spec to let go of the channel counts against the test.
-	test.setTimeout(600_000);
-	release = await lockSharedState(BACKUP_CHANNEL_LOCK);
+	release = await holdSharedState(BACKUP_CHANNEL_LOCK);
 	await resetBackups();
 });
 

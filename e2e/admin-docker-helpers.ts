@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
+import { workspaceInstanceName } from "../packages/contracts/dist/workspace-names.js";
 import { DEX_ACCOUNT_ISSUER, FAKE_AGENT_TOKEN, loginAs, query } from "./helpers";
 import { resetRegistryJobs } from "./registry-jobs";
 
@@ -81,7 +82,7 @@ export async function makeWorkspace(): Promise<string> {
 			id,
 			user?.id,
 			`ws-${short.slice(0, 8)}`,
-			`ws-${short.slice(0, 24)}`,
+			workspaceInstanceName(id),
 			`${FAKE_AGENT_TOKEN}:${id}`,
 		],
 	);

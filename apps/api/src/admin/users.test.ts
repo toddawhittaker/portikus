@@ -1,35 +1,19 @@
 import { createSession, hashSessionToken, loadSession } from "@portikus/auth";
-import {
-	createTestDb,
-	dbDescribe,
-	insertTestLtiUser,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbDescribe, insertTestLtiUser, insertTestUser } from "@portikus/db/testing";
 import { silentLogger } from "@portikus/observability";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 import { createPreviewLookupCache, createPreviewSession } from "../preview/store.js";
 import { afterFirstUnlockedSelect } from "../testing/after-first-select.js";
-import { testConfig } from "../testing/test-support.js";
+import { testConfig, useApiWorld } from "../testing/test-support.js";
 import { disableUser, listAdminUsers } from "./users.js";
 
 /** Disabling a linked course account (SPEC.md sections 5.2, 5.3 and 20.1). */
 
+const world = useApiWorld({ mock: false, server: false });
+
 dbDescribe("disableUser on a linked course account", () => {
-	let t: TestDb;
-
-	beforeAll(async () => {
-		t = await createTestDb();
-	});
-	afterAll(async () => {
-		await t?.close();
-	});
-	beforeEach(async () => {
-		await t.truncate();
-	});
-
 	test("ends the sessions and previews launched through it; the SSO account's own sign-in stays", async () => {
-		const db = t.db;
+		const db = world.db;
 		const admin = await insertTestUser(db, { role: "administrator" });
 		const sso = await insertTestUser(db);
 		const course = await insertTestLtiUser(db, "https://lms.example.edu");
@@ -91,20 +75,8 @@ dbDescribe("disableUser on a linked course account", () => {
 dbDescribe(
 	"disableUser decides from the locked row (SPEC.md sections 20.1, 24.13)",
 	() => {
-		let t: TestDb;
-
-		beforeAll(async () => {
-			t = await createTestDb();
-		});
-		afterAll(async () => {
-			await t?.close();
-		});
-		beforeEach(async () => {
-			await t.truncate();
-		});
-
 		test("an account enabled after the first read still ends up disabled by Remove", async () => {
-			const db = t.db;
+			const db = world.db;
 			const admin = await insertTestUser(db, { role: "administrator" });
 			const target = await insertTestUser(db);
 			await db
@@ -144,7 +116,7 @@ dbDescribe(
 		});
 
 		test("disabling an account that is already disabled keeps its first time", async () => {
-			const db = t.db;
+			const db = world.db;
 			const admin = await insertTestUser(db, { role: "administrator" });
 			const target = await insertTestUser(db);
 			const first = "2026-01-02T03:04:05.000Z";
@@ -171,21 +143,9 @@ dbDescribe(
 dbDescribe(
 	"disableUser forgets the gateway's cached preview lookups once it commits (SPEC.md section 5.3)",
 	() => {
-		let t: TestDb;
-
-		beforeAll(async () => {
-			t = await createTestDb();
-		});
-		afterAll(async () => {
-			await t?.close();
-		});
-		beforeEach(async () => {
-			await t.truncate();
-		});
-
 		/** A student with a live preview, and the gateway's cache holding it. */
 		async function cachedPreview() {
-			const db = t.db;
+			const db = world.db;
 			const admin = await insertTestUser(db, { role: "administrator" });
 			const student = await insertTestUser(db);
 			const own = await createSession(db, student, 3600, {
@@ -212,7 +172,7 @@ dbDescribe(
 
 		test("a disabled account's preview stops at once, not after the cache's two seconds", async () => {
 			const { admin, student, token, lookups } = await cachedPreview();
-			const result = await disableUser(t.db, {
+			const result = await disableUser(world.db, {
 				actorId: admin,
 				targetId: student,
 				metadata: {},
@@ -224,7 +184,7 @@ dbDescribe(
 
 		test("a refused disable leaves the cache alone", async () => {
 			const { admin, lookups } = await cachedPreview();
-			const result = await disableUser(t.db, {
+			const result = await disableUser(world.db, {
 				actorId: admin,
 				targetId: admin,
 				metadata: {},
@@ -236,7 +196,7 @@ dbDescribe(
 		test("a disable that rolls back leaves the cache alone, since nothing was revoked", async () => {
 			const { admin, student, token, lookups } = await cachedPreview();
 			await expect(
-				disableUser(t.db, {
+				disableUser(world.db, {
 					actorId: admin,
 					targetId: student,
 					metadata: {},
@@ -252,18 +212,6 @@ dbDescribe(
 );
 
 dbDescribe("listAdminUsers fills each workspace's usage (SPEC.md section 20.1)", () => {
-	let t: TestDb;
-
-	beforeAll(async () => {
-		t = await createTestDb();
-	});
-	afterAll(async () => {
-		await t?.close();
-	});
-	beforeEach(async () => {
-		await t.truncate();
-	});
-
 	/** When the test began; samples are stamped from it, so their spacing is exact. */
 	let base = Date.now();
 	beforeEach(() => {
@@ -271,8 +219,8 @@ dbDescribe("listAdminUsers fills each workspace's usage (SPEC.md section 20.1)",
 	});
 
 	async function addWorkspace(label: string, instance: string | null): Promise<string> {
-		const owner = await insertTestUser(t.db, { display_name: label });
-		const row = await t.db
+		const owner = await insertTestUser(world.db, { display_name: label });
+		const row = await world.db
 			.insertInto("workspaces")
 			.values({
 				owner_user_id: owner,
@@ -291,7 +239,7 @@ dbDescribe("listAdminUsers fills each workspace's usage (SPEC.md section 20.1)",
 		n: number,
 		extra: { boot?: number; rx?: number | null } = {},
 	): Promise<void> {
-		await t.db
+		await world.db
 			.insertInto("workspace_usage_samples")
 			.values({
 				workspace_id: workspaceId,
@@ -308,7 +256,7 @@ dbDescribe("listAdminUsers fills each workspace's usage (SPEC.md section 20.1)",
 	}
 
 	async function addHost(volumes: unknown): Promise<void> {
-		await t.db
+		await world.db
 			.insertInto("health_samples")
 			.values({
 				sample: JSON.stringify({
@@ -331,7 +279,7 @@ dbDescribe("listAdminUsers fills each workspace's usage (SPEC.md section 20.1)",
 
 	function list() {
 		return listAdminUsers({
-			db: t.db,
+			db: world.db,
 			config: testConfig("https://issuer.invalid"),
 			logger: silentLogger(),
 		});

@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { workspaceInstanceName } from "../packages/contracts/dist/workspace-names.js";
 import {
 	loginAs,
 	openAdmin,
@@ -712,7 +713,7 @@ test.describe("admin health", () => {
 		browser,
 	}) => {
 		const student = await studentIn(browser, "Imagetag");
-		const instance = `ws-${student.workspaceId.replace(/-/g, "").slice(0, 24)}`;
+		const instance = workspaceInstanceName(student.workspaceId);
 		const oldPrint = "0ld0ld0ld0ld0ld0ld0ld";
 		const newPrint = "ne0ne0ne0ne0ne0ne0ne0";
 		// The workspace row changed an hour ago; the worker's last sample came after.

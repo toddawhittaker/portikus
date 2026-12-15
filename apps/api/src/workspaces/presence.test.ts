@@ -1,12 +1,8 @@
 import { PassThrough } from "node:stream";
-import {
-	createTestDb,
-	dbTest,
-	insertTestUser,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbTest, insertTestUser } from "@portikus/db/testing";
 import { silentLogger } from "@portikus/observability";
-import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest";
+import { expect, vi } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import { openPresence, PRESENCE_INTERVAL_MS } from "./presence.js";
 import { holdPresenceWhile } from "./presence-hold.js";
 
@@ -15,26 +11,14 @@ import { holdPresenceWhile } from "./presence-hold.js";
  * idle stop does not cut it off when no page is open (SPEC.md §6.4, §11.2).
  */
 
-let testDb: TestDb;
+const world = useApiWorld({ mock: false, server: false });
 const log = silentLogger();
 
-beforeAll(async () => {
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	await testDb.close();
-});
-
-beforeEach(async () => {
-	await testDb.truncate();
-});
-
 async function makeWorkspace(): Promise<string> {
-	const row = await testDb.db
+	const row = await world.db
 		.insertInto("workspaces")
 		.values({
-			owner_user_id: await insertTestUser(testDb.db),
+			owner_user_id: await insertTestUser(world.db),
 			state: "running",
 			label: `ws-${crypto.randomUUID().slice(0, 8)}`,
 		})
@@ -44,7 +28,7 @@ async function makeWorkspace(): Promise<string> {
 }
 
 async function connections(workspaceId: string): Promise<number> {
-	const rows = await testDb.db
+	const rows = await world.db
 		.selectFrom("workspace_connections")
 		.select("id")
 		.where("workspace_id", "=", workspaceId)
@@ -63,7 +47,7 @@ async function until(check: () => Promise<boolean>): Promise<void> {
 dbTest("a stream holds presence until it ends", async () => {
 	const workspaceId = await makeWorkspace();
 	const stream = new PassThrough();
-	await holdPresenceWhile(testDb.db, workspaceId, stream, log);
+	await holdPresenceWhile(world.db, workspaceId, stream, log);
 	expect(await connections(workspaceId)).toBe(1);
 	stream.end("zip bytes");
 	stream.resume();
@@ -73,7 +57,7 @@ dbTest("a stream holds presence until it ends", async () => {
 dbTest("an aborted stream gives presence back", async () => {
 	const workspaceId = await makeWorkspace();
 	const stream = new PassThrough();
-	await holdPresenceWhile(testDb.db, workspaceId, stream, log);
+	await holdPresenceWhile(world.db, workspaceId, stream, log);
 	expect(await connections(workspaceId)).toBe(1);
 	stream.destroy(new Error("browser went away"));
 	await until(async () => (await connections(workspaceId)) === 0);
@@ -82,7 +66,7 @@ dbTest("an aborted stream gives presence back", async () => {
 dbTest("a stream that ends while presence opens leaves no row", async () => {
 	const workspaceId = await makeWorkspace();
 	const stream = new PassThrough();
-	const held = holdPresenceWhile(testDb.db, workspaceId, stream, log);
+	const held = holdPresenceWhile(world.db, workspaceId, stream, log);
 	stream.destroy();
 	await held;
 	await until(async () => (await connections(workspaceId)) === 0);
@@ -92,7 +76,7 @@ const HOUR = 60 * 60_000;
 
 /** Make a workspace look idle for two hours with "Still working?" showing. */
 async function makeIdle(workspaceId: string): Promise<void> {
-	await testDb.db
+	await world.db
 		.updateTable("workspaces")
 		.set({
 			last_activity_at: new Date(Date.now() - 2 * HOUR).toISOString(),
@@ -103,7 +87,7 @@ async function makeIdle(workspaceId: string): Promise<void> {
 }
 
 async function idleState(workspaceId: string) {
-	return testDb.db
+	return world.db
 		.selectFrom("workspaces")
 		.select(["last_activity_at", "idle_stop_at"])
 		.where("id", "=", workspaceId)
@@ -126,7 +110,7 @@ dbTest("a streaming download counts as activity until it ends", async () => {
 		const workspaceId = await makeWorkspace();
 		await makeIdle(workspaceId);
 		const stream = new PassThrough();
-		await holdPresenceWhile(testDb.db, workspaceId, stream, log);
+		await holdPresenceWhile(world.db, workspaceId, stream, log);
 		expect(await isActive(workspaceId)).toBe(true);
 
 		// Hours into the download, every refresh keeps it active.
@@ -148,7 +132,7 @@ dbTest("a streaming download counts as activity until it ends", async () => {
 dbTest("an open tab holds presence but is not activity", async () => {
 	const workspaceId = await makeWorkspace();
 	await makeIdle(workspaceId);
-	await openPresence(testDb.db, workspaceId, crypto.randomUUID());
+	await openPresence(world.db, workspaceId, crypto.randomUUID());
 	expect(await connections(workspaceId)).toBe(1);
 	const ws = await idleState(workspaceId);
 	expect(ws.idle_stop_at).not.toBeNull();

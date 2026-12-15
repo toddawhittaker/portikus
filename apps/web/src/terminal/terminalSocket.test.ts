@@ -343,6 +343,42 @@ test("a stopped socket drops its queue and queues nothing more", () => {
 	expect(last().sent).toEqual([]);
 });
 
+test("a stopped socket's late close says nothing, so it cannot mark a newer socket's pane closed (SPEC.md §9.7)", () => {
+	const first = events();
+	const old = openTerminalSocket("/workspaces/w1/terminals/t1/ws", first);
+	const oldSocket = last();
+	old.stop();
+	// The pane opens its next socket at once; it opens before the old one's
+	// close event arrives, which a browser delivers later.
+	openTerminalSocket("/workspaces/w1/terminals/t1/ws", first);
+	last().open();
+	oldSocket.drop(1006);
+	expect(first.onOpen).toHaveBeenCalledTimes(1);
+	expect(first.onClose).not.toHaveBeenCalled();
+	vi.runAllTimers();
+	expect(FakeWebSocket.all.length).toBe(2);
+});
+
+test.each([
+	["an exit frame", { type: "exit" }],
+	[
+		"an error frame with a reason",
+		{ type: "error", code: "TERMINAL_NOT_FOUND", reason: "restarted", at: "x" },
+	],
+])(
+	"%s ends the socket, and the close that follows still reaches onClose once (SPEC.md §9.7)",
+	(_name, frame) => {
+		const handlers = events();
+		openTerminalSocket("/workspaces/w1/terminals/t1/ws", handlers);
+		last().open();
+		last().text(frame);
+		last().drop(1005);
+		vi.runAllTimers();
+		expect(handlers.onClose).toHaveBeenCalledTimes(1);
+		expect(FakeWebSocket.all.length).toBe(1);
+	},
+);
+
 test.each([
 	["too many sockets", CloseCode.TOO_MANY_SOCKETS],
 	["a close the caller takes", CloseCode.LIVE_HELP_ENDED],

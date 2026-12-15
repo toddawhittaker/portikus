@@ -5,8 +5,8 @@ import {
 	createStudent,
 	expectNoViolations,
 	expectReflowAt320,
+	holdSharedState,
 	lapseStepUp,
-	lockSharedState,
 	openAdmin,
 	proveStepUp,
 	query,
@@ -42,9 +42,7 @@ async function months(): Promise<number | undefined> {
 }
 
 test.beforeAll(async () => {
-	// The wait for other workers' settings tests counts against this hook.
-	test.setTimeout(600_000);
-	release = await lockSharedState(SETTINGS_ROW_LOCK);
+	release = await holdSharedState(SETTINGS_ROW_LOCK);
 });
 
 test.beforeEach(async () => {

@@ -5,7 +5,7 @@
  */
 import { expect, type Page, test } from "@playwright/test";
 import {
-	lockSharedState,
+	holdSharedState,
 	loginAs,
 	query,
 	SETTINGS_ROW_LOCK,
@@ -18,9 +18,8 @@ test.describe.configure({ mode: "serial" });
 const releases: (() => Promise<void>)[] = [];
 
 test.beforeAll(async () => {
-	test.setTimeout(600_000);
-	releases.push(await lockSharedState(SETTINGS_ROW_LOCK));
-	releases.push(await lockSharedState(VOICE_SWITCH_LOCK));
+	releases.push(await holdSharedState(SETTINGS_ROW_LOCK));
+	releases.push(await holdSharedState(VOICE_SWITCH_LOCK));
 });
 
 test.afterAll(async () => {

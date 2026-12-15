@@ -9,7 +9,7 @@ import {
 import {
 	API_ORIGIN,
 	createStudent,
-	lockSharedState,
+	holdSharedState,
 	loginAs,
 	query,
 	VOICE_SWITCH_LOCK,
@@ -201,8 +201,7 @@ test.describe("voice input saved alone", () => {
 	holdCodeHelpSwitch(test, { alone: true });
 	let releaseVoice: (() => Promise<void>) | undefined;
 	test.beforeAll(async () => {
-		test.setTimeout(600_000);
-		releaseVoice = await lockSharedState(VOICE_SWITCH_LOCK);
+		releaseVoice = await holdSharedState(VOICE_SWITCH_LOCK);
 	});
 	test.afterAll(async () => {
 		await query("update settings set voice_input_enabled = true where id = 1");

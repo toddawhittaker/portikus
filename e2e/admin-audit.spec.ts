@@ -5,6 +5,7 @@ import {
 	loginAs,
 	openToggletip,
 	query,
+	seedAuditEvents,
 	settledAxe,
 	WCAG_TAGS,
 	WEB_ORIGIN,
@@ -19,25 +20,13 @@ import {
 const seq = (n: number) => new RegExp(`N ${n}(?!\\d)`);
 
 test.describe("admin audit", () => {
-	async function seedEvents(workspaceId: string, count: number): Promise<void> {
-		// One statement so the ids rise with `n`: row n = count is the newest.
-		await query(
-			`insert into audit_events (actor, target, action, result, metadata, at)
-			 select 'system', $1, 'workspace.stop_requested', 'success',
-			        jsonb_build_object('n', n), now() - make_interval(secs => $2 - n)
-			 from generate_series(1, $2::int) as n
-			 order by n`,
-			[workspaceId, count],
-		);
-	}
-
 	test("a workspace link filters to that workspace, and Older pages back", async ({
 		page,
 	}) => {
 		const workspaceId = randomUUID();
 		const otherId = randomUUID();
-		await seedEvents(workspaceId, 55);
-		await seedEvents(otherId, 1);
+		await seedAuditEvents(workspaceId, 55);
+		await seedAuditEvents(otherId, 1);
 
 		await loginAs(page, "carol");
 		await page.goto(`/admin/audit?workspace=${workspaceId}`);

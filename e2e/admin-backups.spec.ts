@@ -11,11 +11,12 @@ import {
 import {
 	createStudent,
 	finishOperation,
-	lockSharedState,
+	holdSharedState,
 	loginAs,
 	openAdmin,
 	query,
 	recordToasts,
+	runPastOperationPoll,
 	settledAxe,
 	studentIn,
 	toast,
@@ -78,7 +79,7 @@ async function openTab(page: Page) {
 let release: (() => Promise<void>) | undefined;
 
 test.beforeAll(async () => {
-	release = await lockSharedState(BACKUP_CHANNEL_LOCK);
+	release = await holdSharedState(BACKUP_CHANNEL_LOCK);
 });
 
 test.afterAll(async () => {
@@ -498,6 +499,8 @@ test("a refusal from the host is shown with its reason", async ({ page }) => {
 test("restore into a side copy, then replace home with a typed confirmation", async ({
 	page,
 }) => {
+	// The page's clock runs on its own until the end, where it moves one poll ahead.
+	await page.clock.install();
 	const ws = await student(page);
 	// Its own name, so the end toast is told apart from other tests' toasts.
 	const name = `Replace ${ws.userId.slice(0, 8)}`;
@@ -582,9 +585,8 @@ test("restore into a side copy, then replace home with a typed confirmation", as
 	const title = `Home folder replace for ${name} finished`;
 	await expect(toast(page, title)).toBeVisible(SOON);
 	await expect(page.getByRole("heading", { name: "Backups", level: 2 })).toBeVisible();
-	// A later poll brings no second toast. Real time on purpose: the page's poll
-	// is what is under test, and nothing marks a poll that does nothing.
-	await page.waitForTimeout(6000);
+	// A later poll or outcome retry brings no second toast.
+	await runPastOperationPoll(page);
 	expect((await shownToasts()).filter((text) => text.includes(title))).toHaveLength(1);
 });
 

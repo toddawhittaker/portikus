@@ -4,7 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import {
 	createStudent,
 	expectNoViolations,
-	lockSharedState,
+	holdSharedState,
 	loginAs,
 	query,
 	routeApi,
@@ -715,9 +715,7 @@ test("the update-available chip shows only on a tool the daily check found newer
 test("the nightly update switch beside Update coding agents is off by default and saves each change", async ({
 	page,
 }) => {
-	// The wait for other workers' settings tests counts against this test.
-	test.setTimeout(600_000);
-	const release = await lockSharedState(SETTINGS_ROW_LOCK);
+	const release = await holdSharedState(SETTINGS_ROW_LOCK);
 	const stored = async () =>
 		(
 			await query("select coding_agents_auto_update as on from settings where id = 1")

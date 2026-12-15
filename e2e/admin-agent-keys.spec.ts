@@ -139,72 +139,82 @@ test("an upload stores a student's key, refuses each bad row with its reason, an
 	});
 });
 
-test("a key repeated in the file, held by another student, or the built-in AI's is refused with its reason", async ({
-	page,
-}) => {
-	const others = await Promise.all(
-		["Ola Other", "Tia Third", "Fay Fourth", "Fin Fifth"].map((n) =>
-			person("student", n),
-		),
-	);
-	const release = await holdAiSettings();
-	try {
-		const builtIn = anthropicKey();
-		const put = await page.request.put("/admin/ai", {
-			headers: { origin: WEB_ORIGIN },
-			data: {
-				providerKind: "openai-compatible",
-				baseUrl: "https://api.openai.com/v1",
-				model: "fake-model-1",
-				key: builtIn,
-			},
-		});
-		expect(put.ok(), await put.text()).toBe(true);
-		const held = anthropicKey();
-		await seed(page, held);
-		const repeated = anthropicKey();
-		const [other, third, fourth, fifth] = others as [Person, Person, Person, Person];
+test.describe("with the built-in AI's key set", () => {
+	let release: (() => Promise<void>) | undefined;
 
-		const group = await openKeys(page);
-		await chooseProvider(page, "Anthropic (Claude Code)");
-		await group.getByTestId("agent-keys-file").setInputFiles({
-			name: "keys.csv",
-			mimeType: "text/csv",
-			buffer: csv(
-				[other.email, held],
-				[third.email, repeated],
-				[fourth.email, repeated],
-				[fifth.email, builtIn],
+	test.beforeAll(async () => {
+		release = await holdAiSettings();
+	});
+
+	test.afterAll(async () => {
+		await release?.();
+	});
+
+	test("a key repeated in the file, held by another student, or the built-in AI's is refused with its reason", async ({
+		page,
+	}) => {
+		const others = await Promise.all(
+			["Ola Other", "Tia Third", "Fay Fourth", "Fin Fifth"].map((n) =>
+				person("student", n),
 			),
-		});
-		await group.getByTestId("agent-keys-upload").click();
+		);
+		try {
+			const builtIn = anthropicKey();
+			const put = await page.request.put("/admin/ai", {
+				headers: { origin: WEB_ORIGIN },
+				data: {
+					providerKind: "openai-compatible",
+					baseUrl: "https://api.openai.com/v1",
+					model: "fake-model-1",
+					key: builtIn,
+				},
+			});
+			expect(put.ok(), await put.text()).toBe(true);
+			const held = anthropicKey();
+			await seed(page, held);
+			const repeated = anthropicKey();
+			const [other, third, fourth, fifth] = others as [Person, Person, Person, Person];
 
-		await expect(group.getByTestId("agent-keys-result")).toHaveText(
-			"1 key stored, 3 rows refused.",
-		);
-		await expect(group.getByTestId("agent-keys-row-2")).toContainText(
-			"Another student already holds this key; each student needs a key of their own.",
-		);
-		await expect(group.getByTestId("agent-keys-row-3")).toContainText("Stored");
-		await expect(group.getByTestId("agent-keys-row-4")).toContainText(
-			"The same key is on row 3; each student needs a key of their own.",
-		);
-		await expect(group.getByTestId("agent-keys-row-5")).toContainText(
-			"This is the built-in AI's key; each student needs a key of their own.",
-		);
-		const html = await page.content();
-		for (const key of [held, repeated, builtIn]) expect(html).not.toContain(key);
-		await expectNoViolations(page);
-		await page.screenshot({
-			path: "test-results/agent-keys-reuse-dark.png",
-			fullPage: true,
-		});
-		await page.emulateMedia({ colorScheme: "light" });
-		await expectNoViolations(page);
-	} finally {
-		await release();
-		await query("delete from users where id = any($1)", [others.map((o) => o.id)]);
-	}
+			const group = await openKeys(page);
+			await chooseProvider(page, "Anthropic (Claude Code)");
+			await group.getByTestId("agent-keys-file").setInputFiles({
+				name: "keys.csv",
+				mimeType: "text/csv",
+				buffer: csv(
+					[other.email, held],
+					[third.email, repeated],
+					[fourth.email, repeated],
+					[fifth.email, builtIn],
+				),
+			});
+			await group.getByTestId("agent-keys-upload").click();
+
+			await expect(group.getByTestId("agent-keys-result")).toHaveText(
+				"1 key stored, 3 rows refused.",
+			);
+			await expect(group.getByTestId("agent-keys-row-2")).toContainText(
+				"Another student already holds this key; each student needs a key of their own.",
+			);
+			await expect(group.getByTestId("agent-keys-row-3")).toContainText("Stored");
+			await expect(group.getByTestId("agent-keys-row-4")).toContainText(
+				"The same key is on row 3; each student needs a key of their own.",
+			);
+			await expect(group.getByTestId("agent-keys-row-5")).toContainText(
+				"This is the built-in AI's key; each student needs a key of their own.",
+			);
+			const html = await page.content();
+			for (const key of [held, repeated, builtIn]) expect(html).not.toContain(key);
+			await expectNoViolations(page);
+			await page.screenshot({
+				path: "test-results/agent-keys-reuse-dark.png",
+				fullPage: true,
+			});
+			await page.emulateMedia({ colorScheme: "light" });
+			await expectNoViolations(page);
+		} finally {
+			await query("delete from users where id = any($1)", [others.map((o) => o.id)]);
+		}
+	});
 });
 
 test("a file with a bad header is refused whole, and nothing chosen names each field", async ({

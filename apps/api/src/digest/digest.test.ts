@@ -1,22 +1,8 @@
 import { MAX_NOTIFICATION_BODY_LENGTH } from "@portikus/contracts";
-import {
-	createTestDb,
-	dbDescribe,
-	dbTest,
-	hasTestDb,
-	type TestDb,
-} from "@portikus/db/testing";
+import { dbDescribe, dbTest, hasTestDb } from "@portikus/db/testing";
 import { sql } from "kysely";
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	test,
-	vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { useApiWorld } from "../testing/test-support.js";
 import { oddAuditLines } from "./audit.js";
 import { composeDigest, fitBody } from "./compose.js";
 import { digestTick, startDigestTimer } from "./send.js";
@@ -27,22 +13,11 @@ const NOW = new Date(2026, 10, 18, 10, 0);
 const DAY = 86_400_000;
 const GIB = 1024 ** 3;
 const ago = (ms: number) => new Date(NOW.getTime() - ms);
-let testDb: TestDb;
-
-beforeAll(async () => {
-	if (skip) return;
-	testDb = await createTestDb();
-});
-
-afterAll(async () => {
-	if (skip) return;
-	await testDb.close();
-});
+const world = useApiWorld({ mock: false, server: false });
 
 beforeEach(async () => {
 	if (skip) return;
-	await testDb.truncate();
-	await testDb.db
+	await world.db
 		.insertInto("settings")
 		.values({ id: 1, shutdown_grace_seconds: 900 })
 		.onConflict((oc) => oc.doNothing())
@@ -53,7 +28,7 @@ async function user(
 	role: "student" | "instructor" | "administrator",
 	disabled = false,
 ) {
-	return testDb.db
+	return world.db
 		.insertInto("users")
 		.values({
 			oidc_issuer: "http://mock",
@@ -72,7 +47,7 @@ async function audit(
 	action: string,
 	opts: { result?: string; at?: Date; actor?: string; metadata?: object } = {},
 ) {
-	await testDb.db
+	await world.db
 		.insertInto("audit_events")
 		.values({
 			actor: opts.actor ?? "user:a",
@@ -118,7 +93,7 @@ async function seedHealth() {
 		[2 * DAY - 120_000, sample(false, 9, 0)],
 		[2 * DAY - 180_000, sample(true, 5, 20)],
 	] as const) {
-		await testDb.db
+		await world.db
 			.insertInto("health_samples")
 			.values({
 				observed_at: ago(offset).toISOString(),
@@ -126,7 +101,7 @@ async function seedHealth() {
 			} as never)
 			.execute();
 	}
-	await testDb.db
+	await world.db
 		.insertInto("api_request_samples")
 		.values({
 			minute: ago(DAY).toISOString(),
@@ -145,7 +120,7 @@ dbDescribe("the digest's figures", () => {
 		await audit("workspace.cpu_throttled", { actor: "worker" });
 		await audit("workspace.cpu_throttled", { actor: "worker" });
 		await audit("workspace.idle_stopped", { actor: "worker" });
-		const body = await composeDigest(testDb.db, NOW);
+		const body = await composeDigest(world.db, NOW);
 		expect(body).toContain("answered 75.0% of sampled minutes");
 		expect(body).toContain("Peak server CPU: 62%.");
 		expect(body).toContain("API: 1200 requests, 6 server errors");
@@ -155,14 +130,14 @@ dbDescribe("the digest's figures", () => {
 	});
 
 	test("health: says so when no samples were recorded", async () => {
-		expect(await composeDigest(testDb.db, NOW)).toContain(
+		expect(await composeDigest(world.db, NOW)).toContain(
 			"No health samples were recorded.",
 		);
 	});
 
 	test("capacity: the peak running count against what 16 GiB holds", async () => {
 		await seedHealth();
-		const body = await composeDigest(testDb.db, NOW);
+		const body = await composeDigest(world.db, NOW);
 		// Both code-help languages on: 32 Traditional or 23 Agentic (docs/CAPACITY.md).
 		expect(body).toContain(
 			"Peak running workspaces: 9. The server holds about 32 students in a Traditional course or 23 in an Agentic one.",
@@ -170,7 +145,7 @@ dbDescribe("the digest's figures", () => {
 	});
 
 	test("capacity: with no memory figure it gives the peak and says it cannot estimate", async () => {
-		const body = await composeDigest(testDb.db, NOW);
+		const body = await composeDigest(world.db, NOW);
 		expect(body).toContain("Peak running workspaces: not recorded.");
 		expect(body).toContain("capacity is not estimated");
 	});
@@ -184,7 +159,7 @@ dbDescribe("the digest's figures", () => {
 		await audit("auth.login", { actor: "user:old", at: ago(10 * DAY) });
 		await audit("auth.login", { actor: "user:failed", result: "failed" });
 		for (let i = 0; i < 3; i++) await audit("workspace.start_requested");
-		await testDb.db
+		await world.db
 			.insertInto("agent_usage_days")
 			.values({
 				user_id: a.id,
@@ -195,7 +170,7 @@ dbDescribe("the digest's figures", () => {
 				sessions: 4,
 			})
 			.execute();
-		await testDb.db
+		await world.db
 			.insertInto("model_prices")
 			.values({
 				provider: "openai",
@@ -211,7 +186,7 @@ dbDescribe("the digest's figures", () => {
 			})
 			.execute();
 		const day = ago(DAY).toISOString().slice(0, 10);
-		await testDb.db
+		await world.db
 			.insertInto("ai_usage_days")
 			.values({
 				day,
@@ -224,13 +199,13 @@ dbDescribe("the digest's figures", () => {
 				cache_write_tokens: 0,
 			})
 			.execute();
-		const priced = await composeDigest(testDb.db, NOW);
+		const priced = await composeDigest(world.db, NOW);
 		expect(priced).toContain("2 people signed in. 3 workspace starts.");
 		expect(priced).toContain("Coding agents: 4 sessions by 1 people.");
 		// 1,000,000 input at $2 plus 100,000 output at $10 per million.
 		expect(priced).toContain("Built-in AI: 1,100,000 tokens, about $3.00 estimate.");
 
-		await testDb.db
+		await world.db
 			.insertInto("ai_usage_days")
 			.values({
 				day,
@@ -243,14 +218,14 @@ dbDescribe("the digest's figures", () => {
 				cache_write_tokens: 0,
 			})
 			.execute();
-		expect(await composeDigest(testDb.db, NOW)).toContain(
+		expect(await composeDigest(world.db, NOW)).toContain(
 			"1,100,550 tokens, about $3.00 estimate, partial because some models have no price.",
 		);
 	});
 
 	test("usage: unpriced models alone give no dollar figure, and no use says not used", async () => {
-		expect(await composeDigest(testDb.db, NOW)).toContain("Built-in AI: not used.");
-		await testDb.db
+		expect(await composeDigest(world.db, NOW)).toContain("Built-in AI: not used.");
+		await world.db
 			.insertInto("ai_usage_days")
 			.values({
 				day: ago(DAY).toISOString().slice(0, 10),
@@ -263,13 +238,13 @@ dbDescribe("the digest's figures", () => {
 				cache_write_tokens: 0,
 			})
 			.execute();
-		expect(await composeDigest(testDb.db, NOW)).toContain(
+		expect(await composeDigest(world.db, NOW)).toContain(
 			"Built-in AI: 15 tokens, no price on file, so no dollar estimate.",
 		);
 	});
 
 	test("usage: a positive cost under one cent says so instead of $0.00", async () => {
-		await testDb.db
+		await world.db
 			.insertInto("model_prices")
 			.values({
 				provider: "openai",
@@ -285,11 +260,11 @@ dbDescribe("the digest's figures", () => {
 			})
 			.execute();
 		const usage = (input: number) =>
-			testDb.db
+			world.db
 				.deleteFrom("ai_usage_days")
 				.execute()
 				.then(() =>
-					testDb.db
+					world.db
 						.insertInto("ai_usage_days")
 						.values({
 							day: ago(DAY).toISOString().slice(0, 10),
@@ -303,14 +278,14 @@ dbDescribe("the digest's figures", () => {
 						})
 						.execute(),
 				)
-				.then(() => composeDigest(testDb.db, NOW));
+				.then(() => composeDigest(world.db, NOW));
 		expect(await usage(100)).toContain("100 tokens, under $0.01 estimate.");
 		expect(await usage(0)).toContain("0 tokens, about $0.00 estimate.");
 	});
 });
 
 dbDescribe("the odd audit entries", () => {
-	const week = () => oddAuditLines(testDb.db, ago(7 * DAY), NOW);
+	const week = () => oddAuditLines(world.db, ago(7 * DAY), NOW);
 
 	test("says nothing odd when nothing matches", async () => {
 		await audit("workspace.start_requested");
@@ -371,7 +346,7 @@ dbDescribe("the odd audit entries", () => {
 				password: secrets[1],
 			},
 		});
-		const body = await composeDigest(testDb.db, NOW);
+		const body = await composeDigest(world.db, NOW);
 		expect(body).toContain("API keys made or rotated: 1.");
 		for (const secret of secrets) expect(body).not.toContain(secret);
 	});
@@ -421,7 +396,7 @@ dbDescribe("a full digest", () => {
 		])
 			await audit(action);
 		await audit("preview.denied", { result: "denied" });
-		const body = await composeDigest(testDb.db, NOW);
+		const body = await composeDigest(world.db, NOW);
 		expect(body.length).toBeLessThanOrEqual(MAX_NOTIFICATION_BODY_LENGTH);
 		for (const heading of ["Health", "Capacity", "Usage", "Audit"])
 			expect(body).toContain(`${heading}\n`);
@@ -429,13 +404,13 @@ dbDescribe("a full digest", () => {
 
 	test("the Audit section comes first, so a cut cannot hide it", async () => {
 		await audit("admin.root_shell_opened");
-		expect((await composeDigest(testDb.db, NOW)).startsWith("Audit\n")).toBe(true);
+		expect((await composeDigest(world.db, NOW)).startsWith("Audit\n")).toBe(true);
 	});
 });
 
 dbDescribe("digestTick", () => {
 	async function sentAt() {
-		const row = await testDb.db
+		const row = await world.db
 			.selectFrom("settings")
 			.select("digest_sent_at")
 			.where("id", "=", 1)
@@ -443,7 +418,7 @@ dbDescribe("digestTick", () => {
 		return row.digest_sent_at;
 	}
 	const notices = () =>
-		testDb.db
+		world.db
 			.selectFrom("notifications")
 			.select(["user_id", "tone", "title", "body"])
 			.where("title", "=", "Weekly summary")
@@ -454,7 +429,7 @@ dbDescribe("digestTick", () => {
 		const two = await user("administrator");
 		await user("administrator", true);
 		await user("instructor");
-		expect(await digestTick(testDb.db, NOW)).toBe("sent");
+		expect(await digestTick(world.db, NOW)).toBe("sent");
 		const rows = await notices();
 		expect(rows.map((r) => r.user_id).sort()).toEqual([one.id, two.id].sort());
 		expect(rows.every((r) => r.tone === "neutral")).toBe(true);
@@ -465,72 +440,70 @@ dbDescribe("digestTick", () => {
 
 	test("a second tick, or a restart, in the same week sends nothing more", async () => {
 		await user("administrator");
-		await digestTick(testDb.db, NOW);
-		expect(await digestTick(testDb.db, new Date(NOW.getTime() + 60_000))).toBe(
+		await digestTick(world.db, NOW);
+		expect(await digestTick(world.db, new Date(NOW.getTime() + 60_000))).toBe(
 			"not-due",
 		);
-		expect(await digestTick(testDb.db, new Date(2026, 10, 22, 23, 0))).toBe("not-due");
+		expect(await digestTick(world.db, new Date(2026, 10, 22, 23, 0))).toBe("not-due");
 		expect(await notices()).toHaveLength(1);
 	});
 
 	test("is quiet before Monday 08:00, then sends once after it", async () => {
 		await user("administrator");
-		await testDb.db
+		await world.db
 			.updateTable("settings")
 			.set({ digest_sent_at: new Date(2026, 10, 9, 8, 1).toISOString() })
 			.execute();
-		expect(await digestTick(testDb.db, new Date(2026, 10, 16, 7, 59))).toBe("not-due");
-		expect(await digestTick(testDb.db, new Date(2026, 10, 16, 8, 0))).toBe("sent");
-		expect(await digestTick(testDb.db, new Date(2026, 10, 16, 8, 10))).toBe("not-due");
+		expect(await digestTick(world.db, new Date(2026, 10, 16, 7, 59))).toBe("not-due");
+		expect(await digestTick(world.db, new Date(2026, 10, 16, 8, 0))).toBe("sent");
+		expect(await digestTick(world.db, new Date(2026, 10, 16, 8, 10))).toBe("not-due");
 		expect(await notices()).toHaveLength(1);
 	});
 
 	test("after several missed weeks it sends one digest, not one per week", async () => {
 		await user("administrator");
-		await testDb.db
+		await world.db
 			.updateTable("settings")
 			.set({ digest_sent_at: new Date(2026, 9, 26, 8, 1).toISOString() })
 			.execute();
-		expect(await digestTick(testDb.db, NOW)).toBe("sent");
-		expect(await digestTick(testDb.db, NOW)).toBe("not-due");
+		expect(await digestTick(world.db, NOW)).toBe("sent");
+		expect(await digestTick(world.db, NOW)).toBe("not-due");
 		expect(await notices()).toHaveLength(1);
 	});
 
 	test("two ticks at once send only once", async () => {
 		await user("administrator");
 		const results = await Promise.all([
-			digestTick(testDb.db, NOW),
-			digestTick(testDb.db, NOW),
+			digestTick(world.db, NOW),
+			digestTick(world.db, NOW),
 		]);
 		expect(results.sort()).toEqual(["not-due", "sent"]);
 		expect(await notices()).toHaveLength(1);
 	});
 
 	test("with no settings row it does nothing", async () => {
-		await testDb.db.deleteFrom("settings").execute();
-		expect(await digestTick(testDb.db, NOW)).toBe("not-due");
+		await world.db.deleteFrom("settings").execute();
+		expect(await digestTick(world.db, NOW)).toBe("not-due");
 	});
 
 	test("a failed send leaves the week unclaimed so the next tick tries again", async () => {
 		await user("administrator");
 		const before = new Date(2026, 10, 9, 8, 1);
-		await testDb.db
+		await world.db
 			.updateTable("settings")
 			.set({ digest_sent_at: before.toISOString() })
 			.execute();
 		// Without its table the notification fails.
-		await sql`alter table notifications rename to notifications_away`.execute(
-			testDb.db,
-		);
+		await sql`alter table notifications rename to notifications_away`.execute(world.db);
 		try {
-			await expect(digestTick(testDb.db, NOW)).rejects.toThrow();
+			await expect(digestTick(world.db, NOW)).rejects.toThrow();
 		} finally {
 			await sql`alter table notifications_away rename to notifications`.execute(
-				testDb.db,
+				world.db,
 			);
 		}
 		expect(await sentAt()).toEqual(before);
-		expect(await digestTick(testDb.db, NOW)).toBe("sent");
+		expect(await digestTick(world.db, NOW)).toBe("sent");
 	});
 
 	test("one administrator's insert failing leaves no rows and the week unclaimed, and a retry sends exactly once", async () => {
@@ -543,22 +516,22 @@ dbDescribe("digestTick", () => {
 					raise exception 'insert refused';
 				end if;
 				return new;
-			end $$ language plpgsql`.execute(testDb.db);
+			end $$ language plpgsql`.execute(world.db);
 		await sql`create trigger fail_digest before insert on notifications
-			for each row execute function fail_digest_for_one()`.execute(testDb.db);
+			for each row execute function fail_digest_for_one()`.execute(world.db);
 		try {
-			await expect(digestTick(testDb.db, NOW)).rejects.toThrow("insert refused");
+			await expect(digestTick(world.db, NOW)).rejects.toThrow("insert refused");
 		} finally {
-			await sql`drop trigger fail_digest on notifications`.execute(testDb.db);
-			await sql`drop function fail_digest_for_one()`.execute(testDb.db);
+			await sql`drop trigger fail_digest on notifications`.execute(world.db);
+			await sql`drop function fail_digest_for_one()`.execute(world.db);
 		}
 		expect(await notices()).toHaveLength(0);
 		expect(await sentAt()).toBeNull();
-		expect(await digestTick(testDb.db, NOW)).toBe("sent");
+		expect(await digestTick(world.db, NOW)).toBe("sent");
 		expect((await notices()).map((r) => r.user_id).sort()).toEqual(
 			[one.id, two.id].sort(),
 		);
-		expect(await digestTick(testDb.db, NOW)).toBe("not-due");
+		expect(await digestTick(world.db, NOW)).toBe("not-due");
 	});
 });
 
@@ -579,11 +552,11 @@ describe("startDigestTimer", () => {
 	dbTest("sends the digest when a tick finds it due", async () => {
 		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 		await user("administrator");
-		const stop = startDigestTimer(testDb.db, { error: vi.fn() } as never);
+		const stop = startDigestTimer(world.db, { error: vi.fn() } as never);
 		await vi.advanceTimersByTimeAsync(10 * 60_000);
 		try {
 			await vi.waitFor(async () => {
-				const rows = await testDb.db
+				const rows = await world.db
 					.selectFrom("notifications")
 					.select("title")
 					.where("title", "=", "Weekly summary")

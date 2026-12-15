@@ -402,7 +402,8 @@ test("the wheel over a full-screen program counts rows from the canvas's cells",
 		body: JSON.stringify({ alternate: true }),
 	});
 	expect(alternate.ok).toBe(true);
-	const arrows = async (): Promise<number> => {
+	// How many of one arrow key the agent has been sent on this terminal.
+	const arrows = async (direction: "A" | "B"): Promise<number> => {
 		const response = await fetch(`${FAKE_AGENT_URL}/__test/received`);
 		const body = (await response.json()) as {
 			received: { terminalId: string; text: string }[];
@@ -412,15 +413,23 @@ test("the wheel over a full-screen program counts rows from the canvas's cells",
 				.filter((frame) => frame.terminalId === id)
 				.map((frame) => frame.text)
 				.join("")
-				.split("\\u001b[A").length - 1
+				.split(`\\u001b[${direction}`).length - 1
 		);
 	};
-	const before = await arrows();
 	await screen.hover();
+	// The fake agent answers once it has sent the screen frame, which may
+	// still be on its way to the page. A wheel turned down sends a down arrow
+	// only once the page has the full-screen mode, and the count below is of
+	// up arrows, so turn it down until one arrives.
+	await expect(async () => {
+		await page.mouse.wheel(0, Math.round(cellH));
+		expect(await arrows("B")).toBeGreaterThan(0);
+	}).toPass();
+	const before = await arrows("A");
 	// Ten rows' worth of pixels is ten arrow keys when the row height is the
 	// cell height, and eleven if a fixed guess stood in for it.
 	await page.mouse.wheel(0, -Math.round(cellH * 10));
-	await expect.poll(async () => (await arrows()) - before).toBe(10);
+	await expect.poll(async () => (await arrows("A")) - before).toBe(10);
 });
 
 /**

@@ -13,7 +13,7 @@ import {
 	createProject,
 	createSignedInUser,
 	createStudent,
-	lockSharedState,
+	holdSharedState,
 	loginAs,
 	query,
 	resetCodeHelpLanguages,
@@ -375,9 +375,8 @@ test.describe("the code-help site switch", () => {
 	const releases: (() => Promise<void>)[] = [];
 
 	test.beforeAll(async () => {
-		test.setTimeout(600_000);
-		releases.push(await lockSharedState(SETTINGS_ROW_LOCK));
-		releases.push(await lockSharedState(CODE_HELP_SWITCH_LOCK));
+		releases.push(await holdSharedState(SETTINGS_ROW_LOCK));
+		releases.push(await holdSharedState(CODE_HELP_SWITCH_LOCK));
 		await resetCodeHelpLanguages();
 	});
 

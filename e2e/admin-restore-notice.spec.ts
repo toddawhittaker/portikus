@@ -3,7 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import {
 	expectNoViolations,
 	expectReflowAt320,
-	lockSharedState,
+	holdSharedState,
 	loginAs,
 	query,
 	routeApi,
@@ -66,9 +66,7 @@ test.describe("after a restore, from the database", () => {
 	let disabledId = "";
 
 	test.beforeAll(async () => {
-		// The wait for other workers' holds counts against this hook.
-		test.setTimeout(600_000);
-		release = await lockSharedState(SETTINGS_ROW_LOCK);
+		release = await holdSharedState(SETTINGS_ROW_LOCK);
 		restoreId = randomUUID();
 		const [row] = await query<{ id: string }>(
 			`insert into users (oidc_issuer, oidc_subject, display_name, role, disabled_at)

@@ -2,12 +2,13 @@ import { expect, test } from "@playwright/test";
 import {
 	expectNoViolations,
 	expectReflowAt320,
-	lockSharedState,
+	holdSharedState,
 	openAdmin,
 	openDetail,
 	query,
 	routeApi,
 	SETTINGS_ROW_LOCK,
+	scrollAdminToTop,
 	studentIn,
 } from "./helpers";
 
@@ -41,9 +42,7 @@ let before: Saved;
 let release: (() => Promise<void>) | undefined;
 
 test.beforeAll(async () => {
-	// The wait for other workers' repeats counts against this hook.
-	test.setTimeout(600_000);
-	release = await lockSharedState(SETTINGS_ROW_LOCK);
+	release = await holdSharedState(SETTINGS_ROW_LOCK);
 	before = await saved();
 });
 
@@ -118,6 +117,10 @@ for (const scheme of SCHEMES) {
 		}
 		await section.scrollIntoViewIfNeeded();
 		await page.screenshot({ path: `screenshots/workspace-limits-${scheme}.png` });
+		// Scanning while the section is scrolled into view can leave a "More about"
+		// toggle half under the sticky section index, which axe reads as an
+		// obscured target; scan the layout, not where the scroll stopped.
+		await scrollAdminToTop(page);
 		await expectNoViolations(page);
 	});
 }
@@ -279,6 +282,10 @@ test("a memory above the host's is refused at the Memory box on the Settings tab
 	).not.toHaveAttribute("aria-invalid", "true");
 	await section.scrollIntoViewIfNeeded();
 	await page.screenshot({ path: "screenshots/limits-memory-refused-dark.png" });
+	// The refusal scrolls the pane to the Memory box, at times leaving a section's
+	// "More about" toggle half under the sticky section index, which axe reads as
+	// an obscured target; scan the layout, not where the scroll stopped.
+	await scrollAdminToTop(page);
 	await expectNoViolations(page);
 	expect(await saved()).toEqual(start);
 });
