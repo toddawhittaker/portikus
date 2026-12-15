@@ -2254,14 +2254,19 @@ actions:
       _url="$1"; _expected="$2"; _out="$3"
       _tmp="$(mktemp)"
       _home="$(mktemp -d)"
+      # Stop the gpg-agent that gpg started for this home before it is removed.
+      _drop_home() {
+        gpgconf --homedir "$_home" --kill all >/dev/null 2>&1 || true
+        rm -rf "$_home"
+      }
       if ! curl -fsSL "$_url" -o "$_tmp"; then
         echo "FATAL: could not download the key from $_url"
-        rm -rf "$_tmp" "$_home"
+        _drop_home; rm -rf "$_tmp"
         exit 1
       fi
       if ! GNUPGHOME="$_home" gpg --batch --quiet --import "$_tmp" 2>/dev/null; then
         echo "FATAL: gpg could not read a key from $_url"
-        rm -rf "$_tmp" "$_home"
+        _drop_home; rm -rf "$_tmp"
         exit 1
       fi
       # The fingerprint after each primary-key (pub) record, not the subkeys'.
@@ -2271,17 +2276,17 @@ actions:
         echo "FATAL: the key download from $_url has no primary key with the expected fingerprint"
         echo "  expected: $_expected"
         echo "  primary keys in the download: $(printf '%s' "$_primaries" | tr '\n' ' ')"
-        rm -rf "$_tmp" "$_home"
+        _drop_home; rm -rf "$_tmp"
         exit 1
       fi
       GNUPGHOME="$_home" gpg --batch --export "$_expected" > "$_out"
       if [ ! -s "$_out" ]; then
         echo "FATAL: exporting the key $_expected from $_url produced nothing"
-        rm -rf "$_tmp" "$_home" "$_out"
+        _drop_home; rm -rf "$_tmp" "$_out"
         exit 1
       fi
       chmod 644 "$_out"
-      rm -rf "$_tmp" "$_home"
+      _drop_home; rm -rf "$_tmp"
     }
 
     # Docker Engine - key from https://download.docker.com/linux/debian/gpg

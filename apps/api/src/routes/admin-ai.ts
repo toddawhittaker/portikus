@@ -1,7 +1,6 @@
 import { requireRole, requireUser } from "@portikus/auth";
 import {
 	AcceptNoticeRequest,
-	AgentKeyProvider,
 	AI_NOTICE_VERSION,
 	type AiSettingsView,
 	aiHost,
@@ -13,7 +12,7 @@ import {
 import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Kysely } from "kysely";
-import { keysInUse } from "../agent-keys/upload.js";
+import { openAgentKey } from "../agent-keys/store.js";
 import { addUsage, type CollectedStep, collectStep } from "../ai/collect.js";
 import type { AiTool, StepRequest } from "../ai/model.js";
 import {
@@ -124,11 +123,15 @@ export function registerAdminAiRoutes(
 		return job !== null;
 	}
 
+	// One read of every student's stored key, each opened for its own provider.
 	async function heldByStudent(trx: Kysely<Database>, key: string): Promise<boolean> {
-		for (const provider of AgentKeyProvider.options) {
-			if ((await keysInUse(trx, config, provider, [])).held.has(key)) return true;
-		}
-		return false;
+		const rows = await trx
+			.selectFrom("agent_provider_keys")
+			.select(["user_id", "provider", "key_sealed"])
+			.execute();
+		return rows.some(
+			(row) => openAgentKey(config, row.user_id, row.provider, row.key_sealed) === key,
+		);
 	}
 
 	app.put("/admin/ai", adminOnly, async (request, reply) => {
