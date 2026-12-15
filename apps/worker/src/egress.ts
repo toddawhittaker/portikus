@@ -74,19 +74,28 @@ export function createEgressSync(options: EgressSyncOptions): () => Promise<void
 			const message = errorMessage(e);
 			const firstForVersion = gate.recordFailure(GATE_KEY, version);
 			logger.warn({ version, errorCode }, "egress apply failed");
-			await db
-				.updateTable("settings")
-				.set({ egress_apply_error: message.slice(0, 500) })
-				.where("id", "=", 1)
-				.execute();
-			if (firstForVersion) {
-				await recordAudit(db, {
-					actor: "worker",
-					target: "egress",
-					action: "egress.apply_failed",
-					result: "failed",
-					metadata: { ...summary, errorCode },
+			try {
+				// The recorded error and its audit row commit together (SPEC.md section 24.11).
+				await db.transaction().execute(async (trx) => {
+					await trx
+						.updateTable("settings")
+						.set({ egress_apply_error: message.slice(0, 500) })
+						.where("id", "=", 1)
+						.execute();
+					if (firstForVersion) {
+						await recordAudit(trx, {
+							actor: "worker",
+							target: "egress",
+							action: "egress.apply_failed",
+							result: "failed",
+							metadata: { ...summary, errorCode },
+						});
+					}
 				});
+			} catch (e) {
+				// Forget the failure so the next tick tries again and audits it as the first.
+				gate.clear(GATE_KEY);
+				throw e;
 			}
 			return;
 		}

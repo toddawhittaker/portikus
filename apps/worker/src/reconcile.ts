@@ -13,6 +13,7 @@ import {
 	afterMovedToStopping,
 	casUpdate,
 	createWorkspace,
+	endOpenTerminals,
 	inFlightIds,
 	moveToStarting,
 	runInBackground,
@@ -80,63 +81,70 @@ export async function settleKeepRunning(
 		(select s.keep_running_max_hours from settings s where s.id = 1),
 		${DEFAULT_KEEP_RUNNING_MAX_HOURS}::int)`;
 
-	const off = await sql<{ id: string }>`
-		update workspaces w
-		set keep_running_until = null, last_activity_at = ${at}::timestamptz, idle_stop_at = null,
-			disconnected_at = case when w.disconnected_at is null then null else ${at}::timestamptz end
-		where w.keep_running_until > ${at}::timestamptz and ${cap} = 0
-		returning w.id
-	`.execute(db);
-	for (const ws of off.rows) {
-		await recordAudit(db, {
-			actor: "worker",
-			target: ws.id,
-			action: "workspace.keep_running_ended",
-			result: "ok",
-			metadata: {
-				reason: "cut_by_cap",
-			},
-		});
-	}
+	// Each step commits its changes with their audit rows (SPEC.md section 24.11).
+	await db.transaction().execute(async (trx) => {
+		const off = await sql<{ id: string }>`
+			update workspaces w
+			set keep_running_until = null, last_activity_at = ${at}::timestamptz, idle_stop_at = null,
+				disconnected_at = case when w.disconnected_at is null then null else ${at}::timestamptz end
+			where w.keep_running_until > ${at}::timestamptz and ${cap} = 0
+			returning w.id
+		`.execute(trx);
+		for (const ws of off.rows) {
+			await recordAudit(trx, {
+				actor: "worker",
+				target: ws.id,
+				action: "workspace.keep_running_ended",
+				result: "ok",
+				metadata: {
+					reason: "cut_by_cap",
+				},
+			});
+		}
+	});
 
-	const cut = await sql<{ id: string; until: Date; max_hours: number }>`
-		update workspaces w
-		set keep_running_until = ${at}::timestamptz + ${cap} * interval '1 hour'
-		where w.keep_running_until > ${at}::timestamptz + ${cap} * interval '1 hour'
-		returning w.id, w.keep_running_until as until, ${cap} as max_hours
-	`.execute(db);
-	for (const ws of cut.rows) {
-		await recordAudit(db, {
-			actor: "worker",
-			target: ws.id,
-			action: "workspace.keep_running_set",
-			result: "ok",
-			metadata: {
-				until: new Date(ws.until).toISOString(),
-				reason: "cut_by_cap",
-				maxHours: ws.max_hours,
-			},
-		});
-	}
+	await db.transaction().execute(async (trx) => {
+		const cut = await sql<{ id: string; until: Date; max_hours: number }>`
+			update workspaces w
+			set keep_running_until = ${at}::timestamptz + ${cap} * interval '1 hour'
+			where w.keep_running_until > ${at}::timestamptz + ${cap} * interval '1 hour'
+			returning w.id, w.keep_running_until as until, ${cap} as max_hours
+		`.execute(trx);
+		for (const ws of cut.rows) {
+			await recordAudit(trx, {
+				actor: "worker",
+				target: ws.id,
+				action: "workspace.keep_running_set",
+				result: "ok",
+				metadata: {
+					until: new Date(ws.until).toISOString(),
+					reason: "cut_by_cap",
+					maxHours: ws.max_hours,
+				},
+			});
+		}
+	});
 
-	const expired = await sql<{ id: string }>`
-		update workspaces w
-		set keep_running_until = null, idle_stop_at = null,
-			last_activity_at = greatest(w.last_activity_at, w.keep_running_until),
-			disconnected_at = case when w.disconnected_at is null then null
-				else greatest(w.disconnected_at, w.keep_running_until) end
-		where w.keep_running_until <= ${at}::timestamptz
-		returning w.id
-	`.execute(db);
-	for (const ws of expired.rows) {
-		await recordAudit(db, {
-			actor: "worker",
-			target: ws.id,
-			action: "workspace.keep_running_ended",
-			result: "ok",
-			metadata: { reason: "expired" },
-		});
-	}
+	await db.transaction().execute(async (trx) => {
+		const expired = await sql<{ id: string }>`
+			update workspaces w
+			set keep_running_until = null, idle_stop_at = null,
+				last_activity_at = greatest(w.last_activity_at, w.keep_running_until),
+				disconnected_at = case when w.disconnected_at is null then null
+					else greatest(w.disconnected_at, w.keep_running_until) end
+			where w.keep_running_until <= ${at}::timestamptz
+			returning w.id
+		`.execute(trx);
+		for (const ws of expired.rows) {
+			await recordAudit(trx, {
+				actor: "worker",
+				target: ws.id,
+				action: "workspace.keep_running_ended",
+				result: "ok",
+				metadata: { reason: "expired" },
+			});
+		}
+	});
 }
 
 /** Optional inputs to one sweep; tests pass the last two. */
@@ -449,11 +457,14 @@ async function stopIdle(ctx: SweepContext): Promise<void> {
 			and ws.last_activity_at + ${idle} * interval '1 minute' <= ${now.toISOString()}::timestamptz
 	`.execute(db);
 
-	const idlePassed = await sql<{
-		id: string;
-		incus_instance_name: string | null;
-		idle_minutes: number;
-	}>`
+	// The state change, the audit rows and the ended terminals commit together;
+	// the controller's stop is called after (SPEC.md section 24.11).
+	const idlePassed = await db.transaction().execute(async (trx) => {
+		const moved = await sql<{
+			id: string;
+			incus_instance_name: string | null;
+			idle_minutes: number;
+		}>`
 		update workspaces
 		set state = 'stopping',
 			desired_state = ${stopDesiredState},
@@ -465,18 +476,24 @@ async function stopIdle(ctx: SweepContext): Promise<void> {
 			and workspaces.keep_running_until is null
 			and workspaces.id <> all(${inFlightIds()}::uuid[])
 		returning workspaces.id, workspaces.incus_instance_name, ${idle} as idle_minutes
-	`.execute(db);
+	`.execute(trx);
+		for (const ws of moved.rows) {
+			await recordAudit(trx, {
+				actor: "worker",
+				target: ws.id,
+				action: "workspace.idle_stopped",
+				result: "ok",
+				metadata: {
+					idleMinutes: ws.idle_minutes,
+				},
+			});
+			await endOpenTerminals(trx, ws.id, now);
+		}
+		return moved.rows;
+	});
 
-	for (const ws of idlePassed.rows) {
-		await recordAudit(db, {
-			actor: "worker",
-			target: ws.id,
-			action: "workspace.idle_stopped",
-			result: "ok",
-			metadata: {
-				idleMinutes: ws.idle_minutes,
-			},
-		});
+	// The terminals are already ended, so the second ending in here changes nothing.
+	for (const ws of idlePassed) {
 		await afterMovedToStopping(ctx, ws, "stop after idle");
 	}
 }
