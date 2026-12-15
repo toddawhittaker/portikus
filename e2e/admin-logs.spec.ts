@@ -1,6 +1,13 @@
 import { appendFileSync } from "node:fs";
 import { type Browser, expect, type Page, test } from "@playwright/test";
-import { createStudent, loginAs, openToggletip, query, WEB_ORIGIN } from "./helpers";
+import {
+	createStudent,
+	loginAs,
+	openLogsUntil,
+	openToggletip,
+	query,
+	WEB_ORIGIN,
+} from "./helpers";
 import { E2E_JOURNAL_FILE } from "./journal-file";
 
 /**
@@ -73,12 +80,9 @@ function logRows(page: Page) {
 
 /** Open a Logs URL, reloading until the journal has the line (tee may lag). */
 async function openUntil(page: Page, url: string, text: string): Promise<void> {
-	await expect(async () => {
-		await page.goto(url);
-		await expect(page.getByTestId("logs-table")).toContainText(text, {
-			timeout: 2_000,
-		});
-	}).toPass({ timeout: 20_000 });
+	await openLogsUntil(page, url, () =>
+		expect(page.getByTestId("logs-table")).toContainText(text, { timeout: 2_000 }),
+	);
 }
 
 test.describe("admin logs", () => {

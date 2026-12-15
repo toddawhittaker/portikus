@@ -180,6 +180,9 @@ test("the instructor watches, cannot type until allowed, then types, and End clo
 	context,
 	browser,
 }) => {
+	// Two signed-in browsers, three echo round trips and eight axe passes:
+	// each step is quick, but together they pass 30 s on a loaded machine.
+	test.setTimeout(60_000);
 	const setup = await setUp(page, context, browser);
 	try {
 		const instructor = setup.instructor;
@@ -374,19 +377,20 @@ test("the instructor opens a preview of the student's server in a new tab", asyn
 			setup.instructorContext.waitForEvent("page"),
 			previews.getByRole("button", { name: `Open in new tab, port ${port}` }).click(),
 		]);
+		// The tab passes through the clearing host first (BROWSER-HANDLING.md
+		// section 16.4), so wait for the port's own host, not any preview host.
 		await expect
 			.poll(
 				() => {
 					try {
-						return new URL(tab.url()).hostname.endsWith(PREVIEW_SUFFIX);
+						return new URL(tab.url()).hostname;
 					} catch {
-						return false;
+						return "";
 					}
 				},
 				{ timeout: 20_000 },
 			)
-			.toBe(true);
-		expect(new URL(tab.url()).hostname).toContain(`-${port}${PREVIEW_SUFFIX}`);
+			.toContain(`-${port}${PREVIEW_SUFFIX}`);
 		await expect(tab.locator("h1")).toHaveText("Ada's app", { timeout: 20_000 });
 		// The tab cannot reach back into the instructor's Portikus page.
 		expect(await tab.evaluate(() => window.opener)).toBeNull();

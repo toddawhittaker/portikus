@@ -81,3 +81,25 @@ export async function openDetail(
 	}
 	return panel;
 }
+
+/**
+ * Open a Logs tab address until `ready` passes, reloading only once the
+ * page's own read has finished. The API runs two journal reads at a time and
+ * answers the rest "busy" (docs/adr/0036), and a reload does not stop the read
+ * the page had asked for, so reloading sooner keeps the slots full.
+ */
+export async function openLogsUntil(
+	page: Page,
+	url: string,
+	ready: () => Promise<void>,
+): Promise<void> {
+	const settled = page
+		.locator('[data-testid="logs-table"][aria-busy="false"]')
+		.or(page.getByTestId("logs-error"))
+		.or(page.getByTestId("logs-empty"));
+	await expect(async () => {
+		await page.goto(url);
+		await expect(settled.first()).toBeVisible({ timeout: 15_000 });
+		await ready();
+	}).toPass({ timeout: 20_000 });
+}
