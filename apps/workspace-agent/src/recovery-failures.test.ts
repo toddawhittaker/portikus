@@ -12,6 +12,7 @@ import {
 	mkdtemp,
 	readdir,
 	readFile,
+	rename,
 	rm,
 	writeFile,
 } from "node:fs/promises";
@@ -31,6 +32,8 @@ import { buildServer } from "./server.js";
 
 /** Renames whose source path contains this text fail. */
 const failRename = { from: [] as string[] };
+/** Runs once when a restore makes its aside folder, after extraction and before the swap. */
+const beforeSwap: { run?: () => Promise<void> } = {};
 /** When set, the rename that finishes a point waits for this promise. */
 const holdPointRename: { started?: () => void; until?: Promise<void> } = {};
 
@@ -46,7 +49,18 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 		}
 		return actual.rename(from, to);
 	};
-	return { ...actual, rename };
+	const mkdir = (async (
+		path: Parameters<typeof actual.mkdir>[0],
+		options?: unknown,
+	) => {
+		const hook = beforeSwap.run;
+		if (hook && String(path).includes(".portikus-aside-")) {
+			beforeSwap.run = undefined;
+			await hook();
+		}
+		return actual.mkdir(path, options as Parameters<typeof actual.mkdir>[1]);
+	}) as typeof actual.mkdir;
+	return { ...actual, rename, mkdir };
 });
 
 let base: string;
@@ -86,6 +100,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
 	failRename.from = [];
+	beforeSwap.run = undefined;
 	holdPointRename.started = undefined;
 	holdPointRename.until = undefined;
 	process.env.PATH = realPath;
@@ -128,6 +143,61 @@ test("a restore that fails while moving files in puts the project back as it was
 	failRename.from = [`.portikus-restore-${pointId}/src`];
 	await expect(restore(pointId, sha256)).rejects.toThrow();
 	expect(await projectState()).toEqual(before);
+});
+
+test("a project renamed mid-restore is restored in place and a decoy at its name is untouched", async () => {
+	const { pointId, sha256 } = await makePoint();
+	await writeFile(join(project, "a.txt"), "a2\n");
+	await writeFile(join(project, "new.txt"), "new\n");
+	const moved = join(paths.homeDir, "projects", "alpha-moved");
+	beforeSwap.run = async () => {
+		await rename(project, moved);
+		await mkdir(project);
+		await writeFile(join(project, "decoy.txt"), "decoy\n");
+	};
+	await restore(pointId, sha256);
+	expect(beforeSwap.run).toBeUndefined();
+	expect(await readdir(project)).toEqual(["decoy.txt"]);
+	expect(await readFile(join(project, "decoy.txt"), "utf8")).toBe("decoy\n");
+	expect((await readdir(moved)).sort()).toEqual(["a.txt", "src"]);
+	expect(await readFile(join(moved, "a.txt"), "utf8")).toBe("a1\n");
+	expect(await readFile(join(moved, "src", "b.txt"), "utf8")).toBe("b1\n");
+	expect((await readdir(join(paths.homeDir, "projects"))).sort()).toEqual([
+		"alpha",
+		"alpha-moved",
+	]);
+});
+
+test("a rollback after a mid-restore rename puts the files back in the original directory", async () => {
+	const { pointId, sha256 } = await makePoint();
+	await writeFile(join(project, "a.txt"), "a2\n");
+	const moved = join(paths.homeDir, "projects", "alpha-moved");
+	beforeSwap.run = async () => {
+		await rename(project, moved);
+		await mkdir(project);
+		await writeFile(join(project, "decoy.txt"), "decoy\n");
+	};
+	failRename.from = [`.portikus-restore-${pointId}/src`];
+	await expect(restore(pointId, sha256)).rejects.toThrow();
+	expect(await readdir(project)).toEqual(["decoy.txt"]);
+	expect(await readFile(join(moved, "a.txt"), "utf8")).toBe("a2\n");
+	expect(await readFile(join(moved, "src", "b.txt"), "utf8")).toBe("b1\n");
+	expect((await readdir(join(paths.homeDir, "projects"))).sort()).toEqual([
+		"alpha",
+		"alpha-moved",
+	]);
+});
+
+test("a project deleted mid-restore fails the restore and leaves a folder made at its name alone", async () => {
+	const { pointId, sha256 } = await makePoint();
+	beforeSwap.run = async () => {
+		await rm(project, { recursive: true });
+		await mkdir(project);
+		await writeFile(join(project, "decoy.txt"), "decoy\n");
+	};
+	await expect(restore(pointId, sha256)).rejects.toThrow();
+	expect(await readdir(project)).toEqual(["decoy.txt"]);
+	expect(await readdir(join(paths.homeDir, "projects"))).toEqual(["alpha"]);
 });
 
 test("a rollback that fails is RESTORE_INCOMPLETE and keeps the aside copy", async () => {

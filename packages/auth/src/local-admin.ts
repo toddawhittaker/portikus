@@ -17,6 +17,13 @@ export const LOCAL_ADMIN_USER_ID = "local-admin";
 const EXIT_EXISTS_FLAG_SET = 10;
 const EXIT_EXISTS_FLAG_CLEAR = 11;
 
+/** Dex dropped the password between the lookup and the update; nothing changed. */
+class LocalAdminPasswordGone extends Error {
+	constructor() {
+		super("the Dex password disappeared during the reset; nothing changed, try again");
+	}
+}
+
 /** Dex already holds another password with the email the new one needs. */
 export class LocalAdminEmailTaken extends Error {
 	constructor() {
@@ -129,7 +136,8 @@ export async function resetLocalAdmin(
 		});
 		// Last, so a refusal rolls the account back with it.
 		if (existing) {
-			await dex.updatePassword(existing.email, hash);
+			const updated = await dex.updatePassword(existing.email, hash);
+			if (updated === "not_found") throw new LocalAdminPasswordGone();
 		} else {
 			const created = await dex.createPassword({
 				email,
@@ -208,7 +216,7 @@ export async function runResetAdmin(
 		io.stderr(`Local administrator ${result.email} ${result.outcome}.\n`);
 		return 0;
 	} catch (err) {
-		if (err instanceof LocalAdminEmailTaken) {
+		if (err instanceof LocalAdminEmailTaken || err instanceof LocalAdminPasswordGone) {
 			io.stderr(`${err.message}\n`);
 			return 1;
 		}
