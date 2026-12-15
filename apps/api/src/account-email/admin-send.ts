@@ -1,5 +1,6 @@
-import { recordAudit } from "@portikus/db";
+import { type Database, recordAudit } from "@portikus/db";
 import type { FastifyReply } from "fastify";
+import type { Kysely } from "kysely";
 import type { ServerDeps } from "../deps.js";
 import { sendError } from "../http.js";
 import { createStoredCounter, type StoredCounter } from "../stored-counter.js";
@@ -28,14 +29,23 @@ const ONE_HOUR_MS = 60 * 60_000;
 
 export type AdminSendResult = "sent" | "throttled" | "disabled" | "no-smtp" | "failed";
 
+/**
+ * Where a set-password link goes: an address, or a lookup run under the
+ * account's row lock that answers null when the account has none.
+ */
+export type LinkAddress = string | ((trx: Kysely<Database>) => Promise<string | null>);
+
 export interface AdminSender {
-	/** Issue a link and email it to the address Dex holds for the account. */
+	/**
+	 * Issue a link and email it to the account's address; "no_address" when
+	 * the lookup found none, and nothing was issued or sent.
+	 */
 	setPasswordLink(input: {
 		userId: string;
 		actorId: string;
 		purpose: AccountEmailPurpose;
-		to: string;
-	}): Promise<AdminSendResult>;
+		to: LinkAddress;
+	}): Promise<AdminSendResult | "no_address">;
 	/** Email an SSO invitation, which carries no token. */
 	invitation(input: {
 		invitationId: string;
@@ -85,13 +95,29 @@ export function createAdminSender(deps: ServerDeps): AdminSender {
 	return {
 		async setPasswordLink({ userId, actorId, purpose, to }) {
 			if (!(await allowed(`user:${userId}`, actorId, userId))) return "throttled";
-			const issued = await issueAccountEmailToken(db, {
-				userId,
-				purpose,
-				createdBy: actorId,
+			// An email change takes this lock to move the address and end the
+			// account's links, so the address read here is the one the link is
+			// issued for: never one the account has left (SPEC.md section 5.3).
+			const locked = await db.transaction().execute(async (trx) => {
+				await trx
+					.selectFrom("users")
+					.select("id")
+					.where("id", "=", userId)
+					.forUpdate()
+					.execute();
+				const address = typeof to === "string" ? to : await to(trx);
+				if (address === null) return null;
+				const issued = await issueAccountEmailToken(trx, {
+					userId,
+					purpose,
+					createdBy: actorId,
+				});
+				return { address, issued };
 			});
+			if (locked === null) return "no_address";
+			const { address, issued } = locked;
 			const build = purpose === "invite" ? inviteMessage : resetMessage;
-			const result = await send(to, build(config.PUBLIC_URL, issued.token));
+			const result = await send(address, build(config.PUBLIC_URL, issued.token));
 			try {
 				// The row id only, never the token or the address (SPEC.md section 24.8).
 				await recordAudit(db, {
