@@ -834,7 +834,7 @@ test("a Codex chat names Codex in its empty state and announcements", () => {
 });
 
 /** The chat in a work area that can swap it, with the terminal calls it makes. */
-function drawSwappable(options: { createFails?: boolean } = {}) {
+function drawSwappable(options: { createFails?: boolean; patchFails?: boolean } = {}) {
 	const layout = { replaceLeaf: vi.fn(), setFocused: vi.fn() };
 	const calls: { method: string; url: string; body?: unknown }[] = [];
 	vi.stubGlobal(
@@ -866,6 +866,12 @@ function drawSwappable(options: { createFails?: boolean } = {}) {
 					agent: "codex",
 					endedAt: null,
 				});
+			}
+			if (method === "PATCH" && options.patchFails) {
+				return Response.json(
+					{ code: "CHAT_BUSY", message: "The chat cannot switch agents now" },
+					{ status: 409 },
+				);
 			}
 			if (method === "PATCH") {
 				return Response.json({
@@ -995,6 +1001,53 @@ test("a chat with history swaps its agent in place through the API, and says the
 	// The tab stays; nothing is created, replaced or closed.
 	expect(layout.replaceLeaf).not.toHaveBeenCalled();
 	expect(screen.getByTestId("composer-agent").textContent).toBe("Agent Codex");
+});
+
+test("a swap in place reconnects to the new agent's chat well before the usual 3 s retry", async () => {
+	const { calls } = drawSwappable();
+	snapshot();
+	emit("settings", { agent: "claude", model: "opus", effort: "medium", mode: "auto" });
+	replayTurn(1_000, 1_000, "hi", "hello");
+	chooseAgent("Codex");
+	await vi.waitFor(() =>
+		expect(calls.some((call) => call.method === "PATCH")).toBe(true),
+	);
+	// The old host goes when the new one replaces it; the new one is ready at once.
+	act(() => latest().onclose?.({ code: 1000 }));
+	act(() => vi.advanceTimersByTime(500));
+	expect(FakeWebSocket.all).toHaveLength(2);
+	open();
+	seq = 0;
+	snapshot();
+	emit("settings", {
+		agent: "codex",
+		model: "gpt-5.5",
+		effort: "medium",
+		mode: "auto",
+	});
+	expect(screen.getByTestId("chat-composer-status").textContent).toBe(
+		"Now chatting with Codex",
+	);
+	expect(screen.getByTestId("chat-connection").textContent).toBe("");
+});
+
+test("a refused swap takes back the quick reconnect, so a later drop waits the usual 3 s", async () => {
+	const { calls } = drawSwappable({ patchFails: true });
+	snapshot();
+	emit("settings", { agent: "claude", model: "opus", effort: "medium", mode: "auto" });
+	replayTurn(1_000, 1_000, "hi", "hello");
+	chooseAgent("Codex");
+	await vi.waitFor(() =>
+		expect(calls.some((call) => call.method === "PATCH")).toBe(true),
+	);
+	await vi.waitFor(() =>
+		expect(screen.getByTestId("composer-agent").textContent).toBe("Agent Claude Code"),
+	);
+	act(() => latest().onclose?.({ code: 1006 }));
+	act(() => vi.advanceTimersByTime(2_999));
+	expect(FakeWebSocket.all).toHaveLength(1);
+	act(() => vi.advanceTimersByTime(1));
+	expect(FakeWebSocket.all).toHaveLength(2);
 });
 
 test("after a swap the divider says what changed, and each stretch keeps its own agent's byline", () => {

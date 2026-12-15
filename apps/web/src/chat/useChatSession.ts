@@ -7,7 +7,7 @@ import {
 import { useEffect, useState } from "react";
 import { z } from "zod";
 import { request, sendJson } from "../api/request.js";
-import { chatSocketPath } from "./chatSocket.js";
+import { type ChatSocket, chatSocketPath } from "./chatSocket.js";
 import {
 	type ChatSettings,
 	type ChatStore,
@@ -73,6 +73,14 @@ export function changeToward(
 	return Object.keys(change).length > 0 ? change : null;
 }
 
+/** Tell the socket its host is about to be replaced by an agent swap, or not after all. */
+export type ChatRestart = Pick<ChatSocket, "expectRestart" | "endRestart">;
+
+export interface ChatSession {
+	store: ChatStore;
+	restart: ChatRestart;
+}
+
 /**
  * The store for one chat tab, connected for as long as the view is mounted.
  * Closing the socket never stops the session; deleting the tab does. Every
@@ -86,9 +94,12 @@ export function useChatSession(
 	workspaceId: string,
 	projectId: string,
 	terminalId: string,
-): ChatStore {
+): ChatSession {
 	const [session] = useState(() => {
-		const link: { send: ChatTransport } = { send: () => false };
+		const link: { send: ChatTransport; socket: ChatRestart | null } = {
+			send: () => false,
+			socket: null,
+		};
 		// A student's change, sent and not yet confirmed by a `settings` event.
 		const asked = { change: false };
 		const store = createChatStore((message) => {
@@ -96,15 +107,21 @@ export function useChatSession(
 			if (sent && message.type === "set") asked.change = true;
 			return sent;
 		});
-		return { link, store, asked };
+		const restart: ChatRestart = {
+			expectRestart: () => link.socket?.expectRestart(),
+			endRestart: () => link.socket?.endRestart(),
+		};
+		return { link, store, asked, restart };
 	});
 
 	useEffect(() => {
 		const { link, store } = session;
 		const socket = connectChatStore(chatSocketPath(workspaceId, terminalId), store);
 		link.send = socket.send;
+		link.socket = socket;
 		return () => {
 			link.send = () => false;
+			link.socket = null;
 			socket.stop();
 		};
 	}, [session, workspaceId, terminalId]);
@@ -158,5 +175,5 @@ export function useChatSession(
 		};
 	}, [session, workspaceId, projectId]);
 
-	return session.store;
+	return { store: session.store, restart: session.restart };
 }

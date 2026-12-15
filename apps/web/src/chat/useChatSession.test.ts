@@ -22,6 +22,8 @@ vi.mock("./chatSocket.js", () => ({
 				return true;
 			},
 			stop: () => {},
+			expectRestart: () => {},
+			endRestart: () => {},
 		};
 	},
 }));
@@ -70,7 +72,7 @@ async function open() {
 	const view = renderHook(() => useChatSession("w1", "p1", "t1"));
 	act(() => events.onOpen());
 	await waitFor(() => expect(fetch).toHaveBeenCalled());
-	return view.result.current;
+	return view.result.current.store;
 }
 
 test("a new chat is brought to the stored values once, and that echo is not saved", async () => {
