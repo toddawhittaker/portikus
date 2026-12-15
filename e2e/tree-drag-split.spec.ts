@@ -104,11 +104,6 @@ test.describe("tree file dragged onto a pane edge", () => {
 			.poll(() => panesIn(page, terminalId))
 			.toEqual([`terminal-leaf-${terminalId}`, "file-frame-notes.md"]);
 		await expect(page.getByTestId("drop-zone-file:notes.md")).toHaveCount(0);
-		// Let notes.md's editor finish loading: a drop while Monaco mounts under
-		// the pointer can be lost.
-		await expect(
-			page.getByTestId("file-frame-notes.md").locator(".monaco-editor").first(),
-		).toBeVisible({ timeout: 60_000 });
 
 		await carryRow(page, "other.md", await bottomEdgeOf(page, "file-frame-notes.md"));
 		await expect(page.getByTestId("drop-zone-file:notes.md")).toHaveAttribute(
@@ -126,6 +121,58 @@ test.describe("tree file dragged onto a pane edge", () => {
 				"file-frame-other.md",
 			]);
 		await page.screenshot({ path: "screenshots/tree-drag-split.png" });
+	});
+
+	test("a drop on a pane edge lands while the editor under the pointer is still loading", async ({
+		page,
+		context,
+	}) => {
+		const student = await createStudent(context);
+		const { terminalId } = await setUp(page, student, "Tree fast drop");
+		// Hold the code editor's chunk, so notes.md shows its loading page
+		// until the second drag is over it.
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await page.route(/\/src\/editor\/CodeEditor\.tsx/, async (route) => {
+			await held;
+			await route.continue();
+		});
+
+		await carryRow(
+			page,
+			"notes.md",
+			await rightEdgeOf(page, `terminal-leaf-${terminalId}`),
+		);
+		await page.mouse.up();
+		const notes = page.getByTestId("file-frame-notes.md");
+		await expect(notes.locator(".pk-file-opening")).toBeVisible();
+
+		const box = await notes.boundingBox();
+		if (!box) throw new Error("notes.md is not on screen");
+		// Over the raw text side of the Markdown split, near the bottom edge.
+		const edge = { x: box.x + box.width * 0.3, y: box.y + box.height * 0.9 };
+		await carryRow(page, "other.md", edge);
+		await expect(page.getByTestId("drop-zone-file:notes.md")).toHaveAttribute(
+			"data-edge",
+			"bottom",
+		);
+		// The editor replaces the loading page under the still pointer, so the
+		// next drag event, the one the release sends, is a dragenter.
+		release();
+		await expect(notes.locator(".monaco-editor").first()).toBeVisible({
+			timeout: 60_000,
+		});
+		await page.mouse.up();
+
+		await expect
+			.poll(() => panesIn(page, terminalId))
+			.toEqual([
+				`terminal-leaf-${terminalId}`,
+				"file-frame-notes.md",
+				"file-frame-other.md",
+			]);
 	});
 
 	test("an already open file dropped on a pane edge moves there, not twice", async ({

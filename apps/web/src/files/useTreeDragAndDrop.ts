@@ -112,6 +112,21 @@ export function useTreeDragAndDrop({
 		[rowState, targetsFor],
 	);
 
+	/**
+	 * Light up where a drag would land, and accept it there. Only a place
+	 * that accepts the drop cancels the browser's refusal. A dragenter counts
+	 * as much as a dragover: it is the event the browser sends when a new
+	 * element comes under a still pointer, and one left uncancelled refuses
+	 * the drop.
+	 */
+	function accept(event: DragEvent, kind: "move" | "upload") {
+		const dir = landing(kind, event.target);
+		setDropDir(dir);
+		if (dir === null) return;
+		event.preventDefault();
+		event.dataTransfer.dropEffect = kind === "move" ? "move" : "copy";
+	}
+
 	/** On the pane: where a drag is, and what a drop does. */
 	const paneHandlers = {
 		onDragEnter: (event: DragEvent) => {
@@ -119,17 +134,12 @@ export function useTreeDragAndDrop({
 			if (!kind) return;
 			depth.current += 1;
 			if (kind === "upload") setUploadDrag(true);
-			setDropDir(landing(kind, event.target));
+			accept(event, kind);
 		},
 		onDragOver: (event: DragEvent) => {
 			const kind = dragKind(event);
 			if (!kind) return;
-			const dir = landing(kind, event.target);
-			setDropDir(dir);
-			// Only a place that accepts the drop cancels the browser's refusal.
-			if (dir === null) return;
-			event.preventDefault();
-			event.dataTransfer.dropEffect = kind === "move" ? "move" : "copy";
+			accept(event, kind);
 		},
 		onDragLeave: () => {
 			if (depth.current === 0) return;

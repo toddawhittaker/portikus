@@ -75,6 +75,9 @@ export function TreeFileDrop({ area, layout, onTarget, onDrop }: TreeFileDropPro
 			return null;
 		}
 
+		// The browser sends a dragenter, not a dragover, when the element under
+		// a still pointer changes, as when the editor replaces its loading page.
+		// An uncancelled dragenter refuses the drop, so both are handled alike.
 		function onDragOver(event: DragEvent) {
 			const found = targetOf(event);
 			show(found?.target ?? null);
@@ -104,11 +107,13 @@ export function TreeFileDrop({ area, layout, onTarget, onDrop }: TreeFileDropPro
 			show(null);
 		}
 
+		element.addEventListener("dragenter", onDragOver, true);
 		element.addEventListener("dragover", onDragOver, true);
 		element.addEventListener("dragleave", onDragLeave, true);
 		element.addEventListener("drop", onDrop, true);
 		document.addEventListener("dragend", onDragEnd, true);
 		return () => {
+			element.removeEventListener("dragenter", onDragOver, true);
 			element.removeEventListener("dragover", onDragOver, true);
 			element.removeEventListener("dragleave", onDragLeave, true);
 			element.removeEventListener("drop", onDrop, true);
