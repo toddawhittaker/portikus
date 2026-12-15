@@ -1,9 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_CHAT_IMAGE_BYTES } from "@portikus/contracts";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { splitAttachmentLines, userContent } from "./attachments.js";
+import { readImage, splitAttachmentLines, userContent } from "./attachments.js";
 
 const PNG = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGP4z8AARwzEcQCukw/x0F8jngAAAABJRU5ErkJggg==",
@@ -123,5 +124,18 @@ describe("attachment lines on replay", () => {
 
 	test("text without attachment lines is unchanged", () => {
 		expect(splitAttachmentLines("plain")).toEqual({ text: "plain", attachments: [] });
+	});
+});
+
+describe("readImage opens the file once", () => {
+	test("a named pipe is refused without blocking", async () => {
+		execFileSync("mkfifo", [join(project, "pipe.png")]);
+		await expect(readImage(join(project, "pipe.png"), "image/png")).rejects.toThrow(
+			"image is too large to attach",
+		);
+	});
+
+	test("a link at the path is not followed", async () => {
+		await expect(readImage(join(project, "escape.png"), "image/png")).rejects.toThrow();
 	});
 });

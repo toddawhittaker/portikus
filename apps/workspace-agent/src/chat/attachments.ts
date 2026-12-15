@@ -1,4 +1,5 @@
-import { readFile, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import {
 	type ChatAttachment,
@@ -47,11 +48,22 @@ export async function readImage(
 	path: string,
 	mediaType: ChatImageMediaType,
 ): Promise<Buffer> {
-	const info = await stat(path);
-	if (!info.isFile() || info.size > MAX_CHAT_IMAGE_BYTES) {
-		throw new AgentFailure("BAD_REQUEST", "image is too large to attach");
+	// One open, never blocking on a pipe and never following a link; every
+	// check and the read use this handle, so the file cannot change between them.
+	const handle = await open(
+		path,
+		constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+	);
+	let data: Buffer;
+	try {
+		const info = await handle.stat();
+		if (!info.isFile() || info.size > MAX_CHAT_IMAGE_BYTES) {
+			throw new AgentFailure("BAD_REQUEST", "image is too large to attach");
+		}
+		data = await handle.readFile();
+	} finally {
+		await handle.close();
 	}
-	const data = await readFile(path);
 	if (data.length > MAX_CHAT_IMAGE_BYTES || !looksLike(mediaType, data)) {
 		throw new AgentFailure("BAD_REQUEST", "file is not the image its name says");
 	}

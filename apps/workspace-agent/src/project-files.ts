@@ -15,9 +15,10 @@ import {
 	unlink,
 	writeFile,
 } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { HANDOFF_NOTES_DIR } from "@portikus/contracts";
+import { locate } from "./beneath.js";
 import { readBounded } from "./bounded-read.js";
 import { errorCode } from "./errors.js";
 import { readFileAt, writeFileAt } from "./files.js";
@@ -361,16 +362,21 @@ export async function readHandoffNote(
 	return (body as Buffer).toString("utf8");
 }
 
-/** Replace a saved handoff note's text, by rename, as the file API saves a file. */
+/**
+ * Replace a saved handoff note's text, by rename, as the file API saves a
+ * file. A linked `.portikus` or `handoffs` folder is refused first, because
+ * the write itself would follow a link that stays in the project.
+ */
 export async function rewriteHandoffNote(
 	projectPath: string,
 	relPath: string,
 	markdown: string,
 ): Promise<void> {
 	const note = handoffNotePath(projectPath, relPath);
-	await withNoteProject(projectPath, (project) =>
-		writeFileAt(project, note, Readable.from([Buffer.from(markdown, "utf8")]), {
+	await withNoteProject(projectPath, async (project) => {
+		await locate(project, dirname(note), { follow: false, noLinks: true });
+		await writeFileAt(project, note, Readable.from([Buffer.from(markdown, "utf8")]), {
 			ifMatch: "*",
-		}),
-	);
+		});
+	});
 }
