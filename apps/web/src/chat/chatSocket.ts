@@ -42,7 +42,7 @@ export interface ChatSocket {
  * The first wait after a host is replaced. The workspace agent holds the
  * attach until the new host listens, so a ready host costs only this.
  */
-export const RESTART_RECONNECT_MS = 250;
+const RESTART_RECONNECT_MS = 250;
 
 /** A swap the host never takes up is taken back after a minute (SPEC.md §10.8). */
 const RESTART_WINDOW_MS = 60_000;
