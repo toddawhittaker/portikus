@@ -238,18 +238,49 @@ async function lockAccount(trx: Kysely<Database>, userId: string): Promise<void>
 }
 
 /**
+ * Under the account's lock, whether the enrolling session still stands: it
+ * was not ended meanwhile, and, at the enrolment gate, no other session gave
+ * the account a factor first (SPEC.md section 5.3).
+ */
+async function sessionStillEnrols(
+	trx: Kysely<Database>,
+	userId: string,
+	sessionId: string,
+): Promise<boolean> {
+	const session = await trx
+		.selectFrom("sessions")
+		.select("second_factor_at")
+		.where("id", "=", sessionId)
+		.where("user_id", "=", userId)
+		.executeTakeFirst();
+	if (!session) return false;
+	if (session.second_factor_at !== null) return true;
+	const factor = await trx
+		.selectFrom("user_second_factors")
+		.select("id")
+		.where("user_id", "=", userId)
+		.executeTakeFirst();
+	return factor === undefined;
+}
+
+/**
  * Store a confirmed factor and a fresh set of recovery codes, mark a
  * session still at the enrolment gate as checked, and audit it, in one transaction. Returns the codes,
- * the only time they exist in plain text. Accepts the db or a transaction.
+ * the only time they exist in plain text, or "session_ended", having
+ * written nothing, when the session no longer stands. Accepts the db or a
+ * transaction.
  */
 export async function storeFactor(
 	db: Kysely<Database>,
 	input: NewFactor,
-): Promise<string[]> {
+): Promise<string[] | "session_ended"> {
 	if (!db.isTransaction) {
 		return db.transaction().execute((trx) => storeFactor(trx, input));
 	}
 	await lockAccount(db, input.userId);
+	if (!(await sessionStillEnrols(db, input.userId, input.sessionId))) {
+		return "session_ended";
+	}
 	const now = new Date().toISOString();
 	const factor = await db
 		.insertInto("user_second_factors")
@@ -286,13 +317,14 @@ export async function storeFactor(
  * `storeFactor`). A started enrolment is used up by the factor it makes:
  * under the account's lock, a secret the account already holds is refused,
  * so parallel or repeated confirmations make one factor and one set of
- * recovery codes. Returns null when refused. Accepts the db or a transaction.
+ * recovery codes. Returns null when refused, and "session_ended" as
+ * `storeFactor` does. Accepts the db or a transaction.
  */
 export async function enrolTotp(
 	db: Kysely<Database>,
 	key: Buffer,
 	input: EnrolTotpInput,
-): Promise<string[] | null> {
+): Promise<string[] | null | "session_ended"> {
 	if (!db.isTransaction) {
 		return db.transaction().execute((trx) => enrolTotp(trx, key, input));
 	}

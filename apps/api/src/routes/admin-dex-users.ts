@@ -32,6 +32,9 @@ import { credentialsChanged } from "../sessions/end-sessions.js";
 import { requestMetadata } from "../sessions/start-session.js";
 import { requireStepUp } from "../sessions/step-up.js";
 
+/** Dex dropped the password between the lookup and the update. */
+class PasswordGone extends Error {}
+
 /**
  * Add, reset the password of, and remove standalone Dex users
  * (ADR 0028). The routes answer 404 unless the site runs Dex's
@@ -183,7 +186,7 @@ export function registerAdminDexUserRoutes(
 			}
 			if (found.found === "not_local") return notLocal(reply);
 			const hash = await hashDexPassword(password);
-			const updated = await db.transaction().execute(async (trx) => {
+			await db.transaction().execute(async (trx) => {
 				await credentialsChanged(trx, id);
 				await trx
 					.updateTable("users")
@@ -205,10 +208,12 @@ export function registerAdminDexUserRoutes(
 					reason: "password_reset",
 					...requestMetadata(request),
 				});
-				return viaDex(dex.updatePassword(found.email, hash));
+				// Last, so a password Dex no longer holds rolls the reset back.
+				const updated = await viaDex(dex.updatePassword(found.email, hash));
+				if (updated === "not_found") throw new PasswordGone();
 			});
-			if (updated === "not_found") return notLocal(reply);
 		} catch (err) {
+			if (err instanceof PasswordGone) return notLocal(reply);
 			return dexUnavailable(request, reply, err);
 		}
 		const out: DexPasswordResponse = { password };
@@ -328,12 +333,24 @@ export function registerAdminDexUserRoutes(
 			if (found.found === "not_local") return notLocal(reply);
 			if (!(await accountEmailEnabled(db)))
 				return sendAdminSendFailure(reply, "disabled");
-			const result = await sender.setPasswordLink({
-				userId: id,
-				actorId: actor.id,
-				purpose: "reset",
-				to: found.email,
-			});
+			let result: Awaited<ReturnType<typeof sender.setPasswordLink>>;
+			try {
+				result = await sender.setPasswordLink({
+					userId: id,
+					actorId: actor.id,
+					purpose: "reset",
+					// Read again under the account's lock: the address may have moved since.
+					to: async (trx) => {
+						const locked = await findDexPasswords(trx, dex, id);
+						return locked.found === "yes" && locked.current
+							? locked.current.email
+							: null;
+					},
+				});
+			} catch (err) {
+				return dexUnavailable(request, reply, err);
+			}
+			if (result === "no_address") return notLocal(reply);
 			if (result !== "sent") return sendAdminSendFailure(reply, result);
 			return reply.status(204).send();
 		},

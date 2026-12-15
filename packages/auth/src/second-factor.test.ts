@@ -203,7 +203,7 @@ describe("second factors in the database", () => {
 			actor: `user:${userId}`,
 			metadata: {},
 		});
-		if (!codes) throw new Error("the enrolment was refused");
+		if (!Array.isArray(codes)) throw new Error("the enrolment was refused");
 		return { secret, codes };
 	}
 
@@ -366,6 +366,64 @@ describe("second factors in the database", () => {
 				.execute();
 			expect(factors).toHaveLength(1);
 			expect(codes).toHaveLength(10);
+		},
+	);
+
+	async function storedCounts() {
+		const factors = await t.db.selectFrom("user_second_factors").select("id").execute();
+		const codes = await t.db
+			.selectFrom("user_recovery_codes")
+			.select("code_hash")
+			.execute();
+		const audits = await t.db
+			.selectFrom("audit_events")
+			.select("id")
+			.where("action", "=", "auth.second_factor_enrolled")
+			.execute();
+		return { factors: factors.length, codes: codes.length, audits: audits.length };
+	}
+
+	function enrolWith(userId: string, sessionToken: string) {
+		return enrolTotp(t.db, key, {
+			userId,
+			secret: generateTotpSecret(),
+			label: "Phone",
+			step: totpStep(Date.now()),
+			sessionId: hashSessionToken(sessionToken),
+			actor: `user:${userId}`,
+			metadata: {},
+		});
+	}
+
+	dbTest("an enrolment whose session has ended writes nothing", async () => {
+		const userId = await localUser();
+		const session = await createSession(t.db, userId, 3600, {
+			method: "oidc",
+			courseUserId: null,
+		});
+		await t.db.deleteFrom("sessions").where("user_id", "=", userId).execute();
+		expect(await enrolWith(userId, session.token)).toBe("session_ended");
+		expect(await storedCounts()).toEqual({ factors: 0, codes: 0, audits: 0 });
+	});
+
+	dbTest(
+		"a gate session is refused once another session gave the account a factor",
+		async () => {
+			const userId = await localUser();
+			const first = await createSession(t.db, userId, 3600, {
+				method: "oidc",
+				courseUserId: null,
+			});
+			const second = await createSession(t.db, userId, 3600, {
+				method: "oidc",
+				courseUserId: null,
+			});
+			await enrol(userId, first.token);
+			const before = await storedCounts();
+			expect(await enrolWith(userId, second.token)).toBe("session_ended");
+			expect(await storedCounts()).toEqual(before);
+			// A session past the gate may still add a factor.
+			expect(Array.isArray(await enrolWith(userId, first.token))).toBe(true);
 		},
 	);
 

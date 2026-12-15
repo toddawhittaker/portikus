@@ -36,17 +36,21 @@ const REFUSALS = {
 /**
  * True when the SSO account's role is above the course account's role from
  * its last launch (`provider_role`): an administrator's link must never
- * hand a student an instructor's account (SPEC.md section 24).
+ * hand a student an instructor's account (SPEC.md section 24). Run in the
+ * link's transaction: both rows stay locked, in linkAccounts' order, so the
+ * roles compared are the ones the link acts on.
  */
 async function ssoRoleIsHigher(
-	db: Kysely<Database>,
+	trx: Kysely<Database>,
 	courseUserId: string,
 	userId: string,
 ): Promise<boolean> {
-	const rows = await db
+	const rows = await trx
 		.selectFrom("users")
 		.select(["id", "role", "provider_role"])
 		.where("id", "in", [courseUserId, userId])
+		.orderBy("id")
+		.forUpdate()
 		.execute();
 	const course = rows.find((r) => r.id === courseUserId);
 	const sso = rows.find((r) => r.id === userId);
