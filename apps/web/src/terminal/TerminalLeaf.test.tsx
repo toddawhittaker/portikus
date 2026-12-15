@@ -481,16 +481,17 @@ const RIGHT_EDGE = { clientX: 290, clientY: 150 };
 
 /** jsdom has no DragEvent, so the pointer position is put on the event by hand. */
 function drag(
-	type: "dragOver" | "drop",
+	type: "dragEnter" | "dragOver" | "drop",
 	target: Element,
 	init: { dataTransfer: ReturnType<typeof dragData> } & Partial<typeof MIDDLE>,
-) {
+): Event {
 	const event = createEvent[type](target, { dataTransfer: init.dataTransfer });
 	Object.defineProperties(event, {
 		clientX: { value: init.clientX ?? 0 },
 		clientY: { value: init.clientY ?? 0 },
 	});
 	fireEvent(target, event);
+	return event;
 }
 
 /** A real tree drag records its rows in the page; forged drag data does not. */
@@ -514,6 +515,24 @@ test("a tree row dropped on the middle types its quoted absolute path, without E
 	drag("drop", target, { dataTransfer, ...MIDDLE });
 	expect(typed).toHaveBeenCalledExactlyOnceWith(`'${PATH_START}/my docs/a b.md' `);
 	expect(screen.queryByTestId(`file-drop-target-${terminal.id}`)).toBeNull();
+});
+
+test("a drag entering the middle is cancelled like a drag over it, and the edge is not", () => {
+	renderLeaf();
+	sizePane();
+	const target = screen.getByTestId(PANE_ID);
+	dragTreeRows("a.md");
+	const dataTransfer = dragData([TREE_DRAG_TYPE], { [TREE_DRAG_TYPE]: "a.md" });
+	expect(drag("dragEnter", target, { dataTransfer, ...MIDDLE }).defaultPrevented).toBe(
+		true,
+	);
+	expect(
+		drag("dragEnter", target, { dataTransfer, ...RIGHT_EDGE }).defaultPrevented,
+	).toBe(false);
+	const text = dragData(["text/plain"], {});
+	expect(
+		drag("dragEnter", target, { dataTransfer: text, ...MIDDLE }).defaultPrevented,
+	).toBe(false);
 });
 
 test("a tree selection types every path, space separated", () => {

@@ -147,6 +147,10 @@ export function TerminalLeaf({
 		return zone === "center" ? kind : null;
 	}
 
+	/**
+	 * Chrome sends a `dragenter` when the element under a still pointer
+	 * changes, and refuses the drop unless that one is cancelled too.
+	 */
 	function onDragOver(event: DragEvent) {
 		const kind = acceptedKind(event);
 		setDropActive(kind !== null);
@@ -341,6 +345,7 @@ export function TerminalLeaf({
 				<div
 					ref={dropHost}
 					style={{ display: "contents" }}
+					onDragEnter={onDragOver}
 					onDragOver={onDragOver}
 					onDragLeave={onDragLeave}
 					onDrop={onDrop}

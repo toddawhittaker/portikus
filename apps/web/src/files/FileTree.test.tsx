@@ -1243,11 +1243,16 @@ describe("the file tree", () => {
 		expect(source.getAttribute("data-dragging")).toBe("true");
 
 		// Over its own folder, the project root, nothing lights up.
-		fireEvent.dragEnter(screen.getByTestId("file-tree-space-drop"), { dataTransfer });
+		expect(
+			fireEvent.dragEnter(screen.getByTestId("file-tree-space-drop"), { dataTransfer }),
+		).toBe(true);
 		expect(
 			screen.getByTestId("file-tree-space-drop").getAttribute("data-drop-over"),
 		).toBeNull();
 
+		// The first event over a newly drawn row is a dragenter; left
+		// uncancelled, the browser would refuse the drop.
+		expect(fireEvent.dragEnter(folder as Element, { dataTransfer })).toBe(false);
 		fireEvent.dragOver(folder as Element, { dataTransfer });
 		expect(folder?.className).toContain("is-drop-target");
 		fireEvent.drop(folder as Element, { dataTransfer });
