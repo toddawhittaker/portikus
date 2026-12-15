@@ -7,6 +7,7 @@ import {
 	JournalReader,
 	journalArgs,
 	LogsBusyError,
+	LogsCancelledError,
 	LogsUnavailableError,
 	MAX_CONCURRENT_READS,
 	MAX_SCAN_ENTRIES,
@@ -251,6 +252,29 @@ describe("JournalReader", () => {
 		const third = reader.read({ reverse: true }, () => "continue");
 		calls[2]?.child.finish([]);
 		await expect(third).resolves.toEqual({ lastCursor: null, reason: "end" });
+	});
+
+	test("a read whose request is cancelled kills journalctl and frees its slot at once", async () => {
+		const { spawn, calls } = fakeSpawn();
+		const reader = new JournalReader({ path: "j", spawn, maxConcurrent: 1 });
+		const cancel = new AbortController();
+		const done = reader.read({ reverse: true }, () => "continue", cancel.signal);
+		// A process stuck in disk I/O never closes; the slot is freed anyway.
+		if (calls[0]) calls[0].child.stuck = true;
+		cancel.abort();
+		await expect(done).rejects.toBeInstanceOf(LogsCancelledError);
+		expect(calls[0]?.child.killed).toBe("SIGKILL");
+		const next = reader.read({ reverse: true }, () => "continue");
+		calls[1]?.child.finish([]);
+		await expect(next).resolves.toEqual({ lastCursor: null, reason: "end" });
+	});
+
+	test("a request already cancelled starts no journalctl", async () => {
+		const { spawn, calls } = fakeSpawn();
+		const reader = new JournalReader({ path: "j", spawn });
+		const done = reader.read({ reverse: true }, () => "continue", AbortSignal.abort());
+		await expect(done).rejects.toBeInstanceOf(LogsCancelledError);
+		expect(calls).toHaveLength(0);
 	});
 
 	test("a missing journalctl is unavailable", async () => {
