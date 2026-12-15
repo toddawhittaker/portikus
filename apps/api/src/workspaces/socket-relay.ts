@@ -189,9 +189,11 @@ export function startRelay(options: RelayOptions): Relay & { done: Promise<void>
 	let lastSessionCheck = performance.now();
 	// When the last check that succeeded finished.
 	let lastGoodCheck = lastSessionCheck;
-	// A helper's check that never settles must not be joined by another each
-	// second. Owners keep checking, so a hung query cannot hide a revocation.
-	let checkInFlight = false;
+	// When each check still running began. A helper's check that never settles
+	// is not joined by another. An owner's is joined by one more once it is
+	// older than the deadline, so a hung query cannot hide a revocation and a
+	// slow database sees at most two checks per terminal.
+	const checksInFlight: number[] = [];
 	// Set once the API ends the browser socket. ws keeps delivering frames
 	// for up to 30 seconds while it waits for the peer's close, so nothing
 	// after this point may reach the agent (SPEC.md §24.1).
@@ -228,10 +230,16 @@ export function startRelay(options: RelayOptions): Relay & { done: Promise<void>
 	};
 
 	async function checkSession(): Promise<void> {
-		const guarded = options.stillAllowed !== undefined;
-		if (guarded && checkInFlight) return;
-		if (guarded) checkInFlight = true;
-		lastSessionCheck = performance.now();
+		const started = performance.now();
+		if (checksInFlight.length > 0) {
+			const oldOwnerCheck =
+				options.stillAllowed === undefined &&
+				checksInFlight.length === 1 &&
+				started - (checksInFlight[0] ?? started) >= ACCESS_DEADLINE_MS;
+			if (!oldOwnerCheck) return;
+		}
+		checksInFlight.push(started);
+		lastSessionCheck = started;
 		let refusal: CloseWords | null;
 		try {
 			const user = sessionToken ? await loadOpenSession(db, sessionToken) : null;
@@ -243,7 +251,7 @@ export function startRelay(options: RelayOptions): Relay & { done: Promise<void>
 		} catch {
 			return;
 		} finally {
-			if (guarded) checkInFlight = false;
+			checksInFlight.splice(checksInFlight.indexOf(started), 1);
 		}
 		lastGoodCheck = performance.now();
 		// A late answer after the relay ended changes nothing.

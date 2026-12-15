@@ -10,11 +10,22 @@ import type { AgentClient } from "../agent-client.js";
 import { pipeMessages } from "./message-pipe.js";
 import { pipeTerminal } from "./terminal-pipe.js";
 
-const session = vi.hoisted(() => ({ open: true, fails: false, hangNext: false }));
+const session = vi.hoisted(() => ({
+	open: true,
+	fails: false,
+	hangNext: false,
+	hangAll: false,
+	started: 0,
+	release: [] as Array<(user: object | null) => void>,
+}));
 
 vi.mock("@portikus/auth", () => ({ sessionGate: () => null }));
 vi.mock("../sessions/rotate.js", () => ({
 	loadOpenSession: async () => {
+		session.started += 1;
+		if (session.hangAll) {
+			return new Promise((resolve) => session.release.push(resolve));
+		}
 		if (session.fails) throw new Error("database down");
 		if (session.hangNext) {
 			session.hangNext = false;
@@ -42,6 +53,9 @@ afterEach(async () => {
 	session.open = true;
 	session.fails = false;
 	session.hangNext = false;
+	session.hangAll = false;
+	session.started = 0;
+	session.release.length = 0;
 	for (const close of closers.splice(0)) await close();
 });
 
@@ -494,5 +508,21 @@ test("an owner's terminal is closed by a later check when the first one hangs", 
 	await vi.advanceTimersByTimeAsync(1000);
 	session.open = false;
 	await vi.advanceTimersByTimeAsync(2000);
+	expect(await closed).toEqual({ code: 4401, reason: "session revoked" });
+});
+
+test("an owner's terminal keeps at most two session checks in flight while the database hangs", async () => {
+	const agent = await fakeAgent(true);
+	vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+	const { closed } = await browserOn(terminalPipe()(agent.url));
+	await expect.poll(agent.socket).toBeDefined();
+
+	session.hangAll = true;
+	await vi.advanceTimersByTimeAsync(10_000);
+	expect(session.started).toBe(2);
+
+	// The database answers: the second check, which sees the revocation, lands.
+	session.release[1]?.(null);
+	await vi.advanceTimersByTimeAsync(0);
 	expect(await closed).toEqual({ code: 4401, reason: "session revoked" });
 });

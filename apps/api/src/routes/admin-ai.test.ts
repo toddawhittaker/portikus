@@ -327,6 +327,33 @@ dbDescribe("PUT /admin/ai", () => {
 		});
 	});
 
+	test("a key a student holds for the other provider is refused too (SPEC.md sections 10.6, 24.8)", async () => {
+		await withApp(async (call, app) => {
+			await as(app, "alice");
+			const alice = await world.db
+				.selectFrom("users")
+				.select("id")
+				.where("oidc_subject", "=", "alice")
+				.executeTakeFirstOrThrow();
+			const config = testConfig("http://127.0.0.1:1/unused");
+			const held = `sk-test-${"b2".repeat(20)}`;
+			await world.db
+				.insertInto("agent_provider_keys")
+				.values({
+					user_id: alice.id,
+					provider: "openai",
+					key_sealed: sealAgentKey(config, alice.id, "openai", held),
+					key_hint: held.slice(-4),
+				})
+				.execute();
+
+			const refused = await call("PUT", "/admin/ai", { ...FULL, key: held });
+			expect(refused.statusCode).toBe(400);
+			expect(refused.json()).toMatchObject({ code: "VALIDATION_FAILED" });
+			expect(refused.body).not.toContain(held);
+		});
+	});
+
 	test("fields left out stay as they are", async () => {
 		await withApp(async (call) => {
 			await call("PUT", "/admin/ai", FULL);
