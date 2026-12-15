@@ -114,6 +114,7 @@ run_group() {
     python)
       check python3 -B infra/tests/totp_test.py
       check python3 -B infra/tests/oidc_mock_test.py
+      check python3 -B -m unittest discover -s packaging/rootjob/tests
       check python3 -B -m unittest discover -s packaging/image/tests
       check python3 -B -m unittest discover -s packaging/registry/tests
       check python3 -B -m unittest discover -s packaging/root-shell/tests
@@ -151,6 +152,7 @@ run_group() {
       check bash packaging/tests/systemd-hardening-test.sh
       check bash packaging/tests/incus-check-test.sh
       check bash packaging/tests/agents-links-order-test.sh
+      check bash packaging/tests/worker-grants-test.sh
       check bash packaging/tests/agent-tree-check-test.sh
       check bash packaging/tests/glibc-check-test.sh
       check bash packaging/tests/preview-site-warning-test.sh

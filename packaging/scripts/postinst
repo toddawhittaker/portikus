@@ -116,15 +116,23 @@ fi
 
 # The worker's role gets only the tables it needs (SPEC.md section 24.9).  Run
 # after the migrations; setup runs the same file and stops if it fails.
+# Returns 0 when the grants are in place or there is no role to grant to yet (a
+# first install), and 1 when they should have been applied and were not.
 WORKER_GRANTS=/usr/share/portikus/ansible/roles/portikus/files/worker-grants.sql
 apply_worker_grants() {
 	[ -f "$WORKER_GRANTS" ] && getent passwd postgres >/dev/null && command -v psql >/dev/null || return 0
-	role=$(cd / && runuser -u postgres -- psql -X -At -d postgres \
-		-c "SELECT 1 FROM pg_roles WHERE rolname = 'portikus-worker'" </dev/null 2>/dev/null) || return 0
+	if ! role=$(cd / && runuser -u postgres -- psql -X -At -d postgres \
+		-c "SELECT 1 FROM pg_roles WHERE rolname = 'portikus-worker'" </dev/null 2>/dev/null); then
+		# Before the site is configured the database may not exist yet.
+		[ "$configured" = true ] || return 0
+		echo "portikus: could not look up the worker's database role; setup sets its privileges" >&2
+		return 1
+	fi
 	[ "$role" = 1 ] || return 0
 	if ! (cd / && runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d portikus \
 		<"$WORKER_GRANTS" >/dev/null); then
 		echo "portikus: could not set the worker's database privileges; setup sets them" >&2
+		return 1
 	fi
 }
 
@@ -158,6 +166,22 @@ restart_unit() { # VERB UNIT
 	systemctl "$1" "$2" || echo "portikus: could not restart $2; see journalctl -u $2" >&2
 }
 
+# A running worker restarts only once its grants are in place; without them it
+# would keep whatever privileges the last release left, so it stays stopped
+# until setup starts it. STATUS is apply_worker_grants's exit status.
+restart_worker() { # STATUS
+	case " $running " in
+		*" portikus-worker.service "*) ;;
+		*) return 0 ;;
+	esac
+	if [ "$1" = 0 ]; then
+		restart_unit restart portikus-worker.service
+	else
+		systemctl stop portikus-worker.service || true
+		echo "portikus: the worker is stopped until its database privileges are set; setup will start it" >&2
+	fi
+}
+
 # Nothing to drive when systemd is not running, as in a container or chroot.
 if [ -d /run/systemd/system ]; then
 	# Note which units were running before the reload, so an upgrade restarts them.
@@ -185,12 +209,11 @@ fi
 
 enable_units "$2"
 
-apply_worker_grants
+grants=0
+apply_worker_grants || grants=$?
 
 if [ -d /run/systemd/system ]; then
-	case " $running " in
-		*" portikus-worker.service "*) restart_unit restart portikus-worker.service ;;
-	esac
+	restart_worker "$grants"
 fi
 
 # A running oneshot unit is "activating", which is-active reports as inactive.

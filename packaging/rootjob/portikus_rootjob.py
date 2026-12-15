@@ -13,6 +13,7 @@ import pwd
 import re
 import shutil
 import stat
+import sys
 import time
 
 API_USER = "portikus"
@@ -42,6 +43,16 @@ def api_uid():
 
 # ---- Files inside a directory descriptor, never through a link ----
 
+def write_all(fd, data):
+    """Write every byte of data to fd. os.write may take only part of it, as a nearly full disk does."""
+    view = memoryview(data)
+    while view:
+        written = os.write(fd, view)
+        if written <= 0:
+            raise OSError("write made no progress")
+        view = view[written:]
+
+
 def write_at(dir_fd, name, data, mode, uid, gid, own):
     """Write name inside dir_fd atomically (temporary file, then rename), never following a link."""
     temp = f".{name}.tmp"
@@ -54,7 +65,7 @@ def write_at(dir_fd, name, data, mode, uid, gid, own):
         if own:
             os.fchown(fd, uid, gid)
         os.fchmod(fd, mode)
-        os.write(fd, data.encode() if isinstance(data, str) else data)
+        write_all(fd, data.encode() if isinstance(data, str) else data)
         os.fsync(fd)
     finally:
         os.close(fd)
@@ -107,7 +118,8 @@ def take(jobs_fd, name, limit, uid):
     """Read one request and remove its name. Returns (the id in the name, the bytes or None).
 
     Only a regular file that uid owns, with a single link, is read, and at most limit + 1 bytes
-    of it, so the caller can tell an oversized one. Anything else is removed unread.
+    of it, so the caller can tell an oversized one. Anything else is removed unread. A request
+    whose file cannot be removed is returned as None, so it is acted on only once its file is gone.
     """
     raw = None
     try:
@@ -124,7 +136,9 @@ def take(jobs_fd, name, limit, uid):
     try:
         remove_at(jobs_fd, name)
     except OSError:
-        pass
+        # The file name only: the request may hold secrets.
+        print(f"portikus: could not remove {name}; the request is dropped", file=sys.stderr)
+        raw = None
     return REQUEST_NAME_RE.fullmatch(name).group(1), raw
 
 

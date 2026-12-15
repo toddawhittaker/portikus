@@ -60,7 +60,7 @@ sys.path.insert(0, _HERE)
 sys.path.append(os.path.join(os.path.dirname(_HERE), "rootjob"))
 from portikus_rootjob import (  # noqa: E402
     UUID_RE, api_uid, drop_old_jobs, interrupted_jobs, locked, no_duplicates, read_at, remove_at,
-    run_one_at_a_time, take)
+    run_one_at_a_time, take, write_all)
 
 JOBS_DIR = "/var/lib/portikus/certificate-jobs"
 STATE_DIR = "/etc/portikus/certificate"
@@ -596,7 +596,7 @@ def write_at(dir_fd, name, data, mode, host, uid=0, gid=0):
     try:
         host.own(fd, uid, gid)
         os.fchmod(fd, mode)
-        os.write(fd, data if isinstance(data, bytes) else data.encode())
+        write_all(fd, data if isinstance(data, bytes) else data.encode())
         os.fsync(fd)
     finally:
         os.close(fd)
