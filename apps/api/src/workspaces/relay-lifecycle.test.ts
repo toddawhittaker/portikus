@@ -444,6 +444,10 @@ test("a helper terminal whose check answers after the deadline stays closed", as
 	await vi.advanceTimersByTimeAsync(2000);
 	await closed;
 	await done();
+	// The agent hears its close on its own connection, which can lag the browser's.
+	await expect
+		.poll(() => agent.closes)
+		.toEqual([{ code: 1000, reason: "terminal ended" }]);
 
 	(answer as unknown as (value: null) => void)(null);
 	await vi.advanceTimersByTimeAsync(3000);
