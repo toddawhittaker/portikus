@@ -421,7 +421,8 @@ jobs:
       # The Playwright servers run the compiled output, and Vite serves the
       # ui package's theme and fonts from its dist, so build both first. The
       # stand-in preview gateway serves the built wrapper page, so build that
-      # too (the web app itself runs from the dev server).
+      # too. Playwright builds and serves the web app itself (STACK.md
+      # section 13).
       - if: needs.changes.outputs.app == 'true'
         run: pnpm typecheck && pnpm --filter @portikus/ui build && pnpm --filter @portikus/web exec vite build --config vite.frame.config.ts
       - id: run
