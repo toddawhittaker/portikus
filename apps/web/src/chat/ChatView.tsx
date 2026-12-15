@@ -43,6 +43,7 @@ import { Composer, type ComposerHandle } from "./Composer.js";
 import { AgentSwitchReported } from "./ComposerPickers.js";
 import { ChatAgentContext } from "./chatAgent.js";
 import { type ChatState, isEmptyChat, sideBusy } from "./chatStore.js";
+import { dropComposerDraft } from "./composerDraft.js";
 import { ChatFilesProvider, useChatFiles } from "./FileLinks.js";
 import { askNotePrompt } from "./freshStart.js";
 import { type FreshStartActions, FreshStartContext } from "./HandoffDivider.js";
@@ -367,7 +368,10 @@ function useAgentSwitch(
 				.catch(() => Promise.reject(new AgentSwitchReported()));
 			layout.getState().replaceLeaf(terminalId, created.id);
 			layout.getState().setFocused(created.id);
-			void terminalsNow.current.close(terminalId).catch(() => {});
+			void terminalsNow.current
+				.close(terminalId)
+				.then(() => dropComposerDraft(workspaceId, terminalId))
+				.catch(() => {});
 			terminalsNow.current.refetch();
 		};
 	}, [layout, empty, workspaceId, terminalId]);

@@ -9,7 +9,9 @@
  * attached as a text file instead of filling the box. Dictation is typed
  * into the box and never sent on its own (SPEC.md §25.10). The draft is
  * cleared only when the host echoes the message back, so a send it refuses
- * leaves the text and files in place to try again. `/` at the start lists
+ * leaves the text and files in place to try again. The draft is kept per
+ * chat outside the box (composerDraft.ts), so splitting or moving the pane,
+ * which remounts it, keeps the text and files. `/` at the start lists
  * slash commands and skills, `$` lists skills alone in a Codex chat, and `@`
  * lists project files (ComposerCommandMenu.tsx). `/model`, `/effort`,
  * `/permissions` and `/mcp` open their place in Chat options for either
@@ -65,6 +67,7 @@ import {
 } from "./ComposerPickers.js";
 import { type ChatState, type ChatStore, sideOffered } from "./chatStore.js";
 import { lineText, useComposerAttachments } from "./composerAttachments.js";
+import { composerDraft, keepDraft } from "./composerDraft.js";
 import {
 	type ComposerMenu,
 	type ComposerMenuKind,
@@ -86,6 +89,7 @@ import { useComposerHistory } from "./composerHistory.js";
 import {
 	CODE_HINT,
 	newestShell,
+	newestUserKey,
 	useComposerAnnouncer,
 	useSendTracking,
 } from "./composerSending.js";
@@ -236,11 +240,10 @@ function ComposerBox({
 	}, []);
 	/** The student has moved through the open menu's list with the arrow keys. */
 	const arrowed = useRef(false);
-	/** Long pastes so far, so each gets its own file and chip name. */
-	const pastes = useRef(0);
 	/** The last long paste's chip, to take back if the same text is pasted again at once. */
 	const lastLongPaste = useRef<Promise<string[]> | null>(null);
-	const files = useComposerAttachments(workspaceId, projectId);
+	const draft = composerDraft(workspaceId, terminalId);
+	const files = useComposerAttachments(workspaceId, projectId, draft);
 	const clearFiles = files.clear;
 	const addFiles = files.add;
 	// The preview's pick mode can send files here as a drop on the chat would.
@@ -258,7 +261,13 @@ function ComposerBox({
 	agentNow.current = agent;
 
 	const heldBack = useCallback(() => setError(HELD_BACK), []);
-	const { sending, setSending } = useSendTracking(store, editor, clearFiles, heldBack);
+	const { sending, setSending } = useSendTracking(
+		store,
+		draft,
+		editor,
+		clearFiles,
+		heldBack,
+	);
 	const { announced, announce } = useComposerAnnouncer({
 		warningMode,
 		inCode,
@@ -317,6 +326,7 @@ function ComposerBox({
 		}
 		setChoosing(false);
 		const seq = store.getState().lastSeq;
+		const after = newestUserKey(store.getState());
 		const sent =
 			to === "fresh" && coldNote
 				? store.getState().startFreshFromNote(coldNote.id, { text, attachments })
@@ -333,10 +343,13 @@ function ComposerBox({
 		setError("");
 		if (editor.current) history.sent(editor.current, text);
 		setSending({
+			chat: store,
 			seq,
 			text,
 			keys: files.items.map((item) => item.key),
 			shell: newestShell(store.getState()),
+			after,
+			inherited: false,
 			fresh: to === "fresh" && coldNote !== null,
 		});
 	}
@@ -368,9 +381,9 @@ function ComposerBox({
 	}
 
 	function addLongPaste(text: string, lines: number) {
-		pastes.current += 1;
-		const name =
-			pastes.current === 1 ? PASTED_NAME : `pasted-text-${pastes.current}.txt`;
+		const pastes = draft.getState().pastes + 1;
+		draft.setState({ pastes });
+		const name = pastes === 1 ? PASTED_NAME : `pasted-text-${pastes}.txt`;
 		lastLongPaste.current = files.add(
 			[new File([text], name, { type: "text/plain" })],
 			{ lines, text },
@@ -577,13 +590,14 @@ function ComposerBox({
 			onMenuKey: (event) => handlers.current.onMenuKey(event),
 		});
 		editor.current = made;
+		keepDraft(made, draft);
 		made.on("focus", () => setFocused(true));
 		made.on("blur", () => setFocused(false));
 		return () => {
 			editor.current = null;
 			made.destroy();
 		};
-	}, [ids]);
+	}, [ids, draft]);
 
 	const focusText = useCallback(() => editor.current?.view.focus(), []);
 
