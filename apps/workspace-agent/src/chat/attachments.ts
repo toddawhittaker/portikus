@@ -38,6 +38,26 @@ function looksLike(mediaType: ChatImageMediaType, data: Buffer): boolean {
 	}
 }
 
+/**
+ * The bytes of an image attachment, once it is shown to be an ordinary file
+ * within the size cap whose first bytes match its extension (SPEC.md §9.7).
+ * Both chat drivers call this, so neither takes an image the other refuses.
+ */
+export async function readImage(
+	path: string,
+	mediaType: ChatImageMediaType,
+): Promise<Buffer> {
+	const info = await stat(path);
+	if (!info.isFile() || info.size > MAX_CHAT_IMAGE_BYTES) {
+		throw new AgentFailure("BAD_REQUEST", "image is too large to attach");
+	}
+	const data = await readFile(path);
+	if (data.length > MAX_CHAT_IMAGE_BYTES || !looksLike(mediaType, data)) {
+		throw new AgentFailure("BAD_REQUEST", "file is not the image its name says");
+	}
+	return data;
+}
+
 export type UserContentBlock =
 	| { type: "text"; text: string }
 	| {
@@ -71,14 +91,7 @@ export async function userContent(
 		paths.push(path);
 		const mediaType = IMAGE_TYPES[extension];
 		if (!mediaType) continue;
-		const info = await stat(resolved.path);
-		if (!info.isFile() || info.size > MAX_CHAT_IMAGE_BYTES) {
-			throw new AgentFailure("BAD_REQUEST", "image is too large to attach");
-		}
-		const data = await readFile(resolved.path);
-		if (data.length > MAX_CHAT_IMAGE_BYTES || !looksLike(mediaType, data)) {
-			throw new AgentFailure("BAD_REQUEST", "file is not the image its name says");
-		}
+		const data = await readImage(resolved.path, mediaType);
 		images.push({
 			type: "image",
 			source: { type: "base64", media_type: mediaType, data: data.toString("base64") },
@@ -99,9 +112,9 @@ export function promptBody(text: string, paths: readonly string[]): string {
 		.join(PARAGRAPH);
 }
 
-/** True for an attachment the chat sends as an image. */
-export function isImagePath(path: string): boolean {
-	return extname(path).toLowerCase() in IMAGE_TYPES;
+/** The image type an attachment's name claims, or undefined for any other file. */
+export function imageType(path: string): ChatImageMediaType | undefined {
+	return IMAGE_TYPES[extname(path).toLowerCase()];
 }
 
 /**
