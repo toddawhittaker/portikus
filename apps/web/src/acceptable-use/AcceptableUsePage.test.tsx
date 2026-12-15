@@ -145,7 +145,8 @@ test("Sign out posts to /auth/logout", async () => {
 	const form = document.querySelector('form[action="/auth/logout"]') as HTMLFormElement;
 	const submitted = vi.fn((event: Event) => event.preventDefault());
 	form.addEventListener("submit", submitted);
-	claimLocalLayouts("user-a");
+	// The earlier tests in this file loaded the app as USER, which fixed this tab's user.
+	claimLocalLayouts(USER.id);
 	writeLocalLayout("project-a", { activeTabId: "tab-1", viewStates: {} });
 	expect(readLocalLayout("project-a")?.activeTabId).toBe("tab-1");
 	fireEvent.click(screen.getByRole("button", { name: "Sign out" }));

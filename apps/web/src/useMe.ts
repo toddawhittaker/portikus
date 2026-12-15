@@ -2,7 +2,7 @@ import { COURSE_CLOSED_PATH, MeResponse, STAFF_ONLY_PATH } from "@portikus/contr
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, request, SessionEndedError } from "./api/request.js";
 import { editorSettingsKey } from "./editor/settingsQueries.js";
-import { claimLocalLayouts } from "./layout/local.js";
+import { claimLocalLayouts, dropLayoutOwner } from "./layout/local.js";
 import { paneZoomsFor } from "./layout/paneZoomKeeper.js";
 
 export type MeUser = MeResponse;
@@ -38,7 +38,10 @@ export function useMe(): MeState {
 				}
 				return { status: "authenticated", user };
 			} catch (error) {
-				if (error instanceof SessionEndedError) return { status: "anonymous" };
+				if (error instanceof SessionEndedError) {
+					dropLayoutOwner();
+					return { status: "anonymous" };
+				}
 				if (error instanceof ApiError && error.status === 403) {
 					return { status: "forbidden" };
 				}
