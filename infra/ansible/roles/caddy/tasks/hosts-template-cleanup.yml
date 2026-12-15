@@ -1,0 +1,13 @@
+---
+# An earlier setup edited cloud-init's template, a conffile of its package,
+# which holds the package back at its next update.  Only the lines it wrote
+# go, so the file returns to the package's text.
+- name: Remove the lines an earlier setup wrote into cloud-init's hosts template
+  ansible.builtin.lineinfile:
+    path: "{{ caddy_hosts_template }}"
+    regexp: "{{ item }}"
+    state: absent
+  register: caddy_hosts_cleanup
+  loop:
+    - ' # portikus site address$'
+    - '^[{]# Portikus pins its site to loopback'

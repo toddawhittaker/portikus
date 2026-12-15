@@ -51,6 +51,7 @@ import {
 	DEFAULT_ACCOUNT_SORT,
 } from "./users/sort.js";
 import { isWindowMinutes, windowLabel } from "./users/usageText.js";
+import { readStoredUsageWindow, storeUsageWindow } from "./users/usageWindowStore.js";
 import { useUsageColumnsHidden } from "./users/useUsageColumnsHidden.js";
 import { WorkspaceDetail } from "./WorkspaceDetail.js";
 
@@ -76,7 +77,10 @@ const NEW_ACCOUNT = { one: "account", other: "accounts" };
 
 /** One row per account, with its workspace beside it (SPEC.md §20.1). */
 export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
-	const [filters, setFilters] = useState<AccountFilters>(NO_FILTERS);
+	const [filters, setFilters] = useState<AccountFilters>(() => ({
+		...NO_FILTERS,
+		window: readStoredUsageWindow(),
+	}));
 	const [moreFilters, setMoreFilters] = useState(false);
 	const activeFilters = [
 		filters.role !== NO_FILTERS.role,
@@ -156,6 +160,7 @@ export function WorkspacesTab({ currentUserId }: { currentUserId: string }) {
 
 	function changeWindow(minutes: UsageWindowMinutes) {
 		set({ window: minutes });
+		storeUsageWindow(minutes);
 		const resorted = sort.column === "cpu" || sort.column === "network";
 		setWindowAnnouncement(
 			`Usage averaged over the last ${windowLabel(minutes)}${resorted ? ", re-sorted" : ""}`,

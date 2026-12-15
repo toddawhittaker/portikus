@@ -819,3 +819,19 @@ test("a filter or a sort sends the server a new query and returns to page one", 
 		expect(urls.some((url) => url.includes("sort=activity&dir=descending"))).toBe(true),
 	);
 });
+
+test("the usage window starts from the remembered choice and a change is remembered (SPEC.md section 20.1)", async () => {
+	localStorage.setItem("portikus.admin.usersUsageWindow", "15");
+	const urls = stubManyUsers();
+	renderApp("/admin");
+	await screen.findByTestId(`account-row-${manyId(1)}`);
+	const switcher = screen.getByLabelText("Usage window") as HTMLSelectElement;
+	expect(switcher.value).toBe("15");
+	// The first request already carries the stored window, so it is read before the first render.
+	const lists = urls.filter((url) => url.includes("sort="));
+	expect(lists.length).toBeGreaterThan(0);
+	expect(lists.every((url) => url.includes("window=15"))).toBe(true);
+	expect(lists.some((url) => url.includes("window=5"))).toBe(false);
+	fireEvent.change(switcher, { target: { value: "1" } });
+	expect(localStorage.getItem("portikus.admin.usersUsageWindow")).toBe("1");
+});
