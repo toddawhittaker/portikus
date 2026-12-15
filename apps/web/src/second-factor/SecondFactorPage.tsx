@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { StandalonePage } from "../pages/StandalonePage.js";
+import { signOut } from "../signOut.js";
 import { gatePath, type MeState, useMe } from "../useMe.js";
 import { EnrolTotp } from "./EnrolTotp.js";
 import { PasskeyButton } from "./PasskeyButton.js";
@@ -97,7 +98,7 @@ export function SecondFactorPage() {
 						<Button
 							variant="secondary"
 							iconStart="sign-out"
-							onClick={() => signOutForm.current?.requestSubmit()}
+							onClick={() => signOut(signOutForm.current)}
 						>
 							Sign out
 						</Button>

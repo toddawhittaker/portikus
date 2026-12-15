@@ -132,6 +132,8 @@ export function useSpeechInput(onFinal: (text: string) => void): SpeechInput {
 		rec.interimResults = true;
 		rec.lang = navigator.language;
 		rec.onresult = (event) => {
+			// A phrase still on its way when the switch turned off is dropped.
+			if (!allowedRef.current) return;
 			let pending = "";
 			for (let i = event.resultIndex; i < event.results.length; i++) {
 				const result = event.results[i];
@@ -190,6 +192,17 @@ export function useSpeechInput(onFinal: (text: string) => void): SpeechInput {
 		setState((now) => (now === "listening" ? "idle" : now));
 		setMessage((now) => (now === "Listening…" ? "" : now));
 	}, []);
+
+	// The button is gone when voice turns off, so nothing may keep listening or typing.
+	useEffect(() => {
+		if (allowed) return;
+		const rec = recognizer.current;
+		recognizer.current = null;
+		rec?.abort();
+		setState("idle");
+		setInterim("");
+		setMessage("");
+	}, [allowed]);
 
 	useEffect(
 		() => () => {

@@ -1,7 +1,8 @@
 /**
  * Voice input fails safe (SPEC.md section 25.10): when the settings
  * request fails, the browser cannot know the administrator's switch, so no
- * microphone shows, whether the switch is off or left on. It writes the
+ * microphone shows, whether the switch is off or left on. Dictation under
+ * way stops the moment a refetch reports the switch off. It writes the
  * voice switch, so it runs alone under both locks.
  */
 import { expect, type Page, test } from "@playwright/test";
@@ -99,4 +100,57 @@ test("a failed settings request hides voice even when the administrator left it 
 	await expect(page.getByTestId(`terminal-voice-${id}`)).toBeVisible({
 		timeout: 15_000,
 	});
+});
+
+test("dictation stops when a refetch reports voice turned off, and a late phrase is not typed", async ({
+	page,
+	context,
+}) => {
+	test.setTimeout(120_000);
+	await query("update settings set voice_input_enabled = true where id = 1");
+	await fakeSpeech(page);
+	const sent: string[] = [];
+	page.on("websocket", (socket) => {
+		if (!/\/terminals\/[^/]+\/ws/.test(socket.url())) return;
+		socket.on("framesent", (frame) => {
+			if (typeof frame.payload !== "string") return;
+			try {
+				const message = JSON.parse(frame.payload) as { type?: string; data?: string };
+				if (message.type === "input" && typeof message.data === "string") {
+					sent.push(message.data);
+				}
+			} catch {
+				// Not a JSON frame.
+			}
+		});
+	});
+	const id = await openTerminal(page, context);
+	const button = page.getByTestId(`terminal-voice-${id}`);
+	await button.hover();
+	await page.mouse.down();
+	await expect(button).toHaveAttribute("aria-pressed", "true");
+
+	// The administrator turns voice off; the next refetch (a return to the tab) sees it.
+	await query("update settings set voice_input_enabled = false where id = 1");
+	const refetched = page.waitForResponse(
+		(response) => response.url().endsWith("/me/settings") && response.ok(),
+	);
+	// Settings count as stale after 5 seconds.
+	await page.waitForTimeout(5_500);
+	await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+	await refetched;
+	await expect(button).toHaveCount(0);
+	await page.mouse.up();
+
+	// The recognizer was aborted, and a phrase it had already heard goes nowhere.
+	await expect
+		.poll(() =>
+			page.evaluate(() => (window as unknown as FakeSpeechWindow).__speech.aborted),
+		)
+		.toBe(1);
+	await page.evaluate(() =>
+		(window as unknown as FakeSpeechWindow).__speech.say("rm -rf nothing", true),
+	);
+	await page.waitForTimeout(500);
+	expect(sent.join("")).not.toContain("rm -rf nothing");
 });

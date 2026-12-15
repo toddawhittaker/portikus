@@ -1,5 +1,6 @@
 import { Button } from "@portikus/ui";
 import { useEffect, useRef } from "react";
+import { signOut } from "../signOut.js";
 import { useMe } from "../useMe.js";
 import { StandalonePage } from "./StandalonePage.js";
 
@@ -43,7 +44,7 @@ export function NotAuthorized() {
 					variant="primary"
 					iconStart="sign-out"
 					data-testid="signout"
-					onClick={() => signOutForm.current?.requestSubmit()}
+					onClick={() => signOut(signOutForm.current)}
 				>
 					Sign out
 				</Button>

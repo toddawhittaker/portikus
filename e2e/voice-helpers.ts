@@ -17,6 +17,7 @@ export interface FakeSpeechWindow {
 	__speech: {
 		started: number;
 		stopped: number;
+		aborted: number;
 		say: (text: string, isFinal: boolean) => void;
 		fail: (error: string) => void;
 	};
@@ -29,6 +30,7 @@ export async function fakeSpeech(page: Page): Promise<void> {
 		const control = {
 			started: 0,
 			stopped: 0,
+			aborted: 0,
 			current: null as null | { onresult: Handler; onerror: Handler; onend: Handler },
 			say(text: string, isFinal: boolean) {
 				const result = Object.assign([{ transcript: text }], { isFinal });
@@ -54,7 +56,9 @@ export async function fakeSpeech(page: Page): Promise<void> {
 				control.stopped += 1;
 				queueMicrotask(() => this.onend?.(undefined));
 			}
-			abort() {}
+			abort() {
+				control.aborted += 1;
+			}
 		}
 		Object.assign(window, {
 			__speech: control,

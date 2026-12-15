@@ -14,7 +14,11 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { request, sendJson } from "../../api/request.js";
-import { checkedGrant, recordPreview } from "../../preview/grants.js";
+import {
+	checkedGrant,
+	needsClearing,
+	recordClearingStop,
+} from "../../preview/grants.js";
 import { LIVE_POLL_MS, type LiveRef, liveBase } from "./queries.js";
 
 /** One listener as the helper sees it. */
@@ -55,8 +59,8 @@ export function useLiveListening(ref: LiveRef, enabled: boolean) {
  * ever served on the clearing host, so no student service worker can answer
  * that stop. A student's own previews never come here.
  */
-function helperPreviewUrl(grant: PreviewGrantResponse): string {
-	if (!recordPreview(grant.previewOrigin)) return grant.bootstrapUrl;
+function helperPreviewUrl(grant: PreviewGrantResponse, clears: boolean): string {
+	if (!clears) return grant.bootstrapUrl;
 	const origin = new URL(grant.previewOrigin);
 	const suffix = origin.hostname.slice(origin.hostname.indexOf(".") + 1);
 	const url = new URL(`https://${clearingHost(suffix)}`);
@@ -73,23 +77,28 @@ function helperPreviewUrl(grant: PreviewGrantResponse): string {
  * Open one port's preview in a new tab. The blank tab is opened inside the
  * click, because a browser blocks a window opened after an await, and its
  * opener is cut so the student's code cannot reach this page. Returns false
- * when the grant failed, or named an address a grant may not send the
- * browser to, and the caller should say so.
+ * when no tab could be opened, the grant failed, or it named an address a
+ * grant may not send the browser to, and the caller should say so. Nothing
+ * is remembered about a preview that was not opened.
  */
 export async function openLivePreview(ref: LiveRef, port: number): Promise<boolean> {
 	const opened = window.open("about:blank", "_blank");
-	if (opened) opened.opener = null;
+	// A second try after the await would be blocked as well.
+	if (!opened) return false;
+	opened.opener = null;
 	try {
 		const body: PreviewGrantRequest = { port, presentation: "top-level" };
 		const grant = checkedGrant(
 			await sendJson(PreviewGrantResponse, `${liveBase(ref)}/preview-grants`, body),
 		);
-		const target = helperPreviewUrl(grant);
-		if (opened) opened.location.replace(target);
-		else window.open(target, "_blank", "noopener,noreferrer");
+		// The helper closed the tab while the grant was coming back.
+		if (opened.closed) return false;
+		const clears = needsClearing(grant.previewOrigin);
+		opened.location.replace(helperPreviewUrl(grant, clears));
+		if (clears) recordClearingStop(grant.previewOrigin);
 		return true;
 	} catch {
-		opened?.close();
+		opened.close();
 		return false;
 	}
 }
