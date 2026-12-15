@@ -16,6 +16,14 @@ import {
 } from "react";
 import { createStore, useStore } from "zustand";
 import { movedPath } from "../files/paths.js";
+import {
+	addBackEarly,
+	type EarlyOpen,
+	earlyFile,
+	earlyPreview,
+	earlyTerminal,
+	retargetEarly,
+} from "./earlyOpens.js";
 import { forgetFiles, moveKeys } from "./fileState.js";
 import type { LocalLayout } from "./local.js";
 import {
@@ -223,6 +231,10 @@ export function createLayoutStore(projectId: string | null = null) {
 		// now, so it lives beside the state rather than in it, and is never saved.
 		const liveBuffers = new Map<string, () => unknown>();
 		const carried = new Map<string, unknown>();
+		// Tabs opened before the saved layout arrives; its load adds them back
+		// (SPEC.md §9.3). Null once the saved layout, or its absence, is known.
+		// A store with no project never reads one, so it keeps nothing.
+		let earlyOpens: EarlyOpen[] | null = projectId === null ? null : [];
 
 		/** Forget the unsaved text and the zoom kept for files that were closed. */
 		function dropCarried(paths: string[]) {
@@ -362,7 +374,9 @@ export function createLayoutStore(projectId: string | null = null) {
 			heldRemote: null,
 			remoteFocusLost: 0,
 
-			loadRemote: (saved, version) =>
+			loadRemote: (saved, version) => {
+				// The saved layout is here, so nothing opened since is early.
+				earlyOpens = null;
 				set((state) => {
 					if (state.version !== null && version <= state.version) return state;
 					if (state.dragging) {
@@ -393,7 +407,8 @@ export function createLayoutStore(projectId: string | null = null) {
 						heldRemote: null,
 						dirty: false,
 					};
-				}),
+				});
+			},
 
 			setDragging: (dragging) => {
 				const held = get().heldRemote;
@@ -401,7 +416,10 @@ export function createLayoutStore(projectId: string | null = null) {
 				if (!dragging && held) get().loadRemote(held.layout, held.version);
 			},
 
-			setVersion: (version) => set({ version }),
+			setVersion: (version) => {
+				earlyOpens = null;
+				set({ version });
+			},
 
 			load: (saved, version) =>
 				set((state) => {
@@ -414,18 +432,28 @@ export function createLayoutStore(projectId: string | null = null) {
 						pendingView[tabId] = { mode: "diff", line, seq: nextSeq() };
 					}
 					const history = pruneHistory(state.tabHistory, layout);
-					const activeTabId = tree.pickActive(layout, state.activeTabId, history);
+					let activeTabId = tree.pickActive(layout, state.activeTabId, history);
+					let tabHistory = remember(history, activeTabId);
+					// Opened before the layout arrived and still open: add each back,
+					// so the last one opened ends up shown.
+					const early = addBackEarly(earlyOpens ?? [], state.layout, layout);
+					earlyOpens = null;
+					for (const tabId of early.tabIds) {
+						activeTabId = tabId;
+						tabHistory = remember(tabHistory, tabId);
+					}
 					return {
-						layout,
+						layout: early.layout,
 						activeTabId,
-						tabHistory: remember(history, activeTabId),
+						tabHistory,
 						pendingView,
-						dirty: layout !== saved,
+						dirty: early.layout !== saved,
 						version: version ?? state.version,
 					};
 				}),
 
 			addTab: (terminalId) => {
+				earlyOpens?.push(earlyTerminal(terminalId));
 				// A tab is named after the terminal it was opened for.
 				set((state) => ({
 					layout: tree.addTab(
@@ -443,6 +471,7 @@ export function createLayoutStore(projectId: string | null = null) {
 				const state = get();
 				const opened = tree.openFile(state.layout, path);
 				const pane = tree.fileTabId(path);
+				earlyOpens?.push(earlyFile(path));
 				// Exactly one of diff and editor is asked for, so a pane left in diff
 				// view goes back to the editor when the file is opened again. A new
 				// request replaces the old one, line included.
@@ -468,6 +497,7 @@ export function createLayoutStore(projectId: string | null = null) {
 			openPreview: (port) => {
 				const state = get();
 				const opened = tree.openPreview(state.layout, port);
+				earlyOpens?.push(earlyPreview(port));
 				set({
 					layout: opened.layout,
 					activeTabId: opened.tabId,
@@ -613,6 +643,7 @@ export function createLayoutStore(projectId: string | null = null) {
 			setFocused: (paneId) => set({ focusedPaneId: paneId }),
 
 			retargetTabs: (from, to) => {
+				if (earlyOpens !== null) earlyOpens = retargetEarly(earlyOpens, from, to);
 				const replaced = moveBuffers(from, to);
 				if (projectId !== null) movePaneZooms(projectId, from, to);
 				set((state) => {

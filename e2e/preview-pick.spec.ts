@@ -301,8 +301,8 @@ test.describe("the pick button", () => {
 			student.workspaceId,
 		]);
 		await page.reload();
-		// The saved layout replaces whatever tabs were opened before it arrived,
-		// so wait for its terminal tab before opening the preview.
+		// Wait for the saved layout's terminal tab, so the preview opens into
+		// the loaded layout and the tab count below starts from one.
 		await expect(workTabs(page).getByRole("tab")).toHaveCount(1, { timeout: 15_000 });
 		await openPreview(page, {
 			workspaceId: student.workspaceId,

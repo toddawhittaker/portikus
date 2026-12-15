@@ -219,6 +219,10 @@ export function useLayoutPersistence(
 		function save(keepalive = false) {
 			timer = undefined;
 			if (!store.getState().dirty) return;
+			// A save before the saved layout is read would be based on a version
+			// this browser does not know. The load leaves the layout dirty when it
+			// added early tabs back, and the change that follows saves it.
+			if (!loaded) return;
 			// One save at a time, so each names the version the last one made.
 			if (saving !== null) {
 				if (keepalive) {
