@@ -10,11 +10,14 @@ import type { AgentClient } from "../agent-client.js";
 import { pipeMessages } from "./message-pipe.js";
 import { pipeTerminal } from "./terminal-pipe.js";
 
-const session = vi.hoisted(() => ({ open: true }));
+const session = vi.hoisted(() => ({ open: true, fails: false }));
 
 vi.mock("@portikus/auth", () => ({ sessionGate: () => null }));
 vi.mock("../sessions/rotate.js", () => ({
-	loadOpenSession: async () => (session.open ? {} : null),
+	loadOpenSession: async () => {
+		if (session.fails) throw new Error("database down");
+		return session.open ? {} : null;
+	},
 }));
 
 /**
@@ -31,7 +34,9 @@ const closers: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
 	vi.restoreAllMocks();
+	vi.useRealTimers();
 	session.open = true;
+	session.fails = false;
 	for (const close of closers.splice(0)) await close();
 });
 
@@ -357,4 +362,86 @@ test("the terminal pipe's registered end closes both sides once, and is undone o
 		.poll(() => agent.closes)
 		.toEqual([{ code: 1000, reason: "terminal ended" }]);
 	expect(undone).toBe(1);
+});
+
+/**
+ * A helper's terminal closes once its access has gone unconfirmed for 2
+ * seconds, whether the check fails or never answers (SPEC.md §5.3, ADR 0088).
+ */
+const stalledChecks: Record<string, () => Promise<null>> = {
+	rejects: async () => {
+		throw new Error("database down");
+	},
+	"answers too late": () =>
+		new Promise((resolve) => setTimeout(() => resolve(null), 2500)),
+	"never answers": () => new Promise(() => {}),
+};
+
+for (const [name, check] of Object.entries(stalledChecks)) {
+	test(`a helper terminal closes both sides within 2 seconds when stillAllowed ${name}`, async () => {
+		const agent = await fakeAgent(true);
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+		let calls = 0;
+		const { browser, closed, done } = await browserOn(
+			terminalPipe({
+				stillAllowed: () => {
+					calls += 1;
+					return check();
+				},
+			})(agent.url),
+		);
+		await expect.poll(agent.socket).toBeDefined();
+		let browserEnd: AgentEnd | null = null;
+		void closed.then((end) => {
+			browserEnd = end;
+		});
+
+		await vi.advanceTimersByTimeAsync(1000);
+		await roundTrip(browser);
+		expect(browserEnd).toBeNull();
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(await closed).toEqual({ code: 1011, reason: "access cannot be checked" });
+		await done();
+		await expect
+			.poll(() => agent.closes)
+			.toEqual([{ code: 1000, reason: "terminal ended" }]);
+		expect(calls).toBe(1);
+	});
+}
+
+test("a helper terminal whose check answers after the deadline stays closed", async () => {
+	const agent = await fakeAgent(true);
+	vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+	let answer: ((value: null) => void) | null = null;
+	const { closed, done } = await browserOn(
+		terminalPipe({
+			stillAllowed: () =>
+				new Promise((resolve) => {
+					answer = resolve;
+				}),
+		})(agent.url),
+	);
+	await expect.poll(agent.socket).toBeDefined();
+	await vi.advanceTimersByTimeAsync(2000);
+	await closed;
+	await done();
+
+	(answer as unknown as (value: null) => void)(null);
+	await vi.advanceTimersByTimeAsync(3000);
+	expect(agent.closes).toEqual([{ code: 1000, reason: "terminal ended" }]);
+	expect(agent.socket()?.readyState).not.toBe(WebSocketClient.OPEN);
+});
+
+test("an owner's terminal stays open while its session check fails", async () => {
+	const agent = await fakeAgent(true);
+	vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+	const { browser } = await browserOn(terminalPipe()(agent.url));
+	await expect.poll(agent.socket).toBeDefined();
+
+	session.fails = true;
+	await vi.advanceTimersByTimeAsync(5000);
+	browser.send(`{"type":"input","data":"x"}`);
+	await expect.poll(() => agent.received.length).toBe(1);
+	expect(browser.readyState).toBe(WebSocketClient.OPEN);
+	expect(agent.closes).toEqual([]);
 });

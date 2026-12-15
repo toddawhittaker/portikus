@@ -162,7 +162,7 @@ def write_file(path, data, mode, gid=0):
         os.fchmod(fd, mode)
         if os.geteuid() == 0:
             os.fchown(fd, 0, gid)
-        os.write(fd, data.encode() if isinstance(data, str) else data)
+        rootjob.write_all(fd, data.encode() if isinstance(data, str) else data)
         os.fsync(fd)
         os.close(fd)
         fd = None

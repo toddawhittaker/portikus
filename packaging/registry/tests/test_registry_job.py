@@ -231,6 +231,27 @@ class Base(unittest.TestCase):
         return [c[1:] for c in self.host.calls if c[0] == "systemctl"]
 
 
+class WriteFileTest(unittest.TestCase):
+    """Config files are written in full even when the disk takes only part of each write (SPEC.md section 24)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.target = Path(self.tmp.name, "events-token")
+
+    def test_a_short_write_is_finished(self):
+        real = os.write
+        with mock.patch("os.write", side_effect=lambda fd, data: real(fd, bytes(data)[: max(1, len(data) // 2)])):
+            rj.write_file(str(self.target), "0123456789", 0o600)
+        self.assertEqual(self.target.read_text(), "0123456789")
+
+    def test_no_progress_is_an_error_and_keeps_the_old_file(self):
+        self.target.write_text("old")
+        with mock.patch("os.write", return_value=0), self.assertRaises(OSError):
+            rj.write_file(str(self.target), "0123456789", 0o600)
+        self.assertEqual(self.target.read_text(), "old")
+
+
 class AddressTest(unittest.TestCase):
     """The caches' address and ports are the ones the API, the firewall and setup use."""
 
@@ -409,11 +430,11 @@ class RequestAcceptanceTest(Base):
         self.run_pending()
         self.assert_refused_and_removed("is not valid JSON")
 
-    def test_a_request_that_cannot_be_removed_is_taken_once(self):
+    def test_a_request_that_cannot_be_removed_is_dropped_unacted(self):
         self.name.write_text(self.doc)
-        with _unlink_refused("request-"):
+        with _unlink_refused("request-"), contextlib.redirect_stderr(io.StringIO()):
             self.run_pending()
-        self.assertEqual(len(self.mkfs_calls()), 1)
+        self.assertEqual(self.mkfs_calls(), [])
 
 
 class ClearTest(Base):

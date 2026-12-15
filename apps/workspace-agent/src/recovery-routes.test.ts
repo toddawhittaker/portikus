@@ -6,7 +6,15 @@
  */
 import { randomUUID } from "node:crypto";
 import type * as FsPromises from "node:fs/promises";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	rename,
+	rm,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
@@ -14,6 +22,7 @@ import {
 	AgentCreateRecoveryPointResponse,
 	AgentRecoveryArchiveList,
 	AgentRecoveryAsideList,
+	DIRECTORY_ID_HEADER,
 	GitDiff,
 } from "@portikus/contracts";
 import { collectingLogger } from "@portikus/observability/testing";
@@ -217,6 +226,33 @@ test("restore puts the point back and answers 204; a bad hash is 422", async () 
 	});
 	expect(restored.statusCode).toBe(204);
 	expect(await readFile(file, "utf8")).toBe("v1\n");
+});
+
+test("a restore naming a directory that no longer has the slug is PROJECT_NOT_FOUND and changes nothing", async () => {
+	const projectId = randomUUID();
+	const pointId = randomUUID();
+	const made = AgentCreateRecoveryPointResponse.parse(
+		(await create({ projectId, pointId })).json(),
+	);
+	if (!made.created) throw new Error("expected a point");
+	const listed = (await app.inject({ method: "GET", url: "/projects", headers })).json()
+		.projects as { slug: string; directoryId: string }[];
+	const id = listed.find((entry) => entry.slug === "alpha")?.directoryId as string;
+	const projects = join(homeDir, "projects");
+	await rename(join(projects, "alpha"), join(projects, "alpha-old"));
+	await mkdir(join(projects, "alpha"));
+	await writeFile(join(projects, "alpha", "decoy.txt"), "decoy\n");
+
+	const answer = await app.inject({
+		method: "POST",
+		url: `/projects/alpha/recovery-points/${pointId}/restore`,
+		headers: { ...headers, [DIRECTORY_ID_HEADER]: id },
+		payload: { projectId, sha256: made.sha256 },
+	});
+	expect(answer.statusCode).toBe(404);
+	expect(answer.json().error.code).toBe("PROJECT_NOT_FOUND");
+	expect(await readdir(join(projects, "alpha"))).toEqual(["decoy.txt"]);
+	expect((await readdir(projects)).sort()).toEqual(["alpha", "alpha-old"]);
 });
 
 test("delete removes one point, then the whole project directory", async () => {

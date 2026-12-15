@@ -192,3 +192,29 @@ describe("fresh repository for a signing key rotation (SPEC.md sections 21.13 an
 		expect(sign).toContain("#debs[@]} = 0");
 	});
 });
+
+describe("workspace image signature is checked against the committed key (SPEC.md section 21.13)", () => {
+	const image = readFileSync(
+		new URL("../.github/workflows/workspace-image.yml", import.meta.url),
+		"utf8",
+	);
+	const publish =
+		/\n {2}publish:\n([\s\S]*?)(?=\n {2}[a-z-]+:\n|$)/.exec(image)?.[1] ?? "";
+
+	test("the signing step verifies SHA256SUMS.asc with gpgv and the committed archive key", () => {
+		const sign = step(publish, "Verify checksums and sign");
+		expect(sign).toMatch(/gpgv --keyring \S+ SHA256SUMS\.asc SHA256SUMS/);
+		expect(sign).toContain("packaging/portikus-archive-keyring.asc");
+		// The throwaway-home gpg --verify only proved the file matched the key that signed it.
+		expect(sign).not.toContain("gpg --batch --verify");
+	});
+
+	test("the committed key is checked out before the signing step, and nothing else of the tree", () => {
+		expect(publish).toContain(
+			"sparse-checkout: packaging/portikus-archive-keyring.asc",
+		);
+		expect(publish.indexOf("actions/checkout")).toBeLessThan(
+			publish.indexOf("Verify checksums and sign"),
+		);
+	});
+});

@@ -157,16 +157,19 @@ export function createAlertForwarder(
 	 * install-time one when any is set, else a page one. With no channel set
 	 * anywhere it is passed over, as other alerts are. `operator` is null when
 	 * the install-time file could not be read: only the page's channels are
-	 * sent it then, and it is not done.
+	 * sent it then, and it is not done. `page` is null when the page's file
+	 * could not be read: only the install-time channels are sent it then, and
+	 * with none set there it waits for the page's file.
 	 */
 	async function sendKept(
 		row: KeptRow,
 		key: string,
-		page: AlertChannels,
+		page: AlertChannels | null,
 		operator: AlertChannels | null,
 	): Promise<boolean> {
 		const alert = alertOf(row, new Date(row.at));
 		if (operator !== null && !anyAlertChannel(operator)) {
+			if (page === null) return false;
 			if (!anyAlertChannel(page) || pageSent.get(key) === true) return true;
 			const took = delivered(await sendOnce(send, alert, page, logger));
 			pageSent.set(key, took);
@@ -174,7 +177,7 @@ export function createAlertForwarder(
 		}
 		const reached =
 			operator !== null && delivered(await sendOnce(send, alert, operator, logger));
-		if (!pageSent.has(key)) {
+		if (page !== null && !pageSent.has(key)) {
 			const targets = operator === null ? page : pageOnly(page, operator);
 			pageSent.set(key, delivered(await sendOnce(send, alert, targets, logger)));
 		}
@@ -193,7 +196,7 @@ export function createAlertForwarder(
 	}
 
 	/** Send each kept alert not yet marked, oldest first; one that fails holds back no other. */
-	async function forwardKept(page: AlertChannels): Promise<void> {
+	async function forwardKept(page: AlertChannels | null): Promise<void> {
 		const rows = await keptAlertsUnforwarded(db);
 		if (rows.length === 0) return;
 		let operator: AlertChannels | null;
@@ -213,8 +216,9 @@ export function createAlertForwarder(
 				await markKept(row, key);
 				continue;
 			}
-			// A tick that could not read the install-time file tried no send there.
-			if (operator === null) continue;
+			// A tick that could not read the install-time file tried no send there,
+			// nor did one with no install-time channel and no page file to turn to.
+			if (operator === null || (page === null && !anyAlertChannel(operator))) continue;
 			const failures = (keptFailures.get(key) ?? 0) + 1;
 			keptFailures.set(key, failures);
 			if (failures < KEPT_ALERT_TRIES) continue;
@@ -247,7 +251,9 @@ export function createAlertForwarder(
 		} catch (e) {
 			// The message names only the file, never its contents.
 			logger.warn({ error: errorMessage(e) }, "alert settings could not be read");
-			// `since` stays put, so these alerts go out once the file reads again.
+			// Kept alerts still go to the install-time channels (SPEC.md section 20.3).
+			await forwardKept(null);
+			// `since` stays put, so the other alerts go out once the file reads again.
 			return;
 		}
 		await forwardKept(channels);

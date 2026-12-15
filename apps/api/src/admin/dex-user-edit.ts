@@ -48,12 +48,13 @@ export async function findDexPasswords(db: Kysely<Database>, dex: DexApi, id: st
 /**
  * Delete every password of the user ID under another email, then make or
  * refresh the one under `email` with a fresh password, which is returned.
- * Null when another user ID took the email meanwhile.
+ * "exists" when another user ID took the email meanwhile, "gone" when the
+ * password to refresh vanished meanwhile.
  */
 async function moveDexPassword(
 	dex: DexApi,
 	input: { mine: DexPassword[]; userId: string; email: string; username: string },
-): Promise<string | null> {
+): Promise<{ password: string } | "exists" | "gone"> {
 	const { mine, userId, email, username } = input;
 	const password = generateDexPassword();
 	const hash = await hashDexPassword(password);
@@ -63,12 +64,13 @@ async function moveDexPassword(
 	const kept = mine.find((p) => p.email === email);
 	if (!kept) {
 		const made = await viaDex(dex.createPassword({ email, username, userId, hash }));
-		return made === "already_exists" ? null : password;
+		return made === "already_exists" ? "exists" : { password };
 	}
 	// A retry after the create: give it the new password and username.
-	await viaDex(dex.updatePassword(email, hash));
+	const updated = await viaDex(dex.updatePassword(email, hash));
+	if (updated === "not_found") return "gone";
 	if (kept.username !== username) await viaDex(dex.updateUsername(email, username));
-	return password;
+	return { password };
 }
 
 /** Record the new email and username on the Portikus account and audit which changed. */
@@ -212,15 +214,17 @@ export async function editDexUser(
 			// Access ends whether or not Dex then fails, so a failure leaves no session or link alive.
 			try {
 				return {
-					password: await moveDexPassword(dex, { mine, userId, email, username }),
+					outcome: await moveDexPassword(dex, { mine, userId, email, username }),
 				};
 			} catch (failure) {
 				return { failure };
 			}
 		});
 		if ("failure" in moved) throw moved.failure;
-		password = moved.password;
-		if (password === null) return "exists";
+		if (moved.outcome === "exists") return "exists";
+		// Removed or moved meanwhile: Dex holds no password to show (SPEC.md section 24.11).
+		if (moved.outcome === "gone") return "not_local";
+		password = moved.outcome.password;
 	} else if (current && current.username !== username) {
 		await viaDex(dex.updateUsername(current.email, username));
 	}

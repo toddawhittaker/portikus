@@ -93,29 +93,35 @@ export function createEgressSync(options: EgressSyncOptions): () => Promise<void
 		gate.clear(GATE_KEY);
 
 		// Never move the applied version backwards if a newer apply raced this one.
-		await db
-			.updateTable("settings")
-			.set({
-				egress_applied_version: version,
-				egress_applied_at: now().toISOString(),
-				egress_apply_error: null,
-			})
-			.where("id", "=", 1)
-			.where((eb) =>
-				eb.or([
-					eb("egress_applied_version", "is", null),
-					eb("egress_applied_version", "<", version),
-				]),
-			)
-			.execute();
-		logger.info(summary, "egress policy applied");
-		await recordAudit(db, {
-			actor: "worker",
-			target: "egress",
-			action: "egress.applied",
-			result: "ok",
-			metadata: summary,
+		// The audit row is written with the update, and only when the update changed a row.
+		const recorded = await db.transaction().execute(async (trx) => {
+			const updated = await trx
+				.updateTable("settings")
+				.set({
+					egress_applied_version: version,
+					egress_applied_at: now().toISOString(),
+					egress_apply_error: null,
+				})
+				.where("id", "=", 1)
+				.where((eb) =>
+					eb.or([
+						eb("egress_applied_version", "is", null),
+						eb("egress_applied_version", "<", version),
+					]),
+				)
+				.returning("id")
+				.executeTakeFirst();
+			if (!updated) return false;
+			await recordAudit(trx, {
+				actor: "worker",
+				target: "egress",
+				action: "egress.applied",
+				result: "ok",
+				metadata: summary,
+			});
+			return true;
 		});
+		if (recorded) logger.info(summary, "egress policy applied");
 	}
 }
 

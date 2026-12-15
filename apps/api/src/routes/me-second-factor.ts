@@ -254,9 +254,12 @@ export function registerMeSecondFactorRoutes(
 				actor: `user:${user.id}`,
 				metadata: requestMetadata(request),
 			});
-			if (codes) await credentialsChanged(trx, user.id, sessionId(request));
+			if (Array.isArray(codes)) {
+				await credentialsChanged(trx, user.id, sessionId(request));
+			}
 			return codes;
 		});
+		if (recoveryCodes === "session_ended") return sessionGone(reply);
 		// This setup already made its factor.
 		if (!recoveryCodes) return setupEnded(reply);
 		return enrolled(request, reply, recoveryCodes);
@@ -427,9 +430,12 @@ export function registerMeSecondFactorRoutes(
 				actor: `user:${user.id}`,
 				metadata: requestMetadata(request),
 			});
-			await credentialsChanged(trx, user.id, sessionId(request));
+			if (codes !== "session_ended") {
+				await credentialsChanged(trx, user.id, sessionId(request));
+			}
 			return codes;
 		});
+		if (recoveryCodes === "session_ended") return sessionGone(reply);
 		return enrolled(request, reply, recoveryCodes);
 	});
 

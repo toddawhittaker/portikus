@@ -560,6 +560,46 @@ dbDescribe("Reset password", () => {
 		expect(bad.statusCode).toBe(400);
 	});
 
+	test("a password Dex no longer holds fails and records nothing", async () => {
+		const carol = await adminJar();
+		const { user } = await addUser(carol, {
+			name: "Jo Person",
+			email: "jo@example.edu",
+			username: "jo",
+			role: "student",
+		});
+		await openSessions(user.id);
+		await world.db
+			.updateTable("users")
+			.set({ must_change_password: false })
+			.where("id", "=", user.id)
+			.execute();
+		// Listed, then gone by the time the update arrives.
+		stub.dex.updatePassword = async () => "not_found";
+		const res = await post(carol, `/admin/dex-users/${user.id}/reset-password`);
+		expect(res.statusCode).toBe(400);
+		expect(res.json()).not.toHaveProperty("password");
+		expect(await auditRows("dex_user.password_reset")).toEqual([]);
+		const notices = await world.db
+			.selectFrom("notifications")
+			.select("id")
+			.where("user_id", "=", user.id)
+			.execute();
+		expect(notices).toEqual([]);
+		const flag = await world.db
+			.selectFrom("users")
+			.select("must_change_password")
+			.where("id", "=", user.id)
+			.executeTakeFirstOrThrow();
+		expect(flag.must_change_password).toBe(false);
+		const sessions = await world.db
+			.selectFrom("sessions")
+			.select("id")
+			.where("user_id", "=", user.id)
+			.execute();
+		expect(sessions).toHaveLength(1);
+	});
+
 	test("Dex being down is 503 and keeps the sessions", async () => {
 		const carol = await adminJar();
 		const { user } = await addUser(carol, {

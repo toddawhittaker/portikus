@@ -449,6 +449,81 @@ describe("upload", () => {
 	);
 
 	dbTest(
+		"two uploads at once of one key for two students issue it to only one (SPEC.md 10.6, 24.8)",
+		async () => {
+			for (let round = 0; round < 6; round++) {
+				await world.db.deleteFrom("agent_provider_keys").execute();
+				const key = anthropicKey();
+				const results = await Promise.all([
+					upload(carol, "anthropic", csv(["alice@example.edu", key])),
+					upload(carol, "anthropic", csv(["bob@example.edu", key])),
+				]);
+				const rows = results.map(
+					(res) => AgentKeyUploadResult.parse(res.json()).rows[0],
+				);
+				expect(rows.map((row) => row?.outcome).sort(), `round ${round}`).toEqual([
+					"issued",
+					"refused",
+				]);
+				expect(rows.find((row) => row?.outcome === "refused")?.reason).toBe(
+					"Another student already holds this key; each student needs a key of their own.",
+				);
+				expect(await stored(), `round ${round}`).toHaveLength(1);
+			}
+		},
+	);
+
+	dbTest(
+		"uploads at once for the same student, and for another provider, still succeed",
+		async () => {
+			const results = await Promise.all([
+				upload(carol, "anthropic", csv(["alice@example.edu", anthropicKey()])),
+				upload(carol, "anthropic", csv(["alice@example.edu", anthropicKey()])),
+				upload(carol, "openai", csv(["bob@example.edu", openaiKey()])),
+			]);
+			const outcomes = results.map((res) => res.json().rows[0].outcome);
+			expect(outcomes.slice(0, 2).sort()).toEqual(["issued", "replaced"]);
+			expect(outcomes[2]).toBe("issued");
+			expect(await stored()).toHaveLength(2);
+		},
+	);
+
+	dbTest(
+		"an upload waits for a built-in AI key save in progress and refuses the key it saves",
+		async () => {
+			const key = openaiKey();
+			let finished = false;
+			let pending: ReturnType<typeof upload> | null = null;
+			// Holds the same row lock the built-in key save takes (admin-ai.ts).
+			await world.db.transaction().execute(async (trx) => {
+				await trx
+					.selectFrom("ai_settings")
+					.select("id")
+					.where("id", "=", 1)
+					.forUpdate()
+					.execute();
+				pending = upload(carol, "openai", csv(["alice@example.edu", key]));
+				void pending.then(() => {
+					finished = true;
+				});
+				await new Promise((resolve) => setTimeout(resolve, 300));
+				expect(finished).toBe(false);
+				await trx
+					.updateTable("ai_settings")
+					.set({ key_sealed: sealAiKey(CONFIG, key), key_hint: key.slice(-4) })
+					.execute();
+			});
+			const res = await (pending as unknown as ReturnType<typeof upload>);
+			const [row] = AgentKeyUploadResult.parse(res.json()).rows;
+			expect(row?.outcome).toBe("refused");
+			expect(row?.reason).toBe(
+				"This is the built-in AI's key; each student needs a key of their own.",
+			);
+			expect(await stored()).toEqual([]);
+		},
+	);
+
+	dbTest(
 		"a bad provider, a bad header, an empty file, and a file too big or too long are refused whole",
 		async () => {
 			const bad = await upload(

@@ -19,6 +19,7 @@ import {
 } from "@portikus/contracts";
 import { AgentFailure, isMissing, isNoSpace } from "./errors.js";
 import { safeArchiveName } from "./inside.js";
+import { fdPath, type OpenProject, withProject } from "./project-dir.js";
 import { projectPath, projectsDir } from "./projects.js";
 import { readArchive, writeArchive } from "./recovery-archive.js";
 import { loadRecoveryMatcher, type RecoveryMatcher } from "./workspace-ignore.js";
@@ -201,8 +202,8 @@ export interface RestorePointInput {
 }
 
 /**
- * Put a point back into the existing project directory, whose inode is the
- * project's identity (SPEC.md §7.6, §15.8). The archive must match its
+ * Put a point back into the existing project directory, whose identity is
+ * the project's identity (SPEC.md §7.6, §15.8). The archive must match its
  * recorded SHA-256 and hold no absolute or `..` member before anything is
  * extracted (SPEC.md §24.6). Excluded paths such as `node_modules` stay as
  * they are.
@@ -211,8 +212,23 @@ export async function restoreRecoveryPoint(
 	paths: RecoveryPaths,
 	input: RestorePointInput,
 ): Promise<void> {
-	const projectPath = await pointProjectPath(paths, input);
-	const dir = await pointDirectory(paths.recoveryRoot, input.projectId, false);
+	assertId(input.projectId);
+	assertId(input.pointId);
+	// The project and the projects root stay open for the whole restore and
+	// every step goes through them, so a folder renamed or swapped in at the
+	// slug meanwhile is never touched (SPEC.md §7.6, §24.6).
+	await withProject(paths.homeDir, input.slug, (project) =>
+		restoreInto(project, paths.recoveryRoot, input),
+	);
+}
+
+async function restoreInto(
+	project: OpenProject,
+	recoveryRoot: string,
+	input: RestorePointInput,
+): Promise<void> {
+	const projectPath = fdPath(project.dir);
+	const dir = await pointDirectory(recoveryRoot, input.projectId, false);
 	const archive = join(dir, `${input.pointId}.tar.zst`);
 
 	const listed = await readArchive(archive, ["--list", "-P", "--quoting-style=escape"]);
@@ -235,11 +251,9 @@ export async function restoreRecoveryPoint(
 	}
 
 	// These names fail the slug pattern, so project discovery never lists them.
-	const staging = join(projectsDir(paths.homeDir), `${STAGING_PREFIX}${input.pointId}`);
-	const aside = join(
-		projectsDir(paths.homeDir),
-		`${RECOVERY_ASIDE_PREFIX}${input.pointId}`,
-	);
+	const stagingName = `${STAGING_PREFIX}${input.pointId}`;
+	const staging = fdPath(project.root, stagingName);
+	const aside = fdPath(project.root, `${RECOVERY_ASIDE_PREFIX}${input.pointId}`);
 	// An aside copy may be the only copy of a failed restore's files. An
 	// empty one holds nothing, and rmdir refuses a folder that is not empty.
 	if (await exists(aside)) {
@@ -254,13 +268,19 @@ export async function restoreRecoveryPoint(
 	await rm(staging, { recursive: true, force: true });
 	await mkdir(staging, { mode: 0o700 });
 	try {
-		const extracted = await readArchive(archive, [
-			"--extract",
-			"--directory",
-			staging,
-			"--no-same-owner",
-			"--preserve-permissions",
-		]);
+		// tar starts inside the held projects root, so the staging name is
+		// looked up there and not through the path to it.
+		const extracted = await readArchive(
+			archive,
+			[
+				"--extract",
+				"--directory",
+				stagingName,
+				"--no-same-owner",
+				"--preserve-permissions",
+			],
+			{ cwd: fdPath(project.root) },
+		);
 		// Hashed again while extracting, so an archive swapped after the first
 		// check never reaches the project.
 		if (extracted.sha256 !== input.sha256) {

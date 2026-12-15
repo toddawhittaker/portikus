@@ -57,7 +57,8 @@ sys.path.insert(0, _HERE)
 sys.path.append(os.path.join(os.path.dirname(_HERE), "rootjob"))
 import coding_agents  # noqa: E402
 from portikus_rootjob import (  # noqa: E402
-    UUID_RE, api_uid, drop_old_jobs, interrupted_jobs, locked, no_duplicates, run_one_at_a_time, take)
+    UUID_RE, api_uid, drop_old_jobs, interrupted_jobs, locked, no_duplicates, run_one_at_a_time, take,
+    write_all)
 
 JOBS_DIR = "/var/lib/portikus/image-jobs"
 IMAGES_DIR = "/var/lib/portikus/images"
@@ -291,7 +292,7 @@ def write_json_at(dir_fd, name, obj, mode, gid):
     try:
         os.fchown(fd, 0 if os.geteuid() == 0 else -1, gid)
         os.fchmod(fd, mode)
-        os.write(fd, (json.dumps(obj, indent=2) + "\n").encode())
+        write_all(fd, (json.dumps(obj, indent=2) + "\n").encode())
         os.fsync(fd)
     finally:
         os.close(fd)

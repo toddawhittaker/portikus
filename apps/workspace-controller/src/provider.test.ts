@@ -84,7 +84,7 @@ beforeAll(async () => {
 		agentRequests++;
 		if (req.headers.authorization === `Bearer ${agentToken}`) {
 			res.writeHead(200, { "Content-Type": "application/json" });
-			res.end(JSON.stringify({ status: "ok" }));
+			res.end(JSON.stringify({ ok: true }));
 		} else {
 			res.writeHead(401);
 			res.end();

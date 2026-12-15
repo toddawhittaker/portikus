@@ -10,7 +10,10 @@
 # major.minor line and the newest version of each earlier line are kept, and the
 # indexes, Release, InRelease, Release.gpg and the public key are rewritten.
 # The key comes from the environment, never the command line, and is imported
-# into a throwaway GNUPGHOME that is removed on exit.
+# into a throwaway GNUPGHOME that is removed on exit. The signatures are checked
+# against the archive key committed in packaging/portikus-archive-keyring.asc
+# (the key servers trust), or the key named by PORTIKUS_ARCHIVE_KEY, before the
+# script reports the repository ready.
 set -euo pipefail
 
 KEEP=10
@@ -29,7 +32,9 @@ if [[ -z "${APT_SIGNING_KEY:-}" ]]; then
   echo "error: APT_SIGNING_KEY is not set" >&2
   exit 1
 fi
-for tool in apt-ftparchive dpkg-deb gpg; do
+ARCHIVE_KEY="${PORTIKUS_ARCHIVE_KEY:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/packaging/portikus-archive-keyring.asc}"
+[[ -r "$ARCHIVE_KEY" ]] || { echo "error: archive key $ARCHIVE_KEY is not readable" >&2; exit 1; }
+for tool in apt-ftparchive dpkg-deb gpg gpgv; do
   command -v "$tool" >/dev/null || { echo "error: $tool is required" >&2; exit 1; }
 done
 
@@ -98,6 +103,15 @@ FPR="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { pri
 
 gpg --batch --yes --local-user "$FPR" --clearsign -o "$DIST/InRelease" "$DIST/Release"
 gpg --batch --yes --local-user "$FPR" --armor --detach-sign -o "$DIST/Release.gpg" "$DIST/Release"
+# Servers trust only the committed archive key, so a secret that signs with
+# another key, or lists two keys in another order, must stop the release here.
+gpg --batch --dearmor < "$ARCHIVE_KEY" > "$GNUPGHOME/archive-key.gpg"
+verify() { # SIGNATURE [SIGNED_FILE]
+  gpgv --keyring "$GNUPGHOME/archive-key.gpg" "$@" >/dev/null 2>&1 \
+    || { echo "error: $1 does not verify against the archive key $ARCHIVE_KEY (APT_SIGNING_KEY signed with $FPR)" >&2; exit 1; }
+}
+verify "$DIST/InRelease"
+verify "$DIST/Release.gpg" "$DIST/Release"
 gpg --batch --yes --armor --export "$FPR" > "$REPO/portikus-archive-keyring.asc"
 gpg --batch --yes --export "$FPR" > "$REPO/portikus-archive-keyring.gpg"
 
