@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
 	createStudent,
-	LOGS_OPEN_TIMEOUT_MS,
 	loginAs,
 	openLogsUntil,
 	openToggletip,
@@ -15,9 +14,6 @@ import {
  * a row expanded, and with an empty result and a refused Person entry, in
  * both themes (SPEC.md section 24.11).
  */
-// Opening the Logs tab may wait its turn for a journal read.
-test.describe.configure({ timeout: LOGS_OPEN_TIMEOUT_MS + 30_000 });
-
 for (const colorScheme of ["light", "dark"] as const) {
 	test(`the Logs tab has no automatic accessibility violations (${colorScheme})`, async ({
 		page,

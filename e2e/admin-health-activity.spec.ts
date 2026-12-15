@@ -3,6 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import {
 	createStudent,
 	expectNoViolations,
+	holdSharedState,
 	loginAs,
 	query,
 	settledAxe,
@@ -18,6 +19,12 @@ test.describe.configure({ mode: "serial" });
 const GIB = 1024 ** 3;
 /** This worker's own audit rows, so another copy of this file never deletes them. */
 const TARGET = `e2e-activity-${randomUUID()}`;
+/**
+ * Held for the whole file: its tests count the heat map's rows and the guard
+ * events, so a repeat on another worker must not seed its own at the same time.
+ */
+const HEALTH_ACTIVITY_LOCK = "e2e-health-activity";
+let release: (() => Promise<void>) | undefined;
 
 async function seedUsage(
 	workspaceId: string,
@@ -96,8 +103,13 @@ test.describe("admin health activity", () => {
 		await query("delete from audit_events where target = $1", [TARGET]);
 	});
 
+	test.beforeAll(async () => {
+		release = await holdSharedState(HEALTH_ACTIVITY_LOCK);
+	});
+
 	test.afterAll(async () => {
 		await query("delete from audit_events where target = $1", [TARGET]);
+		await release?.();
 	});
 
 	test("the heat map reads each workspace, flags the threshold and links to the detail panel", async ({
@@ -157,8 +169,6 @@ test.describe("admin health activity", () => {
 	}) => {
 		// Three workspaces of our own, so the map has at least three rows however
 		// many other specs' workspaces share it (SPEC.md 25.8, WCAG 2.2 target size).
-		// Our own name prefix: a repeat of this test on another worker seeds rows too.
-		const prefix = `Rows ${randomUUID().slice(0, 8)}`;
 		const students = [];
 		for (let i = 0; i < 3; i += 1) {
 			const context = await browser.newContext();
@@ -166,7 +176,7 @@ test.describe("admin health activity", () => {
 			await context.close();
 			await query("update users set display_name = $2 where id = $1", [
 				student.userId,
-				`${prefix} ${i}`,
+				`Rows ${i} ${student.userId.slice(0, 8)}`,
 			]);
 			await seedUsage(student.workspaceId, 2, 0, 1);
 			await seedUsage(student.workspaceId, 1, 6, 1);
@@ -176,7 +186,7 @@ test.describe("admin health activity", () => {
 			await openHealth(page, "1 hour");
 			const map = page.getByTestId("health-heat-map");
 			const links = map.getByTestId("health-heat-map-row").getByRole("link");
-			await expect(links.filter({ hasText: prefix })).toHaveCount(3);
+			await expect(links.filter({ hasText: /^Rows \d / })).toHaveCount(3);
 			expect(await links.count()).toBeGreaterThanOrEqual(3);
 
 			await expectNoViolations(page, '[data-testid="health-heat-map"]');
