@@ -198,15 +198,13 @@ async function deleteStudent(deps: RetentionDeps, userId: string): Promise<boole
 				.select("incus_instance_name")
 				.where("owner_user_id", "=", userId)
 				.execute();
+			// The pool ends a transaction idle for 60 s, which drops the claim's
+			// locks. Allow what the controller may spend on a workspace: the same
+			// stop and delete budgets its calls carry (ADR 0034).
+			const idleMs =
+				stopBudgetMs(deps.stopTimeoutSeconds) + MAINTENANCE_BUDGET_MS + IDLE_MARGIN_MS;
 			for (const { incus_instance_name: name } of workspaces) {
 				if (!name) continue;
-				// The pool ends a transaction idle for 60 s, which drops the claim's
-				// locks. Allow what the controller may spend on this workspace: the
-				// same stop and delete budgets its calls carry (ADR 0034).
-				const idleMs =
-					stopBudgetMs(deps.stopTimeoutSeconds) +
-					MAINTENANCE_BUDGET_MS +
-					IDLE_MARGIN_MS;
 				await sql`select set_config('idle_in_transaction_session_timeout', ${String(idleMs)}, true)`.execute(
 					trx,
 				);
