@@ -99,7 +99,7 @@ let agent: http.Server;
 let agentPort: number;
 
 beforeEach(async () => {
-	agent = http.createServer((_req, res) => res.end("ok"));
+	agent = http.createServer((_req, res) => res.end('{"ok":true}'));
 	await new Promise<void>((r) => agent.listen(0, "127.0.0.1", r));
 	agentPort = (agent.address() as AddressInfo).port;
 });

@@ -503,6 +503,9 @@ importers:
 
   apps/workspace-controller:
     dependencies:
+      '@portikus/agent-client':
+        specifier: workspace:*
+        version: link:../../packages/agent-client
       '@portikus/config':
         specifier: workspace:*
         version: link:../../packages/config

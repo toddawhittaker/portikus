@@ -89,7 +89,7 @@ let agent: http.Server;
 let agentPort: number;
 
 beforeEach(async () => {
-	agent = http.createServer((_req, res) => res.end("ok"));
+	agent = http.createServer((_req, res) => res.end('{"ok":true}'));
 	await new Promise<void>((r) => agent.listen(0, "127.0.0.1", r));
 	agentPort = (agent.address() as AddressInfo).port;
 });
@@ -298,6 +298,92 @@ describe("waitForAgent and the caller's signal", () => {
 			waitForAgent(silentLogger(), "127.0.0.1", port, "t", caller.signal),
 		).rejects.toThrow("the caller hung up");
 		expect(polls).toBe(0);
+	});
+});
+
+// A replaced agent must not satisfy readiness with a redirect, a huge or broken body,
+// or anything but the health reply (SPEC.md 23.5, 24.2).
+describe("waitForAgent readiness check", () => {
+	const servers: http.Server[] = [];
+
+	async function listen(handler: http.RequestListener): Promise<number> {
+		const s = http.createServer(handler);
+		servers.push(s);
+		await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+		return (s.address() as AddressInfo).port;
+	}
+
+	/** Two polls, then the clock jumps past the 15 s limit so a rejected reply ends in TIMEOUT. */
+	function fastClock() {
+		const realNow = Date.now();
+		let reads = 0;
+		vi.spyOn(Date, "now").mockImplementation(() => realNow + 6_000 * reads++);
+	}
+
+	afterEach(async () => {
+		vi.restoreAllMocks();
+		await Promise.all(servers.splice(0).map((s) => new Promise((r) => s.close(r))));
+	});
+
+	async function rejected(port: number): Promise<unknown> {
+		fastClock();
+		return waitForAgent(silentLogger(), "127.0.0.1", port, "t").catch(
+			(e: unknown) => e,
+		);
+	}
+
+	test("a valid health reply is ready", async () => {
+		const port = await listen((_req, res) => {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end('{"ok":true}');
+		});
+		await expect(
+			waitForAgent(silentLogger(), "127.0.0.1", port, "t"),
+		).resolves.toBeUndefined();
+	});
+
+	test("a redirect to a server answering 200 is not ready", async () => {
+		let followed = 0;
+		const target = await listen((_req, res) => {
+			followed++;
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end('{"ok":true}');
+		});
+		const port = await listen((_req, res) => {
+			res.writeHead(302, { location: `http://127.0.0.1:${target}/health` });
+			res.end();
+		});
+		const err = await rejected(port);
+		expect((err as IncusError).code).toBe("TIMEOUT");
+		expect(followed).toBe(0);
+	});
+
+	test("an oversized body is not ready", async () => {
+		const port = await listen((_req, res) => {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(`{"ok":true,"pad":"${"x".repeat(100_000)}"}`);
+		});
+		expect(((await rejected(port)) as IncusError).code).toBe("TIMEOUT");
+	});
+
+	test("a body cut mid-stream is not ready", async () => {
+		const port = await listen((req, res) => {
+			res.writeHead(200, { "content-length": "11" });
+			res.write('{"ok"');
+			setImmediate(() => req.socket.destroy());
+		});
+		expect(((await rejected(port)) as IncusError).code).toBe("TIMEOUT");
+	});
+
+	test("a 200 with a malformed or wrong body is not ready", async () => {
+		for (const body of ["", "not json", '{"ok":false}', "{}"]) {
+			const port = await listen((_req, res) => {
+				res.writeHead(200);
+				res.end(body);
+			});
+			expect(((await rejected(port)) as IncusError).code).toBe("TIMEOUT");
+			vi.restoreAllMocks();
+		}
 	});
 });
 
