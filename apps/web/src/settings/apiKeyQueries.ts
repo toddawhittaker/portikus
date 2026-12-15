@@ -29,6 +29,8 @@ function useKeyMutation<T, V>(mutationFn: (variables: V) => Promise<T>) {
 	const client = useQueryClient();
 	return useMutation({
 		mutationFn,
+		// A create or rotate answer holds the new secret; drop it as soon as nothing watches it.
+		gcTime: 0,
 		onSettled: () => client.invalidateQueries({ queryKey: MY_API_KEYS, exact: true }),
 	});
 }

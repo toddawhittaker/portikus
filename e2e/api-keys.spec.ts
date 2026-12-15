@@ -47,6 +47,21 @@ function keyRow(dialog: Locator, name: string): Locator {
 	return dialog.getByRole("listitem").filter({ hasText: name });
 }
 
+/** The command asks for the key at a hidden prompt; the key is shown only in the secret display. */
+async function expectCommandWithoutSecret(
+	dialog: Locator,
+	origin: string,
+	secret: string,
+): Promise<void> {
+	await expect(dialog.getByTestId("api-key-claude-command")).toHaveText(
+		`read -rs PORTIKUS_KEY && claude mcp add --transport http portikus ${origin}/mcp --header "Authorization: Bearer $PORTIKUS_KEY"; unset PORTIKUS_KEY`,
+	);
+	// The secret is in the secret display and nowhere else in the one-time block.
+	await expect(dialog.getByTestId("api-key-secret-value")).toHaveText(secret);
+	const block = (await dialog.getByTestId("api-key-secret").textContent()) ?? "";
+	expect(block.split(secret)).toHaveLength(2);
+}
+
 async function storedHash(name: string): Promise<string> {
 	const [row] = await query<{ token_hash: string }>(
 		"select token_hash from api_keys where name = $1",
@@ -81,9 +96,7 @@ test("creating a key shows its secret once, with a Claude Code command", async (
 	await expect(dialog.getByTestId("api-key-secret")).toContainText(
 		"This is the only time Portikus shows it.",
 	);
-	await expect(dialog.getByTestId("api-key-claude-command")).toHaveText(
-		`claude mcp add --transport http portikus ${new URL(page.url()).origin}/mcp --header "Authorization: Bearer ${secret}"`,
-	);
+	await expectCommandWithoutSecret(dialog, new URL(page.url()).origin, secret);
 	// Only a hash is stored.
 	expect(await storedHash(name)).not.toContain(secret);
 
@@ -145,6 +158,7 @@ test("renew with a new secret confirms with the prefix and last use, then shows 
 	const fresh = (await dialog.getByTestId("api-key-secret-value").textContent()) ?? "";
 	expect(fresh).toMatch(/^portikus_/);
 	expect(fresh).not.toBe(old);
+	await expectCommandWithoutSecret(dialog, new URL(page.url()).origin, fresh);
 	await expect(dialog.getByTestId("api-key-secret")).toContainText(
 		"The old secret has stopped working.",
 	);

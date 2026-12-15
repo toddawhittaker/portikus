@@ -56,6 +56,8 @@ export function CreateApiKeyForm({
 	const [code, setCode] = useState("");
 	const [nameError, setNameError] = useState<string | undefined>();
 	const [codeError, setCodeError] = useState<string | undefined>();
+	// Kept here so the mutation can be reset, and its variables dropped, once it settles.
+	const [failure, setFailure] = useState<unknown>(null);
 
 	const offered = keyPeriodsForScope(periods, scope);
 
@@ -89,18 +91,22 @@ export function CreateApiKeyForm({
 			return;
 		}
 		setCodeError(undefined);
+		setFailure(null);
 		create.mutate(needsSecondFactor ? { ...body, code: code.trim() } : body, {
 			onSuccess: onCreated,
-			onError: (failure) => {
+			onError: (error) => {
+				setFailure(error);
 				if (!needsSecondFactor) return;
 				// The field carries a code refusal so it is read with its label (SPEC.md 25.8).
-				flushSync(() => setCodeError(errorText(failure, "That code did not work.")));
+				flushSync(() => setCodeError(errorText(error, "That code did not work.")));
 				focusField(CODE_ID);
 			},
+			// The code and the new secret must not outlive the request (SPEC.md section 24.1).
+			onSettled: () => create.reset(),
 		});
 	}
 
-	const shownError = needsSecondFactor ? null : create.error;
+	const shownError = needsSecondFactor ? null : failure;
 
 	return (
 		<form
@@ -195,7 +201,11 @@ export function CreateApiKeyForm({
 					onPasskey={async () => {
 						const body = fields();
 						if (body === null) return;
-						onCreated(await createWithPasskey.mutateAsync(body));
+						try {
+							onCreated(await createWithPasskey.mutateAsync(body));
+						} finally {
+							createWithPasskey.reset();
+						}
 					}}
 				/>
 			) : null}

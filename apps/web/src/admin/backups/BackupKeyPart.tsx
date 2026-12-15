@@ -187,6 +187,8 @@ function UploadDialog({
 					// A failure on the replace step stays on it, so its error is read there.
 					setError(errorText(failure));
 				},
+				// The pasted key must not outlive the request (SPEC.md section 24.1).
+				onSettled: () => upload.reset(),
 			},
 		);
 	}

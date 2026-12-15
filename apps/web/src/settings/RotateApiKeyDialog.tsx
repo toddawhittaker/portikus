@@ -43,12 +43,14 @@ export function RotateApiKeyDialog({
 	const rotate = useRotateApiKey();
 	const [code, setCode] = useState("");
 	const [codeError, setCodeError] = useState<string | undefined>();
+	// Kept here so the mutation can be reset, and its variables dropped, once it settles.
+	const [failure, setFailure] = useState<unknown>(null);
 
 	function close() {
 		if (rotate.isPending) return;
-		rotate.reset();
 		setCode("");
 		setCodeError(undefined);
+		setFailure(null);
 		onClose();
 	}
 
@@ -64,21 +66,25 @@ export function RotateApiKeyDialog({
 			return;
 		}
 		setCodeError(undefined);
+		setFailure(null);
 		rotate.mutate(
 			needsSecondFactor ? { id: key.id, code: code.trim() } : { id: key.id },
 			{
 				onSuccess: done,
-				onError: (failure) => {
+				onError: (error) => {
+					setFailure(error);
 					if (!needsSecondFactor) return;
 					// The field carries the refusal so it is read with its label (SPEC.md 25.8).
-					flushSync(() => setCodeError(errorText(failure, "That code did not work.")));
+					flushSync(() => setCodeError(errorText(error, "That code did not work.")));
 					focusField(CODE_ID);
 				},
+				// The code and the new secret must not outlive the request (SPEC.md section 24.1).
+				onSettled: () => rotate.reset(),
 			},
 		);
 	}
 
-	const shownError = needsSecondFactor ? null : rotate.error;
+	const shownError = needsSecondFactor ? null : failure;
 
 	return (
 		<ConfirmDialogRoot open={open} onOpenChange={(next) => !next && close()}>
@@ -110,9 +116,13 @@ export function RotateApiKeyDialog({
 							onSubmit={confirm}
 							passkeyLabel="Renew with a passkey"
 							passkeyTestId="api-key-rotate-passkey"
-							onPasskey={async () =>
-								done(await rotate.mutateAsync({ id: key.id, passkey: true }))
-							}
+							onPasskey={async () => {
+								try {
+									done(await rotate.mutateAsync({ id: key.id, passkey: true }));
+								} finally {
+									rotate.reset();
+								}
+							}}
 						/>
 					</div>
 				) : null}

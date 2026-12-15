@@ -75,7 +75,11 @@ export function ChangePasswordForm({
 	const change = useMutation({
 		mutationFn: (body: { currentPassword: string; newPassword: string }) =>
 			sendJson(z.undefined(), "/me/password", body, "POST", { changesSession: true }),
+		// Both passwords are in the variables; drop them as soon as nothing watches them.
+		gcTime: 0,
 	});
+	// Kept here so the mutation can be reset, and its variables dropped, once it settles.
+	const [failure, setFailure] = useState<unknown>(null);
 
 	function showErrors(found: Errors) {
 		// Render the invalid state before focus lands, so it is announced.
@@ -93,20 +97,24 @@ export function ChangePasswordForm({
 			found.current = "Enter your current or one-time password.";
 		}
 		if (Object.keys(found).length > 0) {
-			change.reset();
+			setFailure(null);
 			showErrors(found);
 			return;
 		}
 		setErrors({});
+		setFailure(null);
 		try {
 			await change.mutateAsync({ currentPassword: current, newPassword: next });
 		} catch (error) {
+			setFailure(error);
 			if (error instanceof ApiError && error.code === "WRONG_PASSWORD") {
 				showErrors({ current: error.message });
 			} else if (error instanceof ApiError && error.code === "VALIDATION_FAILED") {
 				showErrors({ next: error.message });
 			}
 			return;
+		} finally {
+			change.reset();
 		}
 		setCurrent("");
 		setNext("");
@@ -114,7 +122,7 @@ export function ChangePasswordForm({
 		await onChanged();
 	}
 
-	const error = change.error;
+	const error = failure;
 	const onField =
 		error instanceof ApiError &&
 		(error.code === "WRONG_PASSWORD" || error.code === "VALIDATION_FAILED");

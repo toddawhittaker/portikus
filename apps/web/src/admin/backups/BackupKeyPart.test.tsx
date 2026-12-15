@@ -1,5 +1,6 @@
 import type { AdminBackups, BackupKeyStatus } from "@portikus/contracts";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import type { QueryClient } from "@tanstack/react-query";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { setStepUpPrompt } from "../../api/stepUpPrompt.js";
 import { json, renderApp, renderWithQuery, stubFetch, USER } from "../../test-utils.js";
@@ -491,5 +492,108 @@ describe("the export's own proof (SPEC.md section 5.3)", () => {
 		expect(clicked).toHaveLength(0);
 		expect(screen.queryByText("Could not download the backup key")).toBeNull();
 		expect(screen.getByTestId("backup-key-download-dialog")).toBeTruthy();
+	});
+});
+
+/** Everything the mutation cache still holds, as one string. */
+function heldByMutations(client: QueryClient): string {
+	return client
+		.getMutationCache()
+		.getAll()
+		.map(
+			(mutation) =>
+				JSON.stringify(mutation.state.variables ?? null) +
+				JSON.stringify(mutation.state.data ?? null),
+		)
+		.join("");
+}
+
+describe("the pasted backup key leaves the mutation cache (SPEC.md section 24.1)", () => {
+	const SECRET_PART = "Q".repeat(58);
+
+	async function pickKey() {
+		fireEvent.click(await screen.findByTestId("backup-key-upload"));
+		const dialog = await screen.findByTestId("backup-key-upload-dialog");
+		chooseFile(dialog, KEY_TEXT);
+		const confirm = within(dialog).getByTestId("dialog-confirm");
+		await waitFor(() => expect(confirm.getAttribute("aria-disabled")).toBeNull());
+		return { dialog, confirm };
+	}
+
+	test("after a good upload", async () => {
+		stubSite(
+			() => json(200, status()),
+			() =>
+				json(200, {
+					outcome: "installed",
+					replacedRecipient: null,
+					key: status({ recipient: OTHER }),
+				}),
+		);
+		const client = renderWithQuery(<BackupsTab />);
+		const { confirm } = await pickKey();
+		fireEvent.click(confirm);
+		expect(await screen.findByText("Backup key uploaded")).toBeTruthy();
+		await waitFor(() => expect(heldByMutations(client)).not.toContain(SECRET_PART));
+	});
+
+	test("after a refusal, and the refusal still shows", async () => {
+		stubSite(
+			() => json(200, status()),
+			() =>
+				json(400, {
+					code: "BACKUP_KEY_INVALID",
+					message: "That file is not a backup key.",
+				}),
+		);
+		const client = renderWithQuery(<BackupsTab />);
+		const { dialog, confirm } = await pickKey();
+		fireEvent.click(confirm);
+		expect((await within(dialog).findByRole("alert")).textContent).toBe(
+			"That file is not a backup key.",
+		);
+		await waitFor(() => expect(heldByMutations(client)).not.toContain(SECRET_PART));
+	});
+
+	test("between the first try and the replace step", async () => {
+		stubSite(
+			() => json(200, status()),
+			() =>
+				json(409, {
+					code: "BACKUP_KEY_EXISTS",
+					message: "A different backup key exists.",
+				}),
+		);
+		const client = renderWithQuery(<BackupsTab />);
+		const { confirm } = await pickKey();
+		fireEvent.click(confirm);
+		await screen.findByTestId("backup-key-replace-dialog");
+		await waitFor(() => expect(heldByMutations(client)).not.toContain(SECRET_PART));
+	});
+
+	test("when the page is left mid-upload, once the upload ends", async () => {
+		let finish: () => void = () => {};
+		stubSite(
+			() => json(200, status()),
+			() =>
+				new Promise<Response>((resolve) => {
+					finish = () =>
+						resolve(json(400, { code: "BACKUP_KEY_INVALID", message: "No." }));
+				}) as unknown as Response,
+		);
+		const client = renderWithQuery(<BackupsTab />);
+		const { confirm } = await pickKey();
+		fireEvent.click(confirm);
+		await waitFor(() =>
+			expect(
+				client
+					.getMutationCache()
+					.getAll()
+					.some((mutation) => mutation.state.status === "pending"),
+			).toBe(true),
+		);
+		cleanup();
+		finish();
+		await waitFor(() => expect(heldByMutations(client)).not.toContain(SECRET_PART));
 	});
 });
