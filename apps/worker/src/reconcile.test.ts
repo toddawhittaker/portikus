@@ -14,6 +14,7 @@ import { FakeControllerClient } from "./fake-controller.js";
 import { doStop, settleInFlight } from "./lifecycle.js";
 import { type ReconcileConfig, reconcile, settleKeepRunning } from "./reconcile.js";
 import { useTestDb } from "./test-db.js";
+import { failAudits } from "./test-fail-audits.js";
 
 /** One sweep, then wait for the stops it began in the background. */
 async function sweep(
@@ -3164,3 +3165,98 @@ test.skipIf(skip)(
 		expect((await getWorkspace(id)).state).toBe("running");
 	},
 );
+
+// SPEC.md section 24.11: a state change and its audit row commit together, so a
+// failed audit insert leaves the row as it was and the next sweep records it once.
+const resolvedFromList = { resolvedFromList: true };
+const AUDIT_TOGETHER: Array<{
+	name: string;
+	row: Partial<Insertable<Database["workspaces"]>>;
+	listed: { status: "Running" | "Stopped"; ipv4: string | null } | null;
+	state: string;
+	action: string;
+	metadata?: Record<string, unknown>;
+}> = [
+	{
+		name: "a running row whose instance is Stopped",
+		row: { state: "running", desired_state: "running" },
+		listed: { status: "Stopped", ipv4: null },
+		state: "stopped",
+		action: "workspace.observed_stopped",
+	},
+	{
+		name: "a stopped row whose instance is Running",
+		row: { state: "stopped", desired_state: "stopped" },
+		listed: { status: "Running", ipv4: "10.0.0.9" },
+		state: "running",
+		action: "workspace.observed_running",
+	},
+	{
+		name: "a starting row whose instance is Running",
+		row: { state: "starting", desired_state: "running" },
+		listed: { status: "Running", ipv4: "10.0.0.9" },
+		state: "running",
+		action: "workspace.start",
+		metadata: resolvedFromList,
+	},
+	{
+		name: "a starting row whose instance is Stopped",
+		row: { state: "starting", desired_state: "running" },
+		listed: { status: "Stopped", ipv4: null },
+		state: "error",
+		action: "workspace.start_failed",
+		metadata: resolvedFromList,
+	},
+	{
+		name: "a stopping row whose instance is Stopped",
+		row: { state: "stopping", desired_state: "stopped" },
+		listed: { status: "Stopped", ipv4: null },
+		state: "stopped",
+		action: "workspace.stop",
+		metadata: resolvedFromList,
+	},
+	{
+		name: "a stopping row whose instance is Running",
+		row: { state: "stopping", desired_state: "running" },
+		listed: { status: "Running", ipv4: "10.0.0.9" },
+		state: "running",
+		action: "workspace.observed_running",
+		metadata: resolvedFromList,
+	},
+	{
+		name: "a running row whose instance is missing",
+		row: { state: "running", desired_state: "running" },
+		listed: null,
+		state: "error",
+		action: "workspace.instance_missing",
+	},
+];
+
+for (const c of AUDIT_TOGETHER) {
+	test.skipIf(skip)(
+		`${c.name}: a failed audit insert leaves the row alone, and the next sweep audits it once`,
+		async () => {
+			const id = await insertWorkspace({
+				...c.row,
+				incus_instance_name: "ws-audit-together",
+			});
+			await insertConnection(id);
+			const terminal = await insertTerminal(id);
+			fake.listResult = c.listed ? [{ name: "ws-audit-together", ...c.listed }] : [];
+			const before = (await getWorkspace(id)).state;
+
+			await expect(
+				sweep(tdb.db.withPlugin(failAudits), fake, cfg, new Date()),
+			).rejects.toThrow("audit insert failed");
+			expect((await getWorkspace(id)).state).toBe(before);
+			expect(await getAudits(id)).toEqual([]);
+			expect((await getTerminal(terminal)).ended_at).toBeNull();
+
+			await sweep(tdb.db, fake, cfg, new Date());
+			expect((await getWorkspace(id)).state).toBe(c.state);
+			const audits = (await getAudits(id)).filter((a) => a.action === c.action);
+			expect(audits).toHaveLength(1);
+			if (c.metadata) expect(audits[0]?.metadata).toEqual(c.metadata);
+		},
+	);
+}

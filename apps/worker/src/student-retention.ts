@@ -1,4 +1,8 @@
-import { COURSE_CLOSED_PATH } from "@portikus/contracts";
+import {
+	COURSE_CLOSED_PATH,
+	MAINTENANCE_BUDGET_MS,
+	stopBudgetMs,
+} from "@portikus/contracts";
 import { type Database, notifyAdministrators, recordNotification } from "@portikus/db";
 import {
 	errorMessage,
@@ -20,10 +24,8 @@ import { startLoop } from "./loop.js";
 
 /** How often the job runs. */
 const RETENTION_INTERVAL_SECONDS = 24 * 60 * 60;
-/** The controller's allowance for deleting one instance (INSTANCE_DELETE_WAIT_SECONDS in apps/workspace-controller/src/workspace-delete.ts). */
-const CONTROLLER_DELETE_SECONDS = 300;
-/** Slack on top of the stop and delete allowances. */
-const IDLE_MARGIN_SECONDS = 60;
+/** Slack on top of the controller's stop and delete budgets. */
+const IDLE_MARGIN_MS = 60_000;
 
 export interface RetentionDeps {
 	db: Kysely<Database>;
@@ -187,13 +189,6 @@ async function deleteStudent(deps: RetentionDeps, userId: string): Promise<boole
 	const { controller } = deps;
 	try {
 		return await deps.db.transaction().execute(async (trx) => {
-			// The pool ends a transaction idle for 60 s, which drops the claim's
-			// locks; the controller's stop and delete may take much longer.
-			const idleSeconds =
-				deps.stopTimeoutSeconds + CONTROLLER_DELETE_SECONDS + IDLE_MARGIN_SECONDS;
-			await sql`select set_config('idle_in_transaction_session_timeout', ${`${idleSeconds * 1000}`}, true)`.execute(
-				trx,
-			);
 			const claimed = await sql<{
 				ok: boolean;
 			}>`select public.retention_claim_student(${userId}) as ok`.execute(trx);
@@ -205,6 +200,16 @@ async function deleteStudent(deps: RetentionDeps, userId: string): Promise<boole
 				.execute();
 			for (const { incus_instance_name: name } of workspaces) {
 				if (!name) continue;
+				// The pool ends a transaction idle for 60 s, which drops the claim's
+				// locks. Allow what the controller may spend on this workspace: the
+				// same stop and delete budgets its calls carry (ADR 0034).
+				const idleMs =
+					stopBudgetMs(deps.stopTimeoutSeconds) +
+					MAINTENANCE_BUDGET_MS +
+					IDLE_MARGIN_MS;
+				await sql`select set_config('idle_in_transaction_session_timeout', ${String(idleMs)}, true)`.execute(
+					trx,
+				);
 				await controller.stop(name, deps.stopTimeoutSeconds).catch((e: unknown) => {
 					if (controllerErrorCode(e) !== "NOT_FOUND") throw e;
 				});
