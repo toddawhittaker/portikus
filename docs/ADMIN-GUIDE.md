@@ -1937,9 +1937,11 @@ either. Each key may make 300 requests a minute.
 2. If you sign in with a Portikus password, enter a code from your
    authenticator app in **Two-step sign-in code**, or use a passkey.
    Single sign-on (SSO) and course accounts need no extra step.
-3. Choose **Copy secret** now. It starts with `portikus_` and is shown
-   only once. Portikus keeps only a fingerprint of it. **I have saved it,
-   continue** closes the screen.
+3. The secret starts with `portikus_` and is shown only once. Portikus
+   keeps only a fingerprint of it. Keep the screen open and connect your
+   client first (see "Connect Claude Code and Codex" below): run the
+   copied command, then choose **Copy secret** when the terminal waits for
+   the key. **I have saved it, continue** closes the screen.
 
 How long a key lasts depends on how you sign in. SSO and course accounts
 get 30-day keys. Accounts with a Portikus password choose 7, 30 or 90
@@ -1974,17 +1976,18 @@ before for a 7-day key.
 
 The address is your site's name followed by `/mcp`.
 
-Claude Code: run this in a terminal to add Portikus as an MCP server. It
-asks for the key without showing it: paste the key you copied with **Copy
-secret**, then press Enter. The command does not hold the key, so it stays
-out of your shell history. This form is for bash and zsh:
+Claude Code: choose **Copy command** on the new-key screen and run it in a
+terminal to add Portikus as an MCP server. The terminal then looks idle: it
+is waiting for the key. Press **Copy secret** above, paste the key and press
+Enter. The command does not hold the key, so it stays out of your shell
+history. The form below is for bash and zsh:
 
 ```
 read -rs PORTIKUS_KEY && claude mcp add --transport http portikus https://<site>/mcp --header "Authorization: Bearer $PORTIKUS_KEY"; unset PORTIKUS_KEY
 ```
 
-On Windows, in PowerShell, this form also asks without showing the key and
-clears it afterwards:
+On Windows, in PowerShell, this form waits for the key the same way, without
+showing it, and clears it afterwards:
 
 ```
 $k = Read-Host -AsSecureString "Portikus key"; $PORTIKUS_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($k)); claude mcp add --transport http portikus https://<site>/mcp --header "Authorization: Bearer $PORTIKUS_KEY"; Remove-Variable k, PORTIKUS_KEY
