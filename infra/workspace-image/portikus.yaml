@@ -24,8 +24,10 @@
 # Third-party APT repository GPG key fingerprints, verified from vendor docs:
 #   Docker:     9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 #     Source:   https://docs.docker.com/engine/install/debian/
-#   GitHub CLI: 2C6106201985B60E6C7AC87323F3D4EA75716059
+#   GitHub CLI: 7F38BBB59D064DBCB3D84D725612B36462313325
 #     Source:   https://github.com/cli/cli/blob/trunk/docs/install_linux.md
+#     The 2022 key (2C6106201985B60E6C7AC87323F3D4EA75716059) expired in 2026
+#     and no longer signs the repository.
 #   NodeSource: 6F71F525282841EEDAF851B42F59B5F99B1BE0B4
 #     Source:   https://github.com/nodesource/distributions#readme
 
@@ -2291,9 +2293,13 @@ actions:
       > /etc/apt/sources.list.d/docker.list
 
     # GitHub CLI - key from https://cli.github.com/packages/githubcli-archive-keyring.gpg
-    # Expected fingerprint: 2C6106201985B60E6C7AC87323F3D4EA75716059
+    # Expected fingerprint: 7F38BBB59D064DBCB3D84D725612B36462313325, the signing
+    # key for "Our Linux packages and repository metadata" in
+    # https://github.com/cli/cli/blob/trunk/docs/install_linux.md. The 2022 key
+    # (2C61...6059) expired in 2026; the download still holds it, and only the
+    # pinned key is installed.
     verify_key https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-      2C6106201985B60E6C7AC87323F3D4EA75716059 \
+      7F38BBB59D064DBCB3D84D725612B36462313325 \
       /etc/apt/keyrings/githubcli.gpg
     echo "deb [signed-by=/etc/apt/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" \
       > /etc/apt/sources.list.d/github-cli.list
