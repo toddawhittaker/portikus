@@ -67,7 +67,7 @@ import {
 } from "./ComposerPickers.js";
 import { type ChatState, type ChatStore, sideOffered } from "./chatStore.js";
 import { lineText, useComposerAttachments } from "./composerAttachments.js";
-import { composerDraft } from "./composerDraft.js";
+import { composerDraft, keepDraft } from "./composerDraft.js";
 import {
 	type ComposerMenu,
 	type ComposerMenuKind,
@@ -581,12 +581,7 @@ function ComposerBox({
 			onMenuKey: (event) => handlers.current.onMenuKey(event),
 		});
 		editor.current = made;
-		// The draft from before a remount comes back as it was, formatting and all.
-		const saved = draft.getState().doc;
-		if (saved) made.commands.setContent(saved, { emitUpdate: true });
-		made.on("update", () => {
-			draft.setState({ doc: made.isEmpty ? null : made.getJSON() });
-		});
+		keepDraft(made, draft);
 		made.on("focus", () => setFocused(true));
 		made.on("blur", () => setFocused(false));
 		return () => {

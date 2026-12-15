@@ -5,7 +5,7 @@
  * A chat shows in one pane at a time; were it mounted twice, both would
  * share the files, and the text last typed in either would be the draft.
  */
-import type { JSONContent } from "@tiptap/core";
+import type { Editor, JSONContent } from "@tiptap/core";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { ComposerAttachment } from "./composerAttachments.js";
 
@@ -38,6 +38,16 @@ export function composerDraft(
 		drafts.set(key, draft);
 	}
 	return draft;
+}
+
+/** Put the saved text back in a new box, formatting and all, and save it as it changes. */
+export function keepDraft(editor: Editor, draft: StoreApi<ComposerDraft>): void {
+	const saved = draft.getState().doc;
+	// Emitted, so the box's own change handler sees the restored text.
+	if (saved) editor.commands.setContent(saved, { emitUpdate: true });
+	editor.on("update", () => {
+		draft.setState({ doc: editor.isEmpty ? null : editor.getJSON() });
+	});
 }
 
 /** Forget every draft; for tests, which reuse chat ids. */
