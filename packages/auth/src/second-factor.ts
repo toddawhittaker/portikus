@@ -488,6 +488,9 @@ export async function resetSecondFactor(
 		await db.transaction().execute((trx) => resetSecondFactor(trx, userId, actor));
 		return;
 	}
+	// The account's row first, as the enrolment confirm takes it, so the two
+	// cannot each hold what the other waits for (SPEC.md section 24).
+	await lockAccount(db, userId);
 	await db.deleteFrom("user_second_factors").where("user_id", "=", userId).execute();
 	await db.deleteFrom("user_recovery_codes").where("user_id", "=", userId).execute();
 	await db
