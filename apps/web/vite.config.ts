@@ -1,6 +1,6 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { createLogger, defineConfig } from "vite";
+import { createLogger, defineConfig, type ProxyOptions } from "vite";
 import { contentSecurityPolicyPlugin } from "./src/csp.js";
 
 // The end-to-end runs pick their own ports (e2e/with-run-database.mjs).
@@ -23,6 +23,55 @@ logger.error = (msg, options) => {
 	const isProxyLine = /ws proxy (socket )?error/.test(msg);
 	if (isProxyLine && (code === "EPIPE" || code === "ECONNRESET")) return;
 	vanillaError(msg, options);
+};
+
+// A hand copy of the paths Caddy passes to the API, for development
+// and the browser tests only. Caddy's list is the one checked against the API's routes, in
+// apps/api/src/caddy-routes.test.ts; this one is not.
+const proxy: Record<string, string | ProxyOptions> = {
+	"/health": api,
+	"/auth": api,
+	// Dex's password form posts, which the API relays to Dex.
+	"/dex": api,
+	// The signed-in user's own editor settings.
+	"/me": api,
+	// LTI launch and the Course page's data. Anchored so
+	// the web app's own /course pages stay in the bundle.
+	"^/lti(/|\\?|$)": api,
+	// Live help's terminal sockets are course routes too (ADR 0063).
+	"^/courses(/|\\?|$)": { ...api, ws: true },
+	// The built-in assistant's routes and its conversation sockets.
+	"/assistant": { ...api, ws: true },
+	"/pricing": api,
+	// /admin and /admin/<tab> are the administration screen in the
+	// bundle; /admin/* is also its data. Only a document navigation to
+	// the screen stays in the browser; a download such as
+	// /admin/certificate/root.crt goes to the API.
+	"/admin": {
+		...api,
+		// The root shells' sockets (ADR 0051).
+		ws: true,
+		bypass: (req) => {
+			const path = (req.url ?? "").split("?")[0] ?? "";
+			if (!/^\/admin(\/[a-z]+)?\/?$/.test(path)) return undefined;
+			return req.headers.accept?.includes("text/html") ? "/index.html" : undefined;
+		},
+	},
+	// The workspace routes include the WebSocket upgrade. They are also
+	// where the single-page application's own screens live, so a page
+	// the browser asks for as a document is served from the bundle and
+	// only data and socket requests reach the API.
+	"/workspaces": {
+		...api,
+		ws: true,
+		bypass: (req) => {
+			// A project download is navigated to as a document, but the zip
+			// comes from the API, not the bundle.
+			const path = (req.url ?? "").split("?")[0] ?? "";
+			if (path.endsWith("/download")) return undefined;
+			return req.headers.accept?.includes("text/html") ? "/index.html" : undefined;
+		},
+	},
 };
 
 export default defineConfig({
@@ -49,53 +98,14 @@ export default defineConfig({
 		host: "127.0.0.1",
 		port: webPort,
 		strictPort: true,
-		// A hand copy of the paths Caddy passes to the API, for development
-		// only. Caddy's list is the one checked against the API's routes, in
-		// apps/api/src/caddy-routes.test.ts; this one is not.
-		proxy: {
-			"/health": api,
-			"/auth": api,
-			// Dex's password form posts, which the API relays to Dex.
-			"/dex": api,
-			// The signed-in user's own editor settings.
-			"/me": api,
-			// LTI launch and the Course page's data. Anchored so
-			// the web app's own /course pages stay in the bundle.
-			"^/lti(/|\\?|$)": api,
-			// Live help's terminal sockets are course routes too (ADR 0063).
-			"^/courses(/|\\?|$)": { ...api, ws: true },
-			// The built-in assistant's routes and its conversation sockets.
-			"/assistant": { ...api, ws: true },
-			"/pricing": api,
-			// /admin and /admin/<tab> are the administration screen in the
-			// bundle; /admin/* is also its data. Only a document navigation to
-			// the screen stays in the browser; a download such as
-			// /admin/certificate/root.crt goes to the API.
-			"/admin": {
-				...api,
-				// The root shells' sockets (ADR 0051).
-				ws: true,
-				bypass: (req) => {
-					const path = (req.url ?? "").split("?")[0] ?? "";
-					if (!/^\/admin(\/[a-z]+)?\/?$/.test(path)) return undefined;
-					return req.headers.accept?.includes("text/html") ? "/index.html" : undefined;
-				},
-			},
-			// The workspace routes include the WebSocket upgrade. They are also
-			// where the single-page application's own screens live, so a page
-			// the browser asks for as a document is served from the bundle and
-			// only data and socket requests reach the API.
-			"/workspaces": {
-				...api,
-				ws: true,
-				bypass: (req) => {
-					// A project download is navigated to as a document, but the zip
-					// comes from the API, not the bundle.
-					const path = (req.url ?? "").split("?")[0] ?? "";
-					if (path.endsWith("/download")) return undefined;
-					return req.headers.accept?.includes("text/html") ? "/index.html" : undefined;
-				},
-			},
-		},
+		proxy,
+	},
+	// The browser tests run against the built app (STACK.md section 13),
+	// with the same port and proxy as the dev server.
+	preview: {
+		host: "127.0.0.1",
+		port: webPort,
+		strictPort: true,
+		proxy,
 	},
 });

@@ -104,6 +104,9 @@ writeFileSync(
 	{ mode: 0o755 },
 );
 
+// The web app's build for this run (the last web server below).
+const webDist = join(tmpdir(), `portikus-e2e-web-${WEB_PORT}`);
+
 const DOCKER_SPECS = /admin-docker(-seed|-sizes)?\.spec\.ts$/;
 // The Health tab spec empties and seeds the one health_samples table before
 // each test, so two copies of it under --repeat-each would delete each
@@ -318,7 +321,11 @@ export default defineConfig({
 			timeout: 120_000,
 		},
 		{
-			command: "pnpm --filter @portikus/web dev",
+			// A production build, not the dev server, whose on-demand transforms
+			// stall page loads under load. Built here, so every run tests the
+			// current source, into a directory of the run's own, so runs in one
+			// checkout never serve each other's half-written build.
+			command: `pnpm --filter @portikus/web exec vite build --outDir ${webDist} --emptyOutDir && pnpm --filter @portikus/web exec vite preview --outDir ${webDist}`,
 			url: WEB_URL,
 			env: { PORTIKUS_WEB_PORT: String(WEB_PORT), PORTIKUS_API_PORT: String(API_PORT) },
 			timeout: 120_000,

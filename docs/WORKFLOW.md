@@ -81,7 +81,7 @@ whichever checkout last wrote it, and a later checkout cannot migrate a
 history that names a migration it does not contain.
 
 The wrapper also picks four free ports for the run, one each for the web
-dev server, the API, the mock identity provider, and the fake workspace
+app, the API, the mock identity provider, and the fake workspace
 agent. It passes them to Playwright as `PORTIKUS_WEB_PORT`,
 `PORTIKUS_API_PORT`, `PORTIKUS_OIDC_PORT`, and `FAKE_AGENT_PORT`;
 `e2e/ports.ts` reads them for the tests and `playwright.config.ts` for the
@@ -124,15 +124,23 @@ account list; pick a user and you land back on the web app signed in.
 
 ### Browser end-to-end tests
 
-`pnpm test:e2e` now starts the mock provider and the API as well as the web
-dev server, so it needs a database and compiled output:
+`pnpm test:e2e` starts the mock provider and the API as well as the web
+app, so it needs a database and compiled output:
 
 ```sh
 # start the throwaway PostgreSQL from the section above, then:
 export TEST_DATABASE_URL=postgres://postgres:portikus@127.0.0.1:55432/portikus_test
-pnpm typecheck        # the started servers run dist/, so build it first
+pnpm build            # the started servers run dist/, so build it first
 pnpm test:e2e
 ```
+
+The web app is not served by the Vite dev server, whose on-demand
+transforms stall page loads on a busy machine. Each run builds it from the
+current source into a temporary directory of its own (a few seconds) and
+serves that with `vite preview`, which proxies to the API exactly as the dev
+server does (`apps/web/vite.config.ts`). Edits to the web app therefore need
+a new run, not a reload. The shared packages and the preview wrapper page
+are not rebuilt by the run, so build them after changing them.
 
 Without `TEST_DATABASE_URL` the tests fall back to that same throwaway URL.
 CI sets it to its own PostgreSQL service container.
