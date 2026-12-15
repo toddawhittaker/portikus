@@ -5,6 +5,7 @@
  * hangs up stops the point.
  */
 import { randomUUID } from "node:crypto";
+import { readlinkSync } from "node:fs";
 import type * as FsPromises from "node:fs/promises";
 import {
 	chmod,
@@ -14,6 +15,7 @@ import {
 	readFile,
 	rename,
 	rm,
+	symlink,
 	writeFile,
 } from "node:fs/promises";
 import { request } from "node:http";
@@ -28,19 +30,35 @@ import {
 	type RecoveryPaths,
 	restoreRecoveryPoint,
 } from "./recovery.js";
+import { readArchive } from "./recovery-archive.js";
 import { buildServer } from "./server.js";
 
 /** Renames whose source path contains this text fail. */
 const failRename = { from: [] as string[] };
 /** Runs once when a restore makes its aside folder, after extraction and before the swap. */
 const beforeSwap: { run?: () => Promise<void> } = {};
+/** Runs once after a folder whose path contains `match` has been made. */
+const afterMkdir: { match?: string; run?: () => Promise<void> } = {};
+/** Runs once when the recovery volume's folder for a project is made, after the project is open. */
+const beforePointDir: { run?: () => Promise<void> } = {};
 /** When set, the rename that finishes a point waits for this promise. */
 const holdPointRename: { started?: () => void; until?: Promise<void> } = {};
+
+/** A path through a held folder (`/proc/self/fd/<n>/x`) written with the folder's own path, so injected faults can match names. */
+function named(path: unknown): string {
+	const match = /^(\/proc\/self\/fd\/\d+)(\/.*)?$/.exec(String(path));
+	if (!match) return String(path);
+	try {
+		return `${readlinkSync(match[1] as string)}${match[2] ?? ""}`;
+	} catch {
+		return String(path);
+	}
+}
 
 vi.mock("node:fs/promises", async (importOriginal) => {
 	const actual = await importOriginal<typeof FsPromises>();
 	const rename: typeof actual.rename = async (from, to) => {
-		if (failRename.from.some((text) => String(from).includes(text))) {
+		if (failRename.from.some((text) => named(from).includes(text))) {
 			throw Object.assign(new Error("injected"), { code: "EIO" });
 		}
 		if (holdPointRename.until && String(from).endsWith(".tar.zst.partial")) {
@@ -58,7 +76,21 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 			beforeSwap.run = undefined;
 			await hook();
 		}
-		return actual.mkdir(path, options as Parameters<typeof actual.mkdir>[1]);
+		if (beforePointDir.run && String(path).endsWith(`/${projectId}`)) {
+			const run = beforePointDir.run;
+			beforePointDir.run = undefined;
+			await run();
+		}
+		const made = await actual.mkdir(
+			path,
+			options as Parameters<typeof actual.mkdir>[1],
+		);
+		if (afterMkdir.run && afterMkdir.match && String(path).includes(afterMkdir.match)) {
+			const run = afterMkdir.run;
+			afterMkdir.run = undefined;
+			await run();
+		}
+		return made;
 	}) as typeof actual.mkdir;
 	return { ...actual, rename, mkdir };
 });
@@ -101,6 +133,8 @@ beforeEach(async () => {
 afterEach(async () => {
 	failRename.from = [];
 	beforeSwap.run = undefined;
+	afterMkdir.run = undefined;
+	beforePointDir.run = undefined;
 	holdPointRename.started = undefined;
 	holdPointRename.until = undefined;
 	process.env.PATH = realPath;
@@ -198,6 +232,64 @@ test("a project deleted mid-restore fails the restore and leaves a folder made a
 	await expect(restore(pointId, sha256)).rejects.toThrow();
 	expect(await readdir(project)).toEqual(["decoy.txt"]);
 	expect(await readdir(join(paths.homeDir, "projects"))).toEqual(["alpha"]);
+});
+
+test("a staging folder swapped for a link right after it is made is refused and nothing is written through the link", async () => {
+	const { pointId, sha256 } = await makePoint();
+	await writeFile(join(project, "a.txt"), "a2\n");
+	const outside = join(base, "outside");
+	await mkdir(outside);
+	const staging = join(paths.homeDir, "projects", `.portikus-restore-${pointId}`);
+	afterMkdir.match = ".portikus-restore-";
+	afterMkdir.run = async () => {
+		await rm(staging, { recursive: true });
+		await symlink(outside, staging);
+	};
+	await expect(restore(pointId, sha256)).rejects.toThrow();
+	expect(afterMkdir.run).toBeUndefined();
+	expect(await readdir(outside)).toEqual([]);
+	expect(await readFile(join(project, "a.txt"), "utf8")).toBe("a2\n");
+	expect(await readdir(join(paths.homeDir, "projects"))).toEqual(["alpha"]);
+});
+
+test("an aside folder swapped for a link right after it is made is refused and nothing is moved through the link", async () => {
+	const { pointId, sha256 } = await makePoint();
+	await writeFile(join(project, "a.txt"), "a2\n");
+	const outside = join(base, "outside");
+	await mkdir(outside);
+	const aside = join(paths.homeDir, "projects", `.portikus-aside-${pointId}`);
+	afterMkdir.match = ".portikus-aside-";
+	afterMkdir.run = async () => {
+		await rm(aside, { recursive: true });
+		await symlink(outside, aside);
+	};
+	await expect(restore(pointId, sha256)).rejects.toThrow();
+	expect(afterMkdir.run).toBeUndefined();
+	expect(await readdir(outside)).toEqual([]);
+	expect(await readFile(join(project, "a.txt"), "utf8")).toBe("a2\n");
+	expect(await readdir(join(paths.homeDir, "projects"))).toEqual(["alpha"]);
+});
+
+test("a point made while the project is renamed and a decoy put at its name holds the original files", async () => {
+	const moved = join(paths.homeDir, "projects", "alpha-moved");
+	beforePointDir.run = async () => {
+		await rename(project, moved);
+		await mkdir(project);
+		await writeFile(join(project, "decoy.txt"), "decoy\n");
+	};
+	const pointId = randomUUID();
+	const made = await createRecoveryPoint(paths, { slug: "alpha", projectId, pointId });
+	expect(made.created).toBe(true);
+	expect(beforePointDir.run).toBeUndefined();
+	const listed = await readArchive(
+		join(paths.recoveryRoot, projectId, `${pointId}.tar.zst`),
+		["--list"],
+	);
+	const names = listed.stdout.toString("utf8").split("\n");
+	expect(names).toContain("a.txt");
+	expect(names).toContain("src/b.txt");
+	expect(names).not.toContain("decoy.txt");
+	expect(await readdir(project)).toEqual(["decoy.txt"]);
 });
 
 test("a rollback that fails is RESTORE_INCOMPLETE and keeps the aside copy", async () => {

@@ -3,6 +3,7 @@ import { constants, type Dirent } from "node:fs";
 import {
 	access,
 	chmod,
+	type FileHandle,
 	lstat,
 	mkdir,
 	readdir,
@@ -19,8 +20,8 @@ import {
 } from "@portikus/contracts";
 import { AgentFailure, isMissing, isNoSpace } from "./errors.js";
 import { safeArchiveName } from "./inside.js";
-import { fdPath, type OpenProject, withProject } from "./project-dir.js";
-import { projectPath, projectsDir } from "./projects.js";
+import { fdPath, type OpenProject, openDirAt, withProject } from "./project-dir.js";
+import { projectsDir } from "./projects.js";
 import { readArchive, writeArchive } from "./recovery-archive.js";
 import { loadRecoveryMatcher, type RecoveryMatcher } from "./workspace-ignore.js";
 
@@ -143,16 +144,6 @@ export async function walkProject(
 	return { paths, fingerprint: hash.digest("hex") };
 }
 
-/** Check a point's ids and find the project it belongs to. */
-async function pointProjectPath(
-	paths: RecoveryPaths,
-	input: { slug: string; projectId: string; pointId: string },
-): Promise<string> {
-	assertId(input.projectId);
-	assertId(input.pointId);
-	return projectPath(input.slug, paths.homeDir);
-}
-
 export interface CreatePointInput {
 	slug: string;
 	projectId: string;
@@ -171,27 +162,33 @@ export async function createRecoveryPoint(
 	input: CreatePointInput,
 	signal?: AbortSignal,
 ): Promise<AgentCreateRecoveryPointResponse> {
-	const projectPath = await pointProjectPath(paths, input);
-	const matcher = await loadRecoveryMatcher(projectPath);
-	const walk = await walkProject(projectPath, matcher);
-	if (input.skipIfFingerprint === walk.fingerprint) {
-		return { created: false, fingerprint: walk.fingerprint };
-	}
-	signal?.throwIfAborted();
-	const dir = await pointDirectory(paths.recoveryRoot, input.projectId, true);
-	const final = join(dir, `${input.pointId}.tar.zst`);
-	const partial = `${final}.partial`;
-	try {
-		const written = await writeArchive(projectPath, walk.paths, partial, signal);
-		await rename(partial, final);
-		return { created: true, ...written, fingerprint: walk.fingerprint };
-	} catch (error) {
-		await rm(partial, { force: true });
-		if (isNoSpace(error)) {
-			throw new AgentFailure("STORAGE_FULL", "recovery storage is full");
+	assertId(input.projectId);
+	assertId(input.pointId);
+	// The walk and the archive both read the open project, so a folder renamed
+	// or swapped in at the slug meanwhile is never captured (SPEC.md §7.6, §24.6).
+	return withProject(paths.homeDir, input.slug, async (project) => {
+		const projectPath = fdPath(project.dir);
+		const matcher = await loadRecoveryMatcher(projectPath);
+		const walk = await walkProject(projectPath, matcher);
+		if (input.skipIfFingerprint === walk.fingerprint) {
+			return { created: false, fingerprint: walk.fingerprint };
 		}
-		throw error;
-	}
+		signal?.throwIfAborted();
+		const dir = await pointDirectory(paths.recoveryRoot, input.projectId, true);
+		const final = join(dir, `${input.pointId}.tar.zst`);
+		const partial = `${final}.partial`;
+		try {
+			const written = await writeArchive(projectPath, walk.paths, partial, signal);
+			await rename(partial, final);
+			return { created: true, ...written, fingerprint: walk.fingerprint };
+		} catch (error) {
+			await rm(partial, { force: true });
+			if (isNoSpace(error)) {
+				throw new AgentFailure("STORAGE_FULL", "recovery storage is full");
+			}
+			throw error;
+		}
+	});
 }
 
 export interface RestorePointInput {
@@ -202,8 +199,8 @@ export interface RestorePointInput {
 }
 
 /**
- * Put a point back into the existing project directory, whose identity is
- * the project's identity (SPEC.md §7.6, §15.8). The archive must match its
+ * Put a point back into the existing project directory, whose inode and
+ * creation time are the project's identity (SPEC.md §7.6, §15.8). The archive must match its
  * recorded SHA-256 and hold no absolute or `..` member before anything is
  * extracted (SPEC.md §24.6). Excluded paths such as `node_modules` stay as
  * they are.
@@ -253,7 +250,8 @@ async function restoreInto(
 	// These names fail the slug pattern, so project discovery never lists them.
 	const stagingName = `${STAGING_PREFIX}${input.pointId}`;
 	const staging = fdPath(project.root, stagingName);
-	const aside = fdPath(project.root, `${RECOVERY_ASIDE_PREFIX}${input.pointId}`);
+	const asideName = `${RECOVERY_ASIDE_PREFIX}${input.pointId}`;
+	const aside = fdPath(project.root, asideName);
 	// An aside copy may be the only copy of a failed restore's files. An
 	// empty one holds nothing, and rmdir refuses a folder that is not empty.
 	if (await exists(aside)) {
@@ -268,18 +266,13 @@ async function restoreInto(
 	await rm(staging, { recursive: true, force: true });
 	await mkdir(staging, { mode: 0o700 });
 	try {
-		// tar starts inside the held projects root, so the staging name is
-		// looked up there and not through the path to it.
+		// Held from here on: a link put at the name after the mkdir is refused,
+		// and tar starts inside the folder that was made.
+		const stagingPath = fdPath(await openMade(project, stagingName));
 		const extracted = await readArchive(
 			archive,
-			[
-				"--extract",
-				"--directory",
-				stagingName,
-				"--no-same-owner",
-				"--preserve-permissions",
-			],
-			{ cwd: fdPath(project.root) },
+			["--extract", "--no-same-owner", "--preserve-permissions"],
+			{ cwd: stagingPath },
 		);
 		// Hashed again while extracting, so an archive swapped after the first
 		// check never reaches the project.
@@ -291,12 +284,12 @@ async function restoreInto(
 		}
 		// Kept when either the point's rules or today's rules exclude it, so
 		// nothing that no point ever held is moved aside.
-		const pointRules = await loadRecoveryMatcher(staging);
+		const pointRules = await loadRecoveryMatcher(stagingPath);
 		const todayRules = await loadRecoveryMatcher(projectPath);
 		const matcher: RecoveryMatcher = {
 			excludes: (path) => pointRules.excludes(path) || todayRules.excludes(path),
 		};
-		await swapIn(projectPath, staging, aside, matcher);
+		await swapIn(project, stagingPath, asideName, matcher);
 	} finally {
 		await rm(staging, { recursive: true, force: true });
 	}
@@ -444,6 +437,18 @@ async function isRealDirectory(path: string): Promise<boolean> {
 	}
 }
 
+/**
+ * Hold the folder just made at `name` in the projects root, closing it with
+ * the project. A link swapped in after the mkdir is refused.
+ */
+async function openMade(project: OpenProject, name: string): Promise<FileHandle> {
+	try {
+		return project.adopt(await openDirAt(project.root, name));
+	} catch {
+		throw new AgentFailure("INTERNAL", "a restore folder changed while it was made");
+	}
+}
+
 /** One undoable step of a restore; undone in reverse order. */
 type Step =
 	| { kind: "moved"; from: string; to: string }
@@ -457,15 +462,18 @@ type Step =
  * aside directory is kept and the error is `RESTORE_INCOMPLETE`.
  */
 async function swapIn(
-	projectPath: string,
+	project: OpenProject,
 	staging: string,
-	aside: string,
+	asideName: string,
 	matcher: RecoveryMatcher,
 ): Promise<void> {
+	const projectPath = fdPath(project.dir);
+	const aside = fdPath(project.root, asideName);
 	const steps: Step[] = [];
 	try {
 		await mkdir(aside, { mode: 0o700 });
-		await moveAside(projectPath, aside, "", matcher, steps);
+		const asidePath = fdPath(await openMade(project, asideName));
+		await moveAside(projectPath, asidePath, "", matcher, steps);
 		await moveInto(staging, projectPath, steps);
 	} catch (error) {
 		try {
