@@ -34,7 +34,7 @@ chmod 0755 "$work/bin/psql"
 WORKER_GRANTS="$work/worker-grants.sql"
 getent() { return 0; }
 runuser() { shift 3; "\$@"; }
-systemctl() { echo "systemctl \$*" >>"\$CALLS"; }
+systemctl() { echo "systemctl \$*" >>"\$CALLS"; [ "\$1 \${STOP_FAILS:-0}" != "stop 1" ]; }
 SH
 	sed -n '/^apply_worker_grants() {/,/^}/p' "$postinst"
 	sed -n '/^restart_worker() {/,/^}/p' "$postinst"
@@ -54,7 +54,7 @@ grep -q '^restart_worker() {' "$work/run.sh" || fail "postinst has no restart_wo
 run_case() {
 	CALLS="$work/calls" && : >"$CALLS"
 	set +e
-	err=$(PATH="$work/bin:$PATH" CALLS="$CALLS" configured="$2" running="$3" LOOKUP_STATUS="$4" ROLE_ROW="$5" \
+	err=$(PATH="$work/bin:$PATH" CALLS="$CALLS" STOP_FAILS="${STOP_FAILS:-0}" configured="$2" running="$3" LOOKUP_STATUS="$4" ROLE_ROW="$5" \
 		GRANTS_STATUS="$6" bash "$work/run.sh" 2>&1 >/dev/null)
 	status=$?
 	set -e
@@ -72,7 +72,7 @@ stop="systemctl stop $worker"
 
 run_case "grants fail" true " $worker " 0 1 1
 expect "grants fail" 1 "$stop"
-grep -q 'setup will start it' <<<"$err" || fail "grants fail: no word that setup starts the worker: $err"
+grep -q 'sudo portikus setup' <<<"$err" || fail "grants fail: no word to run setup: $err"
 
 run_case "grants apply" true " $worker " 0 1 0
 expect "grants apply" 0 "$restart"
@@ -85,6 +85,10 @@ expect "lookup fails" 1 "$stop"
 
 run_case "lookup fails, not configured" false " $worker " 1 "" 0
 expect "lookup fails unconfigured" 0 "$restart"
+
+STOP_FAILS=1 run_case "grants fail, stop fails" true " $worker " 0 1 1
+expect "stop fails" 1 "$stop"
+grep -q 'could not stop the worker' <<<"$err" || fail "stop fails: no warning that the worker may keep its privileges: $err"
 
 run_case "grants fail, worker not running" true " " 0 1 1
 expect "worker not running" 1 ""
