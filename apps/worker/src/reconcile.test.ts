@@ -3260,3 +3260,84 @@ for (const c of AUDIT_TOGETHER) {
 		},
 	);
 }
+
+// SPEC.md section 24.11 again, for the hold and idle-stop steps of a sweep.
+const KEEP_RUNNING_AUDIT_CASES: Array<{
+	name: string;
+	setup: (now: Date) => Promise<string>;
+	action: string;
+	column: "keep_running_until";
+}> = [
+	{
+		name: "a hold cut by a cap of zero",
+		setup: async (now) => {
+			await tdb.db.updateTable("settings").set({ keep_running_max_hours: 0 }).execute();
+			return heldWorkspace(now, 0, new Date(now.getTime() + 10 * HOUR));
+		},
+		action: "workspace.keep_running_ended",
+		column: "keep_running_until",
+	},
+	{
+		name: "a hold cut to a lowered cap",
+		setup: async (now) => {
+			await tdb.db.updateTable("settings").set({ keep_running_max_hours: 2 }).execute();
+			return heldWorkspace(now, 0, new Date(now.getTime() + 10 * HOUR));
+		},
+		action: "workspace.keep_running_set",
+		column: "keep_running_until",
+	},
+	{
+		name: "an expired hold",
+		setup: async (now) => heldWorkspace(now, 0, new Date(now.getTime() - MIN)),
+		action: "workspace.keep_running_ended",
+		column: "keep_running_until",
+	},
+];
+
+for (const c of KEEP_RUNNING_AUDIT_CASES) {
+	test.skipIf(skip)(
+		`${c.name}: a failed audit insert leaves the hold as it was, and the next settle audits it once`,
+		async () => {
+			const now = new Date();
+			const id = await c.setup(now);
+			const before = (await getWorkspace(id)).keep_running_until?.getTime();
+
+			await expect(
+				settleKeepRunning(tdb.db.withPlugin(failAudits), now),
+			).rejects.toThrow("audit insert failed");
+			expect((await getWorkspace(id)).keep_running_until?.getTime()).toBe(before);
+			expect(await getAudits(id)).toEqual([]);
+
+			await settleKeepRunning(tdb.db, now);
+			expect((await getAudits(id)).filter((a) => a.action === c.action)).toHaveLength(
+				1,
+			);
+		},
+	);
+}
+
+test.skipIf(skip)(
+	"an idle stop whose audit insert fails leaves the workspace running with its terminal open, and the next sweep stops it once",
+	async () => {
+		await setIdleMinutes(60);
+		const now = new Date();
+		const id = await activeWorkspace(now, 70 * MIN, {
+			idle_stop_at: new Date(now.getTime() - MIN).toISOString(),
+		});
+		const terminal = await insertTerminal(id);
+
+		await expect(
+			sweep(tdb.db.withPlugin(failAudits), fake, cfg, now, { lastRefreshAt: now }),
+		).rejects.toThrow("audit insert failed");
+		expect((await getWorkspace(id)).state).toBe("running");
+		expect((await getTerminal(terminal)).ended_at).toBeNull();
+		expect(fake.calls.some((c) => c.method === "stop")).toBe(false);
+
+		await sweepAt(now);
+		expect((await getWorkspace(id)).state).toBe("stopped");
+		expect((await getTerminal(terminal)).ended_at).not.toBeNull();
+		expect(
+			(await getAudits(id)).filter((a) => a.action === "workspace.idle_stopped"),
+		).toHaveLength(1);
+	},
+);
