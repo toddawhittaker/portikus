@@ -10205,6 +10205,17 @@ Includes:
 
 Acceptance: each fix's failing-first test passes; the epic head's push run and the epic pull request's run pass in full, including the browser tests; on the rehearsal VM the smoke and security suites pass.
 
+### Epic 102 — Test cleanups and unreliable tests
+
+Built on `epic/102-test-cleanups`. It closes #3015 and #3046. See sections 9.1, 9.7 and 24.1, and STACK.md section 13.
+
+Includes:
+
+- the remaining API, worker and web suites on the shared test setup, with `useApiWorld({ reset: false })` for suites that seed once;
+- `e2e/helpers.ts` split by topic under `e2e/helpers/`, shared helpers for steps several specs copied, and every `ws-` instance name in tests built with `workspaceInstanceName`;
+- a workspace-agent unit suite that passes in any test order;
+- the unreliable tests seen since Epic 90 fixed at their cause, including one product fix: a stopped terminal socket's late close no longer marks the pane that replaced it as disconnected, while a shell's exit still does.
+
 ### Estimated total
 
 **Approximately 47–66 focused engineer-days** for a credible student pilot, depending heavily on how much UI polish, institutional identity integration, and infrastructure troubleshooting is required.

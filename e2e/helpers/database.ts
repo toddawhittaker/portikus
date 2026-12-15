@@ -51,9 +51,10 @@ const LOCK_WAIT_MS = 600_000;
  * `testInfo.setTimeout` changes the budget of whatever is running, but
  * `testInfo.timeout` reads only the test's own. In a test or `beforeEach`,
  * which run on the test's budget, that budget is raised by exactly the time
- * waited, so the caller's own work keeps what it had. A `beforeAll` or
- * `afterAll` runs on a budget of its own that cannot be read, so that hook
- * gets LOCK_WAIT_MS in all, for its waits and its work.
+ * waited, so the caller's own work keeps what it had. Any other hook
+ * (`beforeAll`, `afterAll`, `afterEach`) runs on a budget of its own that
+ * cannot be read, so that hook gets LOCK_WAIT_MS in all, for its waits and
+ * its work.
  */
 export async function holdSharedState(
 	name: string,
@@ -63,7 +64,7 @@ export async function holdSharedState(
 	const budget = info.timeout;
 	const started = Date.now();
 	info.setTimeout(budget + LOCK_WAIT_MS);
-	// A budget of 0 means no timeout; otherwise an unchanged reading means a hook's own budget.
+	// `setTimeout` moved `timeout` only if the test's own budget is running; 0 means no timeout.
 	const onTestBudget = budget === 0 || info.timeout !== budget;
 	if (budget === 0) info.setTimeout(0);
 	else if (!onTestBudget) info.setTimeout(LOCK_WAIT_MS);
