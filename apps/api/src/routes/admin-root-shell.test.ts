@@ -473,3 +473,20 @@ test.skipIf(skip)("the refusal names the root-shell proof", async () => {
 	});
 	expect(fake.connections).toHaveLength(0);
 });
+
+test.skipIf(skip)(
+	"a single sign-on administrator opens the root shell with no step-up; a Portikus-password administrator is asked (SPEC.md section 5.3, ADR 0051)",
+	async () => {
+		// Carol signs in through the provider as an SSO account and has no Portikus
+		// second factor, so she is never asked; her identity provider handles MFA.
+		const sso = await openShell(carol);
+		await until(() => fake.connections.length === 1);
+		sso.ws.close();
+		await sso.closed;
+
+		// A Portikus-password administrator, with a factor enrolled, is refused.
+		const admin = await localAdministrator(app, world.db);
+		await expect(openShell(admin.jar)).rejects.toEqual({ status: 403 });
+		expect(fake.connections).toHaveLength(1);
+	},
+);

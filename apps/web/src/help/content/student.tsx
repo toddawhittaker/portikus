@@ -630,8 +630,9 @@ export const STUDENT_HELP: HelpPart = {
 					</p>
 					<ul>
 						<li>
-							The instructors of the courses you belong to can then look at that project
-							and nothing else. They cannot change anything.
+							A share goes to one course, the one you choose, and only the instructors
+							of that course can then look at that project and nothing else. They cannot
+							change anything.
 						</li>
 						<li>
 							They see the project's files, its Git status and changes, and the latest
@@ -666,8 +667,9 @@ export const STUDENT_HELP: HelpPart = {
 					</p>
 					<ul>
 						<li>
-							They see the terminals and previews of that project, from what is on each
-							screen when they open it. They do not see earlier output.
+							They watch the terminals of that project and can open a preview of
+							anything running in your workspace with you, from what is on each screen
+							when they open it. They do not see earlier output.
 						</li>
 						<li>
 							Typing is off at first, so they can only watch. A bar across the top of
@@ -695,12 +697,14 @@ export const STUDENT_HELP: HelpPart = {
 			title: "What your instructors can see about coding agents",
 			body: (
 				<p>
-					Instructors of your courses, and administrators, can see counts of your use of
-					Claude Code and Codex: how many sessions you ran, how many tokens they used,
-					the estimated cost, and how many lines were added and removed. They never see
-					your prompts, the agents' answers, or your code. These counts do not need you
-					to share anything. You see your own counts for today in the status bar when
-					your agent reports no plan limit.
+					Every instructor of your courses, and administrators, can see counts of your
+					use of Claude Code and Codex over the last 7, 30 or 90 days: how many sessions
+					you ran, how many tokens they used, the estimated cost, and how many lines
+					were added and removed. The counts cover all your use, including work outside
+					that instructor's course, not only what you did for it. They never see your
+					prompts, the agents' answers, or your code. These counts do not need you to
+					share anything. You see your own counts for today in the status bar when your
+					agent reports no plan limit.
 				</p>
 			),
 		},

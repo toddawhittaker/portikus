@@ -1417,8 +1417,13 @@ fails with `keyset_unavailable`, see "The egress proxy".
 - An instructor sees a **Course** link in the header. The Course page lists
   everyone who has opened Portikus from that course, with name, role, last
   launch and whether their workspace is running. An instructor can remove
-  one member, which deletes only that membership row; a later launch from
-  the LMS adds it back. An instructor cannot see anyone else's files and
+  one member. The removal is sticky: the account, its workspace and files
+  stay, but a later launch from the LMS signs the student in without adding
+  them back, and roster syncs skip them, until someone chooses **Lift
+  removal** (the instructor, on the Course page, or an administrator under
+  the course in **Courses**). They return at the next launch or roster
+  sync after the lift. One lift clears both accounts of an unlinked pair
+  that were removed together. An instructor cannot see anyone else's files and
   is refused on every administrator page.
 - Someone removed from the course in the LMS, and not also removed from
   the Course page by the instructor, stays there with their old last-launch
@@ -1509,7 +1514,9 @@ and the OIDC provider are configured.
   the same single-row routes as clicking each one, so nothing here differs
   operationally. An instructor removing someone from their Course page
   writes an audit row (`course.member_removed`) and does not touch the
-  account or its workspace; a later launch adds the membership back.
+  account or its workspace; the removal holds until **Lift removal**, so
+  asking the student to launch again does nothing (lifting writes
+  `course.removal_lifted`).
 
 ## Backups
 
@@ -2431,8 +2438,14 @@ ask for them again.
 The admin page's **Root shell** tab (`/admin/shell`) gives any signed-in
 administrator a root shell on the server, in split panes (ADR 0051). It
 is on by default, and an upgrade turns it on for an existing site.
-Opening each shell asks for the administrator's second factor every time
-(`stepUp: "every_time"` in `apps/api/src/route-policy.ts`).
+Opening each shell asks a Portikus-password administrator for a second
+factor every time (`stepUp: "every_time"` in `apps/api/src/route-policy.ts`).
+An administrator who signs in through single sign-on is not asked: Portikus
+holds no factor for that account, and its identity provider handles
+multi-factor sign-in (SPEC.md section 5.3, ADR 0051). Before going live,
+confirm the provider's sign-in and multi-factor policy for every single
+sign-on administrator, because a stolen session of theirs can open a root
+shell without a prompt.
 
 - **Turning it off.** Set `portikus_root_shell: false` in
   `/etc/portikus/portikus.yaml` and run `sudo portikus setup`. Setup
@@ -2707,9 +2720,11 @@ through `ssh todd@10.20.30.30`). Write down the time you start.
 Five actions exist for an incident and for nothing else: **Download** on
 the Audit tab, the audit retention hold, **End every session…**, the
 staff-only switch, and `sudo portikus rotate-secrets`. Each of the four on
-the admin pages asks for a second-factor code every time, even if you
-proved one a minute ago, and each is offered only in a signed-in browser:
-never to an API key, the MCP server or the in-app assistant. The command
+the admin pages asks a Portikus-password administrator for a second-factor
+code every time, even if you proved one a minute ago (single sign-on
+administrators are not asked, see "The root shell"), and each is offered
+only in a signed-in browser: never to an API key, the MCP server or the
+in-app assistant. The command
 runs only on the server, as root. Each of the four writes an audit row.
 
 ### Contain

@@ -865,10 +865,13 @@ export const ADMIN_HELP: HelpPart = {
 						The <strong>Root shell</strong> tab opens a root shell on the server, in
 						panes you can split and drag like workspace terminals. Every shell you open
 						asks for your second factor first, even if you confirmed one a moment ago.
-						Nothing you type or see is recorded; opening and closing each shell is
-						audited. Closing a pane, reloading the page or leaving the admin area ends
-						its shell. Signing out, losing the administrator role or a disabled account
-						ends every shell at once, including programs it left running.
+						This is for accounts with a Portikus password; if you sign in through single
+						sign-on, Portikus does not ask, and your provider's sign-in and multi-factor
+						policy is what protects the shell. Nothing you type or see is recorded;
+						opening and closing each shell is audited. Closing a pane, reloading the
+						page or leaving the admin area ends its shell. Signing out, losing the
+						administrator role or a disabled account ends every shell at once, including
+						programs it left running.
 					</p>
 					<p>
 						Restarting Portikus ends every root shell, so run{" "}
