@@ -15,6 +15,9 @@ const IMAGE_ROOT = join(tmpdir(), `portikus-e2e-image-${API_PORT}`);
 export const IMAGE_JOBS_DIR = join(IMAGE_ROOT, "image-jobs");
 export const IMAGES_DIR = join(IMAGE_ROOT, "images");
 
+/** Held by a spec that writes the fake job directory or image store: one of each serves the run. */
+export const IMAGE_STORE_LOCK = "e2e-image-store";
+
 interface FakeImage {
 	version: string;
 	fingerprint: string;
