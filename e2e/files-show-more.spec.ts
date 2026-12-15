@@ -74,6 +74,12 @@ test.describe("long directory listings", () => {
 		});
 		await page.keyboard.press("Enter");
 
+		// Wait in the page first: an expect that fails its first check snapshots
+		// the accessibility tree of all 2,000 rows, which holds the page's main
+		// thread for seconds and lands inside the timed window.
+		await page.waitForFunction(
+			() => (window as unknown as { landed?: number }).landed !== undefined,
+		);
 		await expect(page.getByTestId("file-row-f02000.txt")).toBeFocused();
 		// Loading a page draws only the new rows. Redrawing all 2,000 rows
 		// took seconds; this is about a tenth of a second on a laptop.
