@@ -812,6 +812,72 @@ describe.skipIf(skip)("kept alerts and the install-time channels", () => {
 		expect(f.sent.slice(2)).toEqual([["held", operator]]);
 	});
 
+	test("an unreadable page file holds ordinary alerts but not a kept alert, which goes once to the install-time channels", async () => {
+		let broken = true;
+		const f = forwarder(
+			() => {
+				if (broken) throw new Error("cannot read /etc/portikus/notify.json");
+				return adminHook;
+			},
+			async () => operator,
+		);
+		await keyAlert("granted administrator");
+		await notifyAdministrators(tdb.db, { tone: "warning", title: "Disk", body: "b" });
+		await f.tick();
+		await f.tick();
+		expect(f.sent).toEqual([["granted administrator", operator]]);
+		expect(JSON.stringify(f.lines)).toContain("alert settings could not be read");
+		broken = false;
+		await f.tick();
+		expect(f.sent.slice(1).map(([text, to]) => [text, to.webhookUrl])).toEqual([
+			["b", adminHook.webhookUrl],
+		]);
+	});
+
+	test("with the page file unreadable and the install-time file too, a kept alert waits for either", async () => {
+		let pageBroken = true;
+		let operatorBroken = true;
+		const f = forwarder(
+			() => {
+				if (pageBroken) throw new Error("cannot read /etc/portikus/notify.json");
+				return adminHook;
+			},
+			async () => {
+				if (operatorBroken)
+					throw new Error("cannot read /etc/portikus/notify-operator.json");
+				return operator;
+			},
+		);
+		await keyAlert("held");
+		for (let i = 0; i < KEPT_ALERT_TRIES + 1; i++) await f.tick();
+		expect(f.sent).toEqual([]);
+		operatorBroken = false;
+		await f.tick();
+		expect(f.sent).toEqual([["held", operator]]);
+		pageBroken = false;
+		await f.tick();
+		expect(f.sent).toHaveLength(1);
+	});
+
+	test("with no install-time channel and the page file unreadable, a kept alert waits for the page's channels and is not given up", async () => {
+		let pageBroken = true;
+		const f = forwarder(
+			() => {
+				if (pageBroken) throw new Error("cannot read /etc/portikus/notify.json");
+				return adminHook;
+			},
+			async () => off,
+		);
+		await keyAlert("waiting");
+		for (let i = 0; i < KEPT_ALERT_TRIES + 1; i++) await f.tick();
+		expect(f.sent).toEqual([]);
+		pageBroken = false;
+		await f.tick();
+		expect(f.sent.map(([text, to]) => [text, to.webhookUrl])).toEqual([
+			["waiting", adminHook.webhookUrl],
+		]);
+	});
+
 	test("with neither file set, a kept alert is passed over, as before", async () => {
 		const f = forwarder(
 			() => off,

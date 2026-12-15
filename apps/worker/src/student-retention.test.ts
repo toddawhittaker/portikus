@@ -1,7 +1,12 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NOTIFY_FILE_OFF, type NotifySmtp } from "@portikus/contracts";
+import {
+	MAINTENANCE_BUDGET_MS,
+	NOTIFY_FILE_OFF,
+	type NotifySmtp,
+	stopBudgetMs,
+} from "@portikus/contracts";
 import { createPool, type Database } from "@portikus/db";
 import {
 	hasTestDb,
@@ -673,6 +678,39 @@ describe.skipIf(skip)("a purge under way", () => {
 		} finally {
 			await short.destroy();
 		}
+	});
+});
+
+describe.skipIf(skip)("the idle-transaction limit of a delete", () => {
+	/** Each idle-transaction limit, in milliseconds, set by a run on a database with a query log. */
+	async function limitsSet(): Promise<number[]> {
+		const limits: number[] = [];
+		const pool = createPool(process.env.TEST_DATABASE_URL ?? "", 2);
+		const logged = new Kysely<Database>({
+			dialect: new PostgresDialect({ pool }),
+			log: (event) => {
+				if (event.query.sql.includes("idle_in_transaction_session_timeout")) {
+					limits.push(Number(event.query.parameters[0]));
+				}
+			},
+		});
+		try {
+			await runStudentRetention(deps({ db: logged }));
+		} finally {
+			await logged.destroy();
+		}
+		return limits;
+	}
+
+	test("covers the controller's stop and delete budgets for the workspace", async () => {
+		const id = await student();
+		await giveWorkspace(id, "ws-budget");
+		await runStudentRetention(deps());
+		await ageWarning(id, 31);
+		const limits = await limitsSet();
+		expect(limits).toHaveLength(1);
+		expect(limits[0]).toBeGreaterThanOrEqual(stopBudgetMs(30) + MAINTENANCE_BUDGET_MS);
+		expect(await exists(id)).toBe(false);
 	});
 });
 
