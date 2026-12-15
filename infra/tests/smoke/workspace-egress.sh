@@ -33,12 +33,17 @@ check "the API, controller and worker start at boot" \
   ssh_cmd 'for u in portikus-api portikus-controller portikus-worker; do systemctl is-enabled --quiet "$u" || exit 1; done'
 check_output "the egress helper's last run did not fail" "no" \
   ssh_cmd "systemctl is-failed --quiet portikus-egress-apply.service && echo yes || echo no"
-egress_mode() {
-  ssh_cmd "sudo -u postgres psql -X -q -t -A -d portikus -c 'SELECT egress_mode FROM settings WHERE id = 1'"
+# The helper runs its DNS unit in allow-list mode and in open mode while any
+# site is blocked (ADR 0043, SPEC.md section 23.6); one query reads both.
+egress_dns_policy() {
+  ssh_cmd "sudo -u postgres psql -X -q -t -A -d portikus -c \"SELECT egress_mode || ' ' || (SELECT count(*) FROM egress_blocked_entries) FROM settings WHERE id = 1\""
 }
-if [ "$(egress_mode)" = "allow-list" ]; then
+read -r egress_mode_now blocked_count <<<"$(egress_dns_policy)"
+if [ "$egress_mode_now" = "allow-list" ]; then
   check "allow-list mode: the egress DNS is active" ssh_cmd systemctl is-active portikus-egress-dns
+elif [ "${blocked_count:-0}" != 0 ]; then
+  check "open mode with ${blocked_count} blocked site(s): the egress DNS is active" ssh_cmd systemctl is-active portikus-egress-dns
 else
-  check "open mode: the egress DNS is stopped" ssh_cmd "! systemctl is-active --quiet portikus-egress-dns"
+  check "open mode with no blocked site: the egress DNS is stopped" ssh_cmd "! systemctl is-active --quiet portikus-egress-dns"
 fi
 echo ""

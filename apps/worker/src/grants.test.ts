@@ -18,6 +18,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vit
 import { pruneAgentUsage, storeAgentUsage } from "./agent-usage.js";
 import { createAlertSources } from "./alert-sources.js";
 import { createAlertForwarder } from "./alerts.js";
+import { remindExpiringApiKeys } from "./api-key-reminders.js";
 import {
 	createAuditRetention,
 	pruneAuditEvents,
@@ -640,6 +641,42 @@ describe.skipIf(skip)("the worker's role", () => {
 			worker.updateTable("settings").set({ egress_mode: "open" }).execute(),
 		).rejects.toThrow(denied);
 		await expect(worker.deleteFrom("audit_events").execute()).rejects.toThrow(denied);
+	});
+
+	test("reads only the api_keys columns the expiry reminder uses, and the reminder still works (SPEC.md sections 24.8, 24.13)", async () => {
+		const owner = await insertTestUser(tdb.db);
+		const expiresAt = new Date(Date.now() + 2 * 86_400_000);
+		await tdb.db
+			.insertInto("api_keys")
+			.values({
+				user_id: owner,
+				name: "grant key",
+				token_hash: "hash-grants-test",
+				display_prefix: "pk_grnt",
+				period_days: 30,
+				expires_at: expiresAt,
+			})
+			.execute();
+		const denied = /permission denied/;
+		await expect(
+			worker.selectFrom("api_keys").select("token_hash").execute(),
+		).rejects.toThrow(denied);
+		await expect(sql`select * from api_keys`.execute(worker)).rejects.toThrow(denied);
+		await expect(
+			worker.selectFrom("api_keys").select("scope").execute(),
+		).rejects.toThrow(denied);
+		await expect(
+			worker.selectFrom("api_keys").select("last_used_at").execute(),
+		).rejects.toThrow(denied);
+		const { logger, lines } = collectingLogger("debug");
+		expect(await remindExpiringApiKeys(worker, new Date(), logger)).toBe(1);
+		expect(JSON.stringify(lines)).not.toMatch(/permission denied/i);
+		const recorded = await tdb.db
+			.selectFrom("api_keys")
+			.select("expiry_reminded_for")
+			.where("user_id", "=", owner)
+			.executeTakeFirstOrThrow();
+		expect(recorded.expiry_reminded_for?.getTime()).toBe(expiresAt.getTime());
 	});
 
 	test("updates the profile caps it last saw as the restricted role, but no other site limit", async () => {

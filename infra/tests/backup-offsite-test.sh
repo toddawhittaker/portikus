@@ -169,6 +169,8 @@ result_of() { sed -n "s/^$1=//p" "$result_file"; }
 # recorded_just_now -- the result's finish time is within the last minute.
 recorded_just_now() { local t; t=$(result_of finished_at); [[ "$t" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - t )) -lt 60 ]; }
 listing() { find "$1" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//'; }
+# sent_digest TARGET -- the second line of the sent marker: SHA-256 of target, port and the pinned key line.
+sent_digest() { printf '%s\n%s\n%s\n' "$1" "$port" "$(cat "${conf}/known_hosts")" | sha256sum | cut -d' ' -f1; }
 me=$(id -un)
 good="${me}@127.0.0.1:${target}"
 
@@ -259,6 +261,34 @@ cp "$result_file" "${work}/result.first"
 out=$(bash "$offsite" push 2>&1)
 check "a second push sends nothing" grep -q 'already sent' <<<"$out"
 check "and leaves the last push's result as it was" diff "${work}/result.first" "$result_file"
+
+# A new target holding nothing yet must get the set even though the newest
+# set's name is unchanged.
+second="${work}/target-b"
+mkdir -p "${second}/incoming"
+settings "${me}@127.0.0.1:${second}"
+printf 'restrict,command="rrsync -wo -no-del -munge %s/incoming" %s\n' "$second" \
+  "$(cat "${conf}/id_ed25519.pub")" >"${work}/sshd/authorized_keys"
+out=$(bash "$offsite" push 2>&1)
+expect_eq "a new target: the push succeeds" 0 "$?"
+check "a new target: no 'already sent' line" test "${out#*already sent}" = "$out"
+expect_eq "a new target receives the set and its marker" "${newest} ${newest}.done" "$(listing "${second}/incoming")"
+out=$(bash "$offsite" push 2>&1)
+check "the same new target is then skipped" grep -q 'already sent' <<<"$out"
+# The same target with another pinned key is a different target too.
+cp "${conf}/known_hosts" "${work}/known_hosts.keep"
+pin "${work}/sshd/other.pub"
+bash "$offsite" push >/dev/null 2>&1
+expect_eq "a changed host key pin is not skipped: the push is tried and fails on the wrong key" failed "$(result_of result)"
+cp "${work}/known_hosts.keep" "${conf}/known_hosts"
+# A marker from before the target was recorded counts as not sent.
+printf '%s\n' "$newest" >"${work}/state/sent"
+rm -rf "${second}/incoming" && mkdir -p "${second}/incoming"
+out=$(bash "$offsite" push 2>&1)
+check "a marker without the target line counts as not sent" test "${out#*already sent}" = "$out"
+expect_eq "and the set reaches the target again" "${newest} ${newest}.done" "$(listing "${second}/incoming")"
+settings "$good"
+printf '%s\n' "$line" >"${work}/sshd/authorized_keys"
 
 echo "== the target's prune"
 expect_eq "prune refuses a missing incoming folder" 1 "$(sh "$prune" "${work}/target" 3 >/dev/null 2>&1; echo $?)"
@@ -701,7 +731,7 @@ bash "$offsite" push >/dev/null 2>&1
 expect_eq "a later failure records failed" failed "$(result_of result)"
 expect_eq "and keeps the newest set already sent" "$old" "$(result_of newest_set)"
 # The operator fixes the cause, and the newest set had already gone.
-printf '%s\n' "$newest" >"${work}/state/sent"
+printf '%s\n%s\n' "$newest" "$(sent_digest "${me}@127.0.0.1:${work}/target/missing")" >"${work}/state/sent"
 out=$(bash "$offsite" push 2>&1)
 check "a run after a failure that finds the newest set already sent" grep -q 'already sent' <<<"$out"
 expect_eq "records success, so the Backups tab stops showing the failure" success "$(result_of result)"

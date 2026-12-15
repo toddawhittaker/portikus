@@ -27,7 +27,7 @@
 #
 # Environment (for the tests; the unit sets none):
 #   PORTIKUS_OFFSITE_DIR    settings and SSH key (default /etc/portikus/backup-offsite)
-#   PORTIKUS_OFFSITE_STATE  remembers the last set sent, and the result of the last push
+#   PORTIKUS_OFFSITE_STATE  remembers the last set sent and where (the target, port and pinned key), and the result of the last push
 #                           for the admin page's Backups tab (default /var/lib/portikus-backup-offsite)
 #   PORTIKUS_BACKUP_DIR     holds local/<set> (default /var/backups/portikus)
 #   PORTIKUS_BACKUP_KEY     the age identity sets are checked with (default /etc/portikus-backup/age-key.txt)
@@ -117,6 +117,12 @@ newest_complete() {
   done
 }
 
+# destination_digest -- identifies where a push goes: the target, its port and
+# the pinned host key line.  A set already sent counts only for this one.
+destination_digest() {
+  printf '%s\n%s\n%s\n' "$target" "$port" "$(cat "$KNOWN_HOSTS")" | sha256sum | cut -d' ' -f1
+}
+
 # record_result success|failed -- the last push's outcome, which
 # backup-channel.sh reports to the Backups tab.  Only the result, the time, the
 # newest set on the target and the target's host: no user, path, key or error
@@ -126,7 +132,7 @@ record_result() {
   [[ "${host:-}" =~ $HOST_PATTERN ]] && h=$host
   mkdir -p "$STATE"
   printf 'result=%s\nfinished_at=%s\nnewest_set=%s\nhost=%s\n' \
-    "$1" "$(date +%s)" "$(cat "${STATE}/sent" 2>/dev/null || true)" "$h" >"${STATE}/result.tmp"
+    "$1" "$(date +%s)" "$(head -n1 "${STATE}/sent" 2>/dev/null || true)" "$h" >"${STATE}/result.tmp"
   mv "${STATE}/result.tmp" "${STATE}/result"
 }
 push_exit() {
@@ -147,13 +153,14 @@ push() {
   [ -r "$AGE_KEY" ] || die "no backup key at ${AGE_KEY} to check sets with"
   command -v rsync >/dev/null || die "rsync is not installed; run: sudo portikus setup"
 
-  local newest opts marker
+  local newest opts marker digest
   newest=$(newest_complete)
   if [ -z "$newest" ]; then
     info "no complete set in ${SETS} yet; nothing to copy"
     return 0
   fi
-  if [ "$(cat "${STATE}/sent" 2>/dev/null)" = "$newest" ]; then
+  digest=$(destination_digest)
+  if [ "$(sed -n 1p "${STATE}/sent" 2>/dev/null)" = "$newest" ] && [ "$(sed -n 2p "${STATE}/sent" 2>/dev/null)" = "$digest" ]; then
     info "${newest} was already sent to ${target}"
     # After a failed run, the tab must not keep showing it once nothing is wrong.
     [ "$(sed -n 's/^result=//p' "${STATE}/result" 2>/dev/null)" = success ] || record_result success
@@ -177,7 +184,7 @@ push() {
   fi
   rm -rf "$marker"
   mkdir -p "$STATE"
-  printf '%s\n' "$newest" >"${STATE}/sent.tmp"
+  printf '%s\n%s\n' "$newest" "$digest" >"${STATE}/sent.tmp"
   mv "${STATE}/sent.tmp" "${STATE}/sent"
   record_result success
   info "${newest} is in ${rpath%/}/incoming on ${host}; the target's portikus-offsite-prune moves it in"

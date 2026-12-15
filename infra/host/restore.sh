@@ -356,8 +356,10 @@ decrypt db.dump | vm_in "sudo runuser -u postgres -- pg_restore --create --clean
 used db.dump
 # Stopped, or every workspace running at backup time starts at once.  The
 # sessions go too, so a cookie stolen before the backup does not work here.
-psql_vm "BEGIN; UPDATE workspaces SET state = 'stopped', desired_state = 'stopped'; DELETE FROM preview_sessions; DELETE FROM sessions; COMMIT;"
-step "database restored, every workspace marked stopped, every session ended"
+# This server has applied no egress policy yet: clearing the applied version
+# makes the worker apply the saved one before any workspace runs (SPEC.md section 23.6).
+psql_vm "BEGIN; UPDATE workspaces SET state = 'stopped', desired_state = 'stopped'; UPDATE settings SET egress_applied_version = NULL, egress_applied_at = NULL, egress_apply_error = NULL; DELETE FROM preview_sessions; DELETE FROM sessions; COMMIT;"
+step "database restored, every workspace marked stopped, every session ended, the egress policy marked not yet applied"
 psql_vm "$REVOKE_SQL"
 step "every API key revoked; pending invitations, reset and invitation links, account-link requests and assistant approvals cancelled"
 created=$(awk '$1 == "created" { print $2 }' "$manifest")

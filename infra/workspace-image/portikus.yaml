@@ -24,8 +24,10 @@
 # Third-party APT repository GPG key fingerprints, verified from vendor docs:
 #   Docker:     9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 #     Source:   https://docs.docker.com/engine/install/debian/
-#   GitHub CLI: 2C6106201985B60E6C7AC87323F3D4EA75716059
+#   GitHub CLI: 7F38BBB59D064DBCB3D84D725612B36462313325
 #     Source:   https://github.com/cli/cli/blob/trunk/docs/install_linux.md
+#     The 2022 key (2C6106201985B60E6C7AC87323F3D4EA75716059) expired in 2026
+#     and no longer signs the repository.
 #   NodeSource: 6F71F525282841EEDAF851B42F59B5F99B1BE0B4
 #     Source:   https://github.com/nodesource/distributions#readme
 
@@ -2242,44 +2244,62 @@ actions:
 
     mkdir -p /etc/apt/keyrings
 
-    # verify_key URL EXPECTED_FINGERPRINT OUTPUT_FILE [dearmor]
-    # Downloads a GPG key, checks its primary-key fingerprint, and writes
-    # the result (dearmored if the fourth arg is "dearmor"). Exits 1 on
-    # mismatch so the image build fails immediately.
+    # verify_key URL EXPECTED_FINGERPRINT OUTPUT_FILE
+    # Downloads a GPG key file (binary or armored) into a throwaway keyring,
+    # requires the expected fingerprint among its primary keys, and writes
+    # only that key and its subkeys to OUTPUT_FILE as a binary keyring. Any
+    # other key in the download is dropped, so apt never trusts it. Exits 1
+    # and says which check failed, so the image build fails immediately.
     verify_key() {
-      _url="$1"; _expected="$2"; _out="$3"; _dearmor="${4:-}"
+      _url="$1"; _expected="$2"; _out="$3"
       _tmp="$(mktemp)"
-      curl -fsSL "$_url" -o "$_tmp"
-      _actual="$(gpg --import-options show-only --import --with-colons "$_tmp" 2>/dev/null \
-        | awk -F: '/^fpr:/{print $10; exit}')"
-      if [ "$_actual" != "$_expected" ]; then
-        echo "FATAL: key fingerprint mismatch for $_url"
-        echo "  expected: $_expected"
-        echo "  got:      $_actual"
-        rm -f "$_tmp"
+      _home="$(mktemp -d)"
+      if ! curl -fsSL "$_url" -o "$_tmp"; then
+        echo "FATAL: could not download the key from $_url"
+        rm -rf "$_tmp" "$_home"
         exit 1
       fi
-      if [ "$_dearmor" = "dearmor" ]; then
-        gpg --dearmor < "$_tmp" > "$_out"
-      else
-        cp "$_tmp" "$_out"
+      if ! GNUPGHOME="$_home" gpg --batch --quiet --import "$_tmp" 2>/dev/null; then
+        echo "FATAL: gpg could not read a key from $_url"
+        rm -rf "$_tmp" "$_home"
+        exit 1
+      fi
+      # The fingerprint after each primary-key (pub) record, not the subkeys'.
+      _primaries="$(GNUPGHOME="$_home" gpg --batch --with-colons --list-keys 2>/dev/null \
+        | awk -F: '/^pub:/{want=1; next} /^fpr:/{if (want) {print $10; want=0}}')"
+      if ! printf '%s\n' "$_primaries" | grep -qx "$_expected"; then
+        echo "FATAL: the key download from $_url has no primary key with the expected fingerprint"
+        echo "  expected: $_expected"
+        echo "  primary keys in the download: $(printf '%s' "$_primaries" | tr '\n' ' ')"
+        rm -rf "$_tmp" "$_home"
+        exit 1
+      fi
+      GNUPGHOME="$_home" gpg --batch --export "$_expected" > "$_out"
+      if [ ! -s "$_out" ]; then
+        echo "FATAL: exporting the key $_expected from $_url produced nothing"
+        rm -rf "$_tmp" "$_home" "$_out"
+        exit 1
       fi
       chmod 644 "$_out"
-      rm -f "$_tmp"
+      rm -rf "$_tmp" "$_home"
     }
 
     # Docker Engine - key from https://download.docker.com/linux/debian/gpg
     # Expected fingerprint: 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
     verify_key https://download.docker.com/linux/debian/gpg \
       9DC858229FC7DD38854AE2D88D81803C0EBFCD88 \
-      /etc/apt/keyrings/docker.gpg dearmor
+      /etc/apt/keyrings/docker.gpg
     echo "deb [signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/debian trixie stable" \
       > /etc/apt/sources.list.d/docker.list
 
     # GitHub CLI - key from https://cli.github.com/packages/githubcli-archive-keyring.gpg
-    # Expected fingerprint: 2C6106201985B60E6C7AC87323F3D4EA75716059
+    # Expected fingerprint: 7F38BBB59D064DBCB3D84D725612B36462313325, the signing
+    # key for "Our Linux packages and repository metadata" in
+    # https://github.com/cli/cli/blob/trunk/docs/install_linux.md. The 2022 key
+    # (2C61...6059) expired in 2026; the download still holds it, and only the
+    # pinned key is installed.
     verify_key https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-      2C6106201985B60E6C7AC87323F3D4EA75716059 \
+      7F38BBB59D064DBCB3D84D725612B36462313325 \
       /etc/apt/keyrings/githubcli.gpg
     echo "deb [signed-by=/etc/apt/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" \
       > /etc/apt/sources.list.d/github-cli.list
@@ -2293,7 +2313,7 @@ actions:
     esac
     verify_key https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
       6F71F525282841EEDAF851B42F59B5F99B1BE0B4 \
-      /etc/apt/keyrings/nodesource.gpg dearmor
+      /etc/apt/keyrings/nodesource.gpg
     echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${node_major}.x nodistro main" \
       > /etc/apt/sources.list.d/nodesource.list
 

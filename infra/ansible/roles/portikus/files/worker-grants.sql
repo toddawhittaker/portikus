@@ -28,9 +28,10 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM "portikus-worker";
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM "portikus-worker";
 
 GRANT SELECT ON users TO "portikus-worker";
--- The daily expiry reminder reads keys and records which expiry it told about
--- (SPEC.md section 24.13); it never sees a secret, only the stored hash.
-GRANT SELECT ON api_keys TO "portikus-worker";
+-- The daily expiry reminder reads these columns of a key and records which
+-- expiry it told about (SPEC.md section 24.13); never the stored hash, the
+-- scope or when the key was last used.
+GRANT SELECT (id, user_id, name, display_prefix, expires_at, period_days, revoked_at, expiry_reminded_for) ON api_keys TO "portikus-worker";
 GRANT UPDATE (expiry_reminded_for) ON api_keys TO "portikus-worker";
 GRANT SELECT ON egress_entries, egress_blocked_entries TO "portikus-worker";
 GRANT INSERT ON audit_events TO "portikus-worker";
