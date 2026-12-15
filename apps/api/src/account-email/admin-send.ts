@@ -33,7 +33,7 @@ export type AdminSendResult = "sent" | "throttled" | "disabled" | "no-smtp" | "f
  * Where a set-password link goes: an address, or a lookup run under the
  * account's row lock that answers null when the account has none.
  */
-export type LinkAddress = string | ((trx: Kysely<Database>) => Promise<string | null>);
+type LinkAddress = string | ((trx: Kysely<Database>) => Promise<string | null>);
 
 export interface AdminSender {
 	/**

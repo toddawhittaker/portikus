@@ -18,7 +18,7 @@ const EXIT_EXISTS_FLAG_SET = 10;
 const EXIT_EXISTS_FLAG_CLEAR = 11;
 
 /** Dex dropped the password between the lookup and the update; nothing changed. */
-export class LocalAdminPasswordGone extends Error {
+class LocalAdminPasswordGone extends Error {
 	constructor() {
 		super("the Dex password disappeared during the reset; nothing changed, try again");
 	}
