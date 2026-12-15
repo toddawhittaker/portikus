@@ -11,6 +11,13 @@ import { afterEach } from "vitest";
 // own automatic cleanup. Unmount between tests so queries see one render at a time.
 afterEach(cleanup);
 
+// Browser storage outlives a test within its file, so one test's remembered
+// choice would otherwise be read by the next test.
+afterEach(() => {
+	localStorage.clear();
+	sessionStorage.clear();
+});
+
 // The first render of a lazy route (the admin page) imports it cold, which
 // takes over the default one second when the worker is busy.
 configure({ asyncUtilTimeout: 5_000 });

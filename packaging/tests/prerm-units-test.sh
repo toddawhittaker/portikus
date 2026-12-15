@@ -9,8 +9,8 @@
 #   - the real postrm, run with a fake systemctl on a fake /etc, stops and
 #     disables setup's units and drops the alert drop-ins on remove, and
 #     deletes the rest on purge, and on remove never touches Caddy or PostgreSQL;
-#   - purge drops setup's marked site address line from /etc/hosts and
-#     nothing else;
+#   - purge drops setup's marked site address line from /etc/hosts and from
+#     cloud-init's hosts template, with the comment above it, and nothing else;
 #   - prerm deletes the bytecode Python left beside the shipped files on
 #     remove, before dpkg removes their directories, and not on upgrade;
 #   - purge stops and disables Squid and Caddy, which setup configured only
@@ -246,6 +246,13 @@ make_host() { # ROOT
 		127.0.0.1 portikus.example.org # portikus site address
 		10.0.0.5 notes # portikus site address, set by hand
 	EOF
+	mkdir -p "$r/etc/cloud/templates"
+	cat >"$r/etc/cloud/templates/hosts.debian.tmpl" <<-'EOF'
+		127.0.1.1 {{fqdn}} {{hostname}}
+		10.0.0.5 notes # portikus site address, set by hand
+		{# Portikus pins its site to loopback (its egress proxy allows only 127.0.0.1). Last, as Ansible writes it: squid keeps a name's last entry. -#}
+		127.0.0.1 portikus.example.org # portikus site address
+	EOF
 }
 
 host="$work/host"
@@ -286,6 +293,8 @@ while read -r file; do
 done <<<"$helpers"
 [ -e "$host/usr/local/share/portikus/dex-commit" ] || fail "remove deleted /usr/local/share/portikus"
 grep -q '# portikus site address$' "$host/etc/hosts" || fail "remove dropped the site address line from /etc/hosts"
+grep -q '^127.0.0.1 portikus.example.org # portikus site address$' "$host/etc/cloud/templates/hosts.debian.tmpl" \
+	|| fail "remove dropped the site address line from cloud-init's hosts template"
 
 : >"$calls"
 CALLS="$calls" sh "$host/postrm" purge
@@ -303,6 +312,8 @@ done
 [ -e "$etc/nftables.service.d/10-portikus.conf" ] || fail "purge deleted the drop-in that keeps nftables from flushing Incus's tables"
 [ "$(cat "$host/etc/hosts")" = "$(printf '%s\n' '127.0.0.1 localhost' '10.0.0.5 notes # portikus site address, set by hand')" ] \
 	|| fail "purge did not drop exactly the site address line from /etc/hosts: $(paste -sd'|' "$host/etc/hosts")"
+[ "$(cat "$host/etc/cloud/templates/hosts.debian.tmpl")" = "$(printf '%s\n' '127.0.1.1 {{fqdn}} {{hostname}}' '10.0.0.5 notes # portikus site address, set by hand')" ] \
+	|| fail "purge did not drop exactly the line and its comment from cloud-init's hosts template: $(paste -sd'|' "$host/etc/cloud/templates/hosts.debian.tmpl")"
 [ ! -e "$host/etc/portikus" ] || fail "purge left /etc/portikus"
 [ ! -e "$host/etc/portikus-workspace-proxy" ] || fail "purge left the workspace proxy's key"
 [ ! -e "$host/etc/portikus-dex" ] || fail "purge left /etc/portikus-dex, Dex's secrets and the Google key"

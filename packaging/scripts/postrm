@@ -13,6 +13,7 @@ UNIT_DIR=/etc/systemd/system
 # infra/ansible; packaging/tests/prerm-units-test.sh checks that it does.
 # Portikus's own units: stopped and disabled on remove, deleted on purge.
 SETUP_UNITS='portikus-dex.service
+portikus-hosts-pin.service
 portikus-workspace-proxy.service
 portikus-egress-dns.service
 portikus-thinpool-status.timer
@@ -43,6 +44,7 @@ SETUP_HELPERS='/usr/local/sbin/portikus-storage-attach
 /usr/local/sbin/portikus-thinpool-status
 /usr/local/sbin/portikus-traffic-shaping
 /usr/local/sbin/portikus-shaping-status
+/usr/local/sbin/portikus-hosts-pin
 /usr/local/bin/dex'
 # Not listed, on purpose: setup's mask on Debian's docker-registry.service
 # stays even on purge, because without it that registry listens on every
@@ -108,6 +110,19 @@ if [ "$1" = "purge" ]; then
 			grep -v '# portikus site address$' /etc/hosts >"$tmp" || rc=$?
 			if [ "$rc" -le 1 ]; then
 				cat "$tmp" >/etc/hosts || true
+			fi
+			rm -f "$tmp"
+		fi
+	fi
+	# Earlier setups also wrote the line, and a comment above it, into cloud-init's hosts template.
+	tmpl=/etc/cloud/templates/hosts.debian.tmpl
+	if grep -q '# portikus site address$' "$tmpl" 2>/dev/null; then
+		tmp=$(mktemp) || tmp=
+		if [ -n "$tmp" ]; then
+			rc=0
+			grep -v -e '# portikus site address$' -e '^{# Portikus pins its site to loopback' "$tmpl" >"$tmp" || rc=$?
+			if [ "$rc" -le 1 ]; then
+				cat "$tmp" >"$tmpl" || true
 			fi
 			rm -f "$tmp"
 		fi

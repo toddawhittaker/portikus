@@ -243,6 +243,20 @@ test("the window switch asks the server for 1, 5 or 15 minutes and shows that wi
 	await expect(cell("storage", "busy")).toHaveText("2.4 GiB (Docker 1.1)");
 });
 
+test("the usage window is remembered across a reload", async ({ page, browser }) => {
+	await page.setViewportSize({ width: 1600, height: 900 });
+	const { requests } = await openUsage(page, browser);
+	const switcher = page.getByLabel("Usage window");
+	await switcher.selectOption("15");
+	requests.length = 0;
+	await page.reload();
+	await expect(page.getByLabel("Usage window")).toHaveValue("15");
+	// The route also sees the pending-count request, which has no window.
+	const lists = () => requests.filter((request) => request.includes("sort="));
+	await expect.poll(() => lists().length).toBeGreaterThan(0);
+	expect(lists().every((request) => request.includes("window=15"))).toBe(true);
+});
+
 /** The plain-text figure inside a usage cell; the pointer rests on it. */
 const figureOf = (cell: Locator) => cell.locator(":scope > span").first();
 /** The decorative tooltip: hidden from assistive technology, so found by class. */

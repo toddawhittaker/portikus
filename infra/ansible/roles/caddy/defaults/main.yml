@@ -22,3 +22,5 @@ caddy_toolchain_marker_path: /usr/local/share/portikus/caddy-go-toolchain
 # section 24.7).  A stream that has begun is not cut by the second.
 caddy_preview_max_body: 100MB
 caddy_preview_response_header_timeout: 2m
+# cloud-init's hosts template, which an earlier setup edited.
+caddy_hosts_template: /etc/cloud/templates/hosts.debian.tmpl
