@@ -123,6 +123,8 @@ export function useUploadBackupKey() {
 	return useMutation({
 		mutationFn: (body: BackupKeyUpload) =>
 			sendJson(BackupKeyUploadResult, "/admin/backups/key", body),
+		// The body holds the private key; drop it as soon as nothing watches it.
+		gcTime: 0,
 		onSuccess: (result) => {
 			client.setQueryData(backupKeyKey, result.key);
 		},

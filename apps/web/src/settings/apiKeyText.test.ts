@@ -52,8 +52,11 @@ test("every scope has a name and one sentence, in their order of power", () => {
 	}
 });
 
-test("the Claude Code command points at this site's /mcp with the key as a bearer header", () => {
-	expect(claudeCommand("https://portikus.example.edu", "portikus_abc")).toBe(
-		'claude mcp add --transport http portikus https://portikus.example.edu/mcp --header "Authorization: Bearer portikus_abc"',
+test("the Claude Code command reads the key at a hidden prompt and never holds it", () => {
+	const command = claudeCommand("https://portikus.example.edu");
+	expect(command).toBe(
+		'read -rs PORTIKUS_KEY && claude mcp add --transport http portikus https://portikus.example.edu/mcp --header "Authorization: Bearer $PORTIKUS_KEY"; unset PORTIKUS_KEY',
 	);
+	// A real secret starts with the site's key prefix; none can appear here.
+	expect(command).not.toMatch(/portikus_[a-z0-9]/);
 });
