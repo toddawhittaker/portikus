@@ -2,7 +2,7 @@ import * as crypto from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import {
 	expectNoViolations,
-	lockSharedState,
+	holdSharedState,
 	openAdmin,
 	openDetail,
 	query,
@@ -26,9 +26,7 @@ async function setAccountEmail(on: boolean): Promise<void> {
 }
 
 test.beforeAll(async () => {
-	// The wait for other workers' settings tests counts against this hook.
-	test.setTimeout(600_000);
-	release = await lockSharedState(SETTINGS_ROW_LOCK);
+	release = await holdSharedState(SETTINGS_ROW_LOCK);
 	await setAccountEmail(true);
 });
 

@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { EGRESS_PRESETS } from "../packages/contracts/dist/egress.js";
 import {
 	expectNoViolations,
-	lockSharedState,
+	holdSharedState,
 	loginAs,
 	openToggletip,
 	query,
@@ -47,9 +47,7 @@ async function markApplied(): Promise<void> {
 let release: (() => Promise<void>) | undefined;
 
 test.beforeAll(async () => {
-	// The wait for other workers' repeats counts against this hook.
-	test.setTimeout(600_000);
-	release = await lockSharedState(SETTINGS_ROW_LOCK);
+	release = await holdSharedState(SETTINGS_ROW_LOCK);
 });
 
 test.afterAll(async () => {

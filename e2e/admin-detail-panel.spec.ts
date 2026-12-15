@@ -67,6 +67,13 @@ test("the panel shows its actions at once, keeps its sections in order, and stay
 	page,
 	browser,
 }) => {
+	// The head offers Diagnose, between Restart and Close, while the site's one
+	// AI settings row has the assistant on, and the assistant specs turn it on
+	// for whole files. This page reads it as off, so the order below is the
+	// panel's own and not whichever spec holds that row.
+	await routeApi(page, "**/assistant/status", (route) =>
+		route.fulfill({ json: { enabled: false, reason: "off" } }),
+	);
 	const tag = crypto.randomUUID().slice(0, 8);
 	const context = await browser.newContext();
 	const student = await createStudent(context);

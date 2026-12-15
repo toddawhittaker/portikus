@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
-	lockSharedState,
+	holdSharedState,
 	loginAs,
 	query,
 	SETTINGS_ROW_LOCK,
@@ -46,9 +46,7 @@ test.describe("administration", () => {
 	let release: (() => Promise<void>) | undefined;
 
 	test.beforeAll(async () => {
-		// The wait for other workers' repeats counts against this hook.
-		test.setTimeout(600_000);
-		release = await lockSharedState(SETTINGS_ROW_LOCK);
+		release = await holdSharedState(SETTINGS_ROW_LOCK);
 		// No worker runs here, so seed the settings row the way the worker
 		// does on its first start.
 		await query(

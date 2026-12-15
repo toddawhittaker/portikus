@@ -8,7 +8,7 @@ import { expect, type Page, type test, type WebSocketRoute } from "@playwright/t
 import {
 	CODE_HELP_SWITCH_LOCK,
 	createProject,
-	lockSharedState,
+	holdSharedState,
 	query,
 	resetCodeHelpLanguages,
 	SETTINGS_ROW_LOCK,
@@ -289,10 +289,8 @@ export function holdCodeHelpSwitch(
 ): void {
 	const releases: Array<() => Promise<void>> = [];
 	hooks.beforeAll(async () => {
-		// Waiting for the other workers' tests to finish can take a while.
-		hooks.setTimeout(600_000);
-		if (alone) releases.push(await lockSharedState(SETTINGS_ROW_LOCK));
-		releases.push(await lockSharedState(CODE_HELP_SWITCH_LOCK, { shared: !alone }));
+		if (alone) releases.push(await holdSharedState(SETTINGS_ROW_LOCK));
+		releases.push(await holdSharedState(CODE_HELP_SWITCH_LOCK, { shared: !alone }));
 	});
 	hooks.afterAll(async () => {
 		if (alone) await resetCodeHelpLanguages();

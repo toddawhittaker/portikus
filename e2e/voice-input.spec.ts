@@ -7,7 +7,7 @@ import { expect, type Page, test } from "@playwright/test";
 import {
 	createStudent,
 	endTerminal,
-	lockSharedState,
+	holdSharedState,
 	openFileTab,
 	query,
 	readSeededFile,
@@ -21,8 +21,7 @@ import { type FakeSpeechWindow, fakeSpeech, openTerminal } from "./voice-helpers
 let release: (() => Promise<void>) | undefined;
 
 test.beforeAll(async () => {
-	test.setTimeout(600_000);
-	release = await lockSharedState(VOICE_SWITCH_LOCK, { shared: true });
+	release = await holdSharedState(VOICE_SWITCH_LOCK, { shared: true });
 });
 
 test.afterAll(async () => {

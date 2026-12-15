@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
 	expectNoViolations,
-	lockSharedState,
+	holdSharedState,
 	loginAs,
 	query,
 	SETTINGS_ROW_LOCK,
@@ -46,9 +46,7 @@ let saved: LiftRow;
 let release: (() => Promise<void>) | undefined;
 
 test.beforeAll(async () => {
-	// The wait for other workers' repeats counts against this hook.
-	test.setTimeout(600_000);
-	release = await lockSharedState(SETTINGS_ROW_LOCK);
+	release = await holdSharedState(SETTINGS_ROW_LOCK);
 	saved = await liftSettings();
 });
 
