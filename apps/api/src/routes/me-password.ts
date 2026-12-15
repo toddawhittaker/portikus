@@ -1,6 +1,7 @@
 import {
 	BREACHED_PASSWORD_MESSAGE,
 	type DexApi,
+	DexPasswordGone,
 	hashDexPassword,
 	hashSessionToken,
 	isBreachedPassword,
@@ -17,9 +18,6 @@ import { credentialsChanged } from "../sessions/end-sessions.js";
 import { rotateSession } from "../sessions/rotate.js";
 import { requestMetadata } from "../sessions/start-session.js";
 import { createAccountThrottle } from "../signin-throttle.js";
-
-/** Thrown inside the transaction when Dex no longer holds the password. */
-class PasswordGone extends Error {}
 
 /** Why a new password is refused beyond the length rule, or null when it is fine. */
 function newPasswordProblem(
@@ -87,7 +85,7 @@ export function registerMePasswordRoutes(app: FastifyInstance, deps: ServerDeps)
 
 	/**
 	 * Store the new password and sign out every other session, in one
-	 * transaction. Throws PasswordGone when Dex no longer holds the password.
+	 * transaction. Throws DexPasswordGone when Dex no longer holds the password.
 	 */
 	async function commitPasswordChange(
 		dex: DexApi,
@@ -116,7 +114,7 @@ export function registerMePasswordRoutes(app: FastifyInstance, deps: ServerDeps)
 			});
 			// Last, so a failure rolls the rest back.
 			const updated = await dex.updatePassword(email, hash);
-			if (updated === "not_found") throw new PasswordGone();
+			if (updated === "not_found") throw new DexPasswordGone();
 		});
 	}
 
@@ -186,7 +184,7 @@ export function registerMePasswordRoutes(app: FastifyInstance, deps: ServerDeps)
 				hash,
 			);
 		} catch (err) {
-			if (err instanceof PasswordGone) return notLocal(reply);
+			if (err instanceof DexPasswordGone) return notLocal(reply);
 			return dexUnavailable(request, reply, err);
 		} finally {
 			if (!wrong) await throttle.giveBack(decision.receipt);

@@ -979,6 +979,34 @@ dbDescribe(
 			expect((await get(other, "/auth/me")).statusCode).toBe(200);
 		});
 
+		test("a session another transaction is deleting, not yet committed, does not enrol", async () => {
+			const jar = await signIn("admin");
+			const mine = await sessionIds();
+			const start = (await post(jar, "/me/second-factor/totp/start")).json();
+			const secret = base32Decode(start.secret);
+			const other = await signIn("admin");
+			// "End every session" deletes sessions without taking the account's lock.
+			const held = await holdOpen(async (trx) => {
+				await trx.deleteFrom("sessions").where("id", "in", mine).execute();
+			});
+			const confirming = world.app.inject({
+				method: "POST",
+				url: "/me/second-factor/totp",
+				headers: csrfHeaders(jar, PUBLIC_URL),
+				payload: { token: start.token, code: totpCode(secret, totpStep(Date.now())) },
+			});
+			try {
+				await expect.poll(() => someoneWaits(world.db)).toBe(true);
+			} finally {
+				await held.commit();
+			}
+			const res = await confirming;
+			expect(res.statusCode).toBe(401);
+			expect(await storedFactors()).toEqual({ factors: 0, codes: 0 });
+			expect(await auditActions()).not.toContain("auth.second_factor_enrolled");
+			expect((await get(other, "/auth/me")).statusCode).toBe(200);
+		});
+
 		test("two gate sessions confirming at once leave exactly one factor", async () => {
 			const first = await signIn("admin");
 			const second = await signIn("admin");

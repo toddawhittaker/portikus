@@ -252,6 +252,9 @@ async function sessionStillEnrols(
 		.select("second_factor_at")
 		.where("id", "=", sessionId)
 		.where("user_id", "=", userId)
+		// Sign-out-everywhere and the admin reset delete sessions without the
+		// account's lock, so wait for a delete still in flight.
+		.forUpdate()
 		.executeTakeFirst();
 	if (!session) return false;
 	if (session.second_factor_at !== null) return true;

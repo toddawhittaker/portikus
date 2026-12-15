@@ -1,5 +1,6 @@
 import {
 	type DexApi,
+	DexPasswordGone,
 	generateDexPassword,
 	hashDexPassword,
 	isStaff,
@@ -31,9 +32,6 @@ import { parseOr400, sendError, UuidParam } from "../http.js";
 import { credentialsChanged } from "../sessions/end-sessions.js";
 import { requestMetadata } from "../sessions/start-session.js";
 import { requireStepUp } from "../sessions/step-up.js";
-
-/** Dex dropped the password between the lookup and the update. */
-class PasswordGone extends Error {}
 
 /**
  * Add, reset the password of, and remove standalone Dex users
@@ -210,10 +208,10 @@ export function registerAdminDexUserRoutes(
 				});
 				// Last, so a password Dex no longer holds rolls the reset back.
 				const updated = await viaDex(dex.updatePassword(found.email, hash));
-				if (updated === "not_found") throw new PasswordGone();
+				if (updated === "not_found") throw new DexPasswordGone();
 			});
 		} catch (err) {
-			if (err instanceof PasswordGone) return notLocal(reply);
+			if (err instanceof DexPasswordGone) return notLocal(reply);
 			return dexUnavailable(request, reply, err);
 		}
 		const out: DexPasswordResponse = { password };
@@ -334,6 +332,7 @@ export function registerAdminDexUserRoutes(
 			if (!(await accountEmailEnabled(db)))
 				return sendAdminSendFailure(reply, "disabled");
 			let result: Awaited<ReturnType<typeof sender.setPasswordLink>>;
+			let deleted = false;
 			try {
 				result = await sender.setPasswordLink({
 					userId: id,
@@ -342,6 +341,7 @@ export function registerAdminDexUserRoutes(
 					// Read again under the account's lock: the address may have moved since.
 					to: async (trx) => {
 						const locked = await findDexPasswords(trx, dex, id);
+						deleted = locked.found === "no_account";
 						return locked.found === "yes" && locked.current
 							? locked.current.email
 							: null;
@@ -350,7 +350,12 @@ export function registerAdminDexUserRoutes(
 			} catch (err) {
 				return dexUnavailable(request, reply, err);
 			}
-			if (result === "no_address") return notLocal(reply);
+			if (result === "no_address") {
+				// The account was deleted after the first look: not found, like that look.
+				return deleted
+					? sendError(reply, 404, "NOT_FOUND", "User not found")
+					: notLocal(reply);
+			}
 			if (result !== "sent") return sendAdminSendFailure(reply, result);
 			return reply.status(204).send();
 		},
