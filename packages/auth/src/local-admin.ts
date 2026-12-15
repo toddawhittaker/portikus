@@ -2,6 +2,7 @@ import { type Database, migrateToLatest, recordAudit } from "@portikus/db";
 import type { Kysely } from "kysely";
 import { revokeApiKeys } from "./api-keys.js";
 import { type DexApi, generateDexPassword, hashDexPassword } from "./dex-api.js";
+import { DexPasswordGone } from "./dex-password-gone.js";
 import { DEX_ACCOUNT_ISSUER, dexLocalSubject } from "./dex-subject.js";
 import { precreateDexAccount } from "./links.js";
 import { resetSecondFactor } from "./second-factor.js";
@@ -16,13 +17,6 @@ export const LOCAL_ADMIN_USER_ID = "local-admin";
 /** Exit codes of `reset-admin --if-missing` when the account exists (SPEC.md section 5.1). */
 const EXIT_EXISTS_FLAG_SET = 10;
 const EXIT_EXISTS_FLAG_CLEAR = 11;
-
-/** Dex dropped the password between the lookup and the update; nothing changed. */
-class LocalAdminPasswordGone extends Error {
-	constructor() {
-		super("the Dex password disappeared during the reset; nothing changed, try again");
-	}
-}
 
 /** Dex already holds another password with the email the new one needs. */
 export class LocalAdminEmailTaken extends Error {
@@ -137,7 +131,7 @@ export async function resetLocalAdmin(
 		// Last, so a refusal rolls the account back with it.
 		if (existing) {
 			const updated = await dex.updatePassword(existing.email, hash);
-			if (updated === "not_found") throw new LocalAdminPasswordGone();
+			if (updated === "not_found") throw new DexPasswordGone();
 		} else {
 			const created = await dex.createPassword({
 				email,
@@ -216,7 +210,7 @@ export async function runResetAdmin(
 		io.stderr(`Local administrator ${result.email} ${result.outcome}.\n`);
 		return 0;
 	} catch (err) {
-		if (err instanceof LocalAdminEmailTaken || err instanceof LocalAdminPasswordGone) {
+		if (err instanceof LocalAdminEmailTaken || err instanceof DexPasswordGone) {
 			io.stderr(`${err.message}\n`);
 			return 1;
 		}

@@ -366,6 +366,22 @@ dbDescribe("Send reset link", () => {
 		expect(await liveResetLinks(user.id)).toEqual([]);
 	});
 
+	test("an account deleted during the send answers 404 and sends nothing", async () => {
+		await switchOn();
+		const jar = await adminJar();
+		const { user } = await addDana(jar);
+		// The first listing is the send's look before any lock.
+		const hold = holdListing(1);
+		const sending = send(jar, "POST", `/admin/dex-users/${user.id}/send-reset-link`);
+		await hold.atPause;
+		await world.db.deleteFrom("users").where("id", "=", user.id).execute();
+		hold.release();
+		const res = await sending;
+		expect(res.statusCode).toBe(404);
+		expect(res.json().code).toBe("NOT_FOUND");
+		expect(await mail()).toEqual([]);
+	});
+
 	test("is refused with account email off", async () => {
 		const jar = await adminJar();
 		const { user } = await addDana(jar);
