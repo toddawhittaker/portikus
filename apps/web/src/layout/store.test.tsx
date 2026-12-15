@@ -160,7 +160,6 @@ test("removing the last pane of the active tab moves the active tab", () => {
 
 test("loading a saved layout clears dirty", () => {
 	const layout = store();
-	layout.getState().addTab("a");
 	layout
 		.getState()
 		.load({ tabs: [{ id: "saved", root: { type: "leaf", terminalId: "z" } }] });
@@ -699,4 +698,96 @@ test("a terminal that ends after a reload hands its tab to the neighbour on its 
 	expect(layout.getState().activeTabId).toBe("c");
 	layout.getState().reconcile(["a", "b"]);
 	expect(layout.getState().activeTabId).toBe("b");
+});
+
+/** SPEC.md §9.3: a tab opened before the saved layout arrives is kept. */
+const savedTabs = {
+	tabs: [
+		{ id: "t1", root: { type: "leaf" as const, terminalId: "t1" } },
+		{ id: "file:a.ts", root: { type: "file" as const, path: "a.ts" } },
+	],
+};
+
+test("tabs opened before the saved layout arrives are added back after it", () => {
+	const layout = store();
+	layout.getState().openPreview(3000);
+	layout.getState().openFile("b.ts", { line: 7 });
+	layout.getState().addTab("t2");
+	layout.getState().openFile("c.ts");
+	layout.getState().load(savedTabs, 4);
+	const state = layout.getState();
+	expect(state.layout.tabs.map((tab) => tab.id)).toEqual([
+		"t1",
+		"file:a.ts",
+		"preview:3000",
+		"file:b.ts",
+		"t2",
+		"file:c.ts",
+	]);
+	expect(state.activeTabId).toBe("file:c.ts");
+	expect(state.pendingView["file:b.ts"]).toMatchObject({ mode: "edit", line: 7 });
+	expect(state.version).toBe(4);
+	expect(state.dirty).toBe(true);
+});
+
+test("a tab opened early that the saved layout already holds is not doubled", () => {
+	const layout = store();
+	layout.getState().openFile("a.ts");
+	layout.getState().addTab("t1");
+	layout.getState().openFile("b.ts");
+	layout.getState().openFile("a.ts");
+	const saved = {
+		tabs: [
+			{
+				id: "t1",
+				root: {
+					type: "split" as const,
+					direction: "row" as const,
+					sizes: [50, 50],
+					children: [
+						{ type: "leaf" as const, terminalId: "t1" },
+						{ type: "file" as const, path: "a.ts" },
+					],
+				},
+			},
+		],
+	};
+	layout.getState().load(saved);
+	const state = layout.getState();
+	expect(state.layout.tabs.map((tab) => tab.id)).toEqual(["t1", "file:b.ts"]);
+	// The saved split keeps both panes where they were.
+	expect(state.layout.tabs[0]).toEqual(saved.tabs[0]);
+	// a.ts was opened last, and it sits in the saved split.
+	expect(state.activeTabId).toBe("t1");
+});
+
+test("a tab opened and closed before the saved layout arrives stays closed", () => {
+	const layout = store();
+	layout.getState().openPreview(3000);
+	layout.getState().openFile("b.ts");
+	layout.getState().closeTab("preview:3000");
+	layout.getState().load(savedTabs);
+	expect(layout.getState().layout.tabs.map((tab) => tab.id)).toEqual([
+		"t1",
+		"file:a.ts",
+		"file:b.ts",
+	]);
+});
+
+test("with nothing opened early the saved layout loads as it was", () => {
+	const layout = store();
+	layout.getState().load(savedTabs);
+	expect(layout.getState().layout).toEqual(savedTabs);
+	expect(layout.getState().dirty).toBe(false);
+});
+
+test("a tab opened after the saved layout arrives is not added again by a later load", () => {
+	const layout = store();
+	layout.getState().load(savedTabs);
+	layout.getState().openPreview(3000);
+	layout.getState().load(savedTabs);
+	expect(layout.getState().layout.tabs.map((tab) => tab.id)).toEqual([
+		"t1",
+		"file:a.ts",
+	]);
 });
