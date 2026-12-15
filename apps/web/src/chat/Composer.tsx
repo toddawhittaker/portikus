@@ -9,7 +9,9 @@
  * attached as a text file instead of filling the box. Dictation is typed
  * into the box and never sent on its own (SPEC.md §25.10). The draft is
  * cleared only when the host echoes the message back, so a send it refuses
- * leaves the text and files in place to try again. `/` at the start lists
+ * leaves the text and files in place to try again. The draft is kept per
+ * chat outside the box (composerDraft.ts), so splitting or moving the pane,
+ * which remounts it, keeps the text and files. `/` at the start lists
  * slash commands and skills, `$` lists skills alone in a Codex chat, and `@`
  * lists project files (ComposerCommandMenu.tsx). `/model`, `/effort`,
  * `/permissions` and `/mcp` open their place in Chat options for either
@@ -65,6 +67,7 @@ import {
 } from "./ComposerPickers.js";
 import { type ChatState, type ChatStore, sideOffered } from "./chatStore.js";
 import { lineText, useComposerAttachments } from "./composerAttachments.js";
+import { composerDraft } from "./composerDraft.js";
 import {
 	type ComposerMenu,
 	type ComposerMenuKind,
@@ -240,7 +243,8 @@ function ComposerBox({
 	const pastes = useRef(0);
 	/** The last long paste's chip, to take back if the same text is pasted again at once. */
 	const lastLongPaste = useRef<Promise<string[]> | null>(null);
-	const files = useComposerAttachments(workspaceId, projectId);
+	const files = useComposerAttachments(workspaceId, projectId, terminalId);
+	const draft = composerDraft(workspaceId, terminalId);
 	const clearFiles = files.clear;
 	const addFiles = files.add;
 	// The preview's pick mode can send files here as a drop on the chat would.
@@ -577,13 +581,19 @@ function ComposerBox({
 			onMenuKey: (event) => handlers.current.onMenuKey(event),
 		});
 		editor.current = made;
+		// The draft from before a remount comes back as it was, formatting and all.
+		const saved = draft.getState().doc;
+		if (saved) made.commands.setContent(saved, { emitUpdate: true });
+		made.on("update", () => {
+			draft.setState({ doc: made.isEmpty ? null : made.getJSON() });
+		});
 		made.on("focus", () => setFocused(true));
 		made.on("blur", () => setFocused(false));
 		return () => {
 			editor.current = null;
 			made.destroy();
 		};
-	}, [ids]);
+	}, [ids, draft]);
 
 	const focusText = useCallback(() => editor.current?.view.focus(), []);
 

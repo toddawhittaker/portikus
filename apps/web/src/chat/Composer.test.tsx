@@ -18,8 +18,9 @@ import type { TiptapEditorHTMLElement } from "@tiptap/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useAgentDropTargets } from "../agents/agentDropTargets.js";
 import { resetSpeechSupport } from "../voice/useSpeechInput.js";
-import { Composer, SIDE_TEXT_ONLY } from "./Composer.js";
+import { Composer, type ComposerHandle, SIDE_TEXT_ONLY } from "./Composer.js";
 import { type ChatStore, createChatStore } from "./chatStore.js";
+import { forgetComposerDrafts } from "./composerDraft.js";
 import { boxText, editorOf, placeCursor, setText, typeInto } from "./test-composer.js";
 
 const saveDroppedFile = vi.hoisted(() => vi.fn());
@@ -100,10 +101,14 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 	saveDroppedFile.mockReset();
 	deleteFile.mockReset();
+	forgetComposerDrafts();
 });
 
-function draw(onSide?: (question: string) => string | null) {
-	render(
+function draw(
+	onSide?: (question: string) => string | null,
+	handle?: { current: ComposerHandle | null },
+) {
+	return render(
 		<QueryClientProvider
 			client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
 		>
@@ -115,6 +120,7 @@ function draw(onSide?: (question: string) => string | null) {
 					projectId="p"
 					terminalId={TERMINAL}
 					onSide={onSide}
+					handle={handle}
 				/>
 			</ToastProvider>
 		</QueryClientProvider>,
@@ -1505,4 +1511,77 @@ test("a mode the host marks as a warning takes the hint's line with its own word
 	expect(screen.getByTestId("chat-composer-status").textContent).toBe(
 		"Full access is on. Full access lets Codex run every command without asking you first.",
 	);
+});
+
+test("a remount, as a pane split does, keeps the draft's text, formatting and all, and its file", async () => {
+	const first = draw();
+	typeInto(input(), "make it **bold**");
+	paste([file("notes.pdf", "application/pdf")]);
+	await screen.findByTestId("composer-chip");
+	first.unmount();
+	draw();
+	expect(value()).toBe("make it **bold**");
+	expect(input().querySelector("strong")?.textContent).toBe("bold");
+	const chips = screen.getAllByTestId("composer-chip");
+	expect(chips.map((chip) => chip.textContent)).toEqual([
+		expect.stringContaining("notes.pdf"),
+	]);
+	fireEvent.keyDown(input(), { key: "Enter" });
+	expect(sent).toEqual([
+		{
+			type: "send",
+			text: "make it **bold**",
+			attachments: [{ path: await saveDroppedFile.mock.results[0]?.value }],
+		},
+	]);
+});
+
+test("a file still saving when the composer remounts lands once, and Send waits for it", async () => {
+	let finish: (path: string) => void = () => {};
+	saveDroppedFile.mockImplementation(
+		() =>
+			new Promise<string>((resolve) => {
+				finish = resolve;
+			}),
+	);
+	const first = draw();
+	paste([file("notes.pdf", "application/pdf")]);
+	await waitFor(() => expect(saveDroppedFile).toHaveBeenCalledTimes(1));
+	first.unmount();
+	draw();
+	const send = screen.getByTestId("chat-composer-send");
+	expect(
+		document.getElementById(send.getAttribute("aria-describedby") ?? "")?.textContent,
+	).toBe("Wait for the files to finish saving.");
+	await act(async () => finish(".portikus/pastes/x/notes.pdf"));
+	const chips = await screen.findAllByTestId("composer-chip");
+	expect(chips).toHaveLength(1);
+	expect(saveDroppedFile).toHaveBeenCalledTimes(1);
+	fireEvent.keyDown(input(), { key: "Enter" });
+	expect(sent).toEqual([
+		{ type: "send", text: "", attachments: [{ path: ".portikus/pastes/x/notes.pdf" }] },
+	]);
+});
+
+test("a sent message is gone from the draft, so a remount after the echo is empty", async () => {
+	const first = draw();
+	type("hello");
+	paste([file("notes.pdf", "application/pdf")]);
+	await screen.findByTestId("composer-chip");
+	fireEvent.keyDown(input(), { key: "Enter" });
+	echo("hello");
+	first.unmount();
+	draw();
+	expect(value()).toBe("");
+	expect(screen.queryByTestId("composer-chip")).toBeNull();
+});
+
+test("a starter's text does not replace a draft kept across a remount", () => {
+	const first = draw();
+	type("my own words");
+	first.unmount();
+	const handle: { current: ComposerHandle | null } = { current: null };
+	draw(undefined, handle);
+	act(() => handle.current?.fill("Explain this project"));
+	expect(value()).toBe("my own words");
 });

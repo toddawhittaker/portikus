@@ -16,6 +16,7 @@ import { MAX_RECONNECT_ATTEMPTS, RECONNECT_MS } from "../terminal/terminalSocket
 import { FakeWebSocket } from "../test-utils.js";
 import { speakingId } from "../voice/speak.js";
 import { ChatView } from "./ChatView";
+import { forgetComposerDrafts } from "./composerDraft.js";
 import { boxText, setText } from "./test-composer.js";
 import { installFakeSpeech, removeFakeSpeech } from "./test-speech.js";
 
@@ -81,6 +82,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	forgetComposerDrafts();
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 	vi.mocked(sessionEnded).mockClear();

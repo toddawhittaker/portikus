@@ -2,7 +2,8 @@
  * Files attached to one chat message (SPEC.md §10.8). Each is saved in the
  * project first, with the helper the terminal's file drop uses, so `send`
  * carries project-relative paths and never file bytes. A picture too large
- * for Claude is made smaller in the browser first (fitImage.ts).
+ * for Claude is made smaller in the browser first (fitImage.ts). The files
+ * are kept with the chat's draft (composerDraft.ts), so a remount keeps them.
  */
 import {
 	ChatImageMediaType,
@@ -11,11 +12,13 @@ import {
 	MAX_UPLOAD_BYTES,
 } from "@portikus/contracts";
 import { useToast } from "@portikus/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
+import { useStore } from "zustand";
 import { fileErrorToast } from "../files/errors.js";
 import { displayName } from "../files/paths.js";
 import { saveDroppedFile, useFileMutations } from "../files/queries.js";
 import { dropNameError, dropPaths } from "../terminal/terminalDrop.js";
+import { composerDraft } from "./composerDraft.js";
 import { fitImage } from "./fitImage.js";
 
 export interface ComposerAttachment {
@@ -96,26 +99,20 @@ function savedStatus(
 	return saved > 0 ? `Attached ${fileCount(saved)}.` : "";
 }
 
-export function useComposerAttachments(workspaceId: string, projectId: string) {
+export function useComposerAttachments(
+	workspaceId: string,
+	projectId: string,
+	terminalId: string,
+) {
 	const toast = useToast();
 	const deleteFile = useFileMutations(workspaceId, projectId).remove.mutate;
-	const [items, setItems] = useState<ComposerAttachment[]>([]);
-	const [saving, setSaving] = useState(0);
+	// The files outlive this hook, so a save that ends after a remount still lands.
+	const draft = composerDraft(workspaceId, terminalId);
+	const items = useStore(draft, (state) => state.items);
+	const saving = useStore(draft, (state) => state.saving);
 	const [refusal, setRefusal] = useState("");
 	/** For the composer's status region: what just happened to the files. */
 	const [status, setStatus] = useState("");
-	// Counts files being saved too, so a quick second paste cannot pass the cap.
-	const reserved = useRef(0);
-	const urls = useRef(new Set<string>());
-	const current = useRef(items);
-	current.current = items;
-
-	useEffect(() => {
-		const known = urls.current;
-		return () => {
-			for (const url of known) URL.revokeObjectURL(url);
-		};
-	}, []);
 
 	const add = useCallback(
 		/**
@@ -126,12 +123,14 @@ export function useComposerAttachments(workspaceId: string, projectId: string) {
 			files: File[],
 			paste: { lines: number; text: string } | null = null,
 		): Promise<string[]> => {
-			const { accepted, refused } = sortOut(files, reserved.current);
-			reserved.current += accepted.length;
+			const { accepted, refused } = sortOut(files, draft.getState().reserved);
 			setRefusal(refused);
 			const keys: string[] = [];
 			if (accepted.length === 0) return keys;
-			setSaving((n) => n + accepted.length);
+			draft.setState((now) => ({
+				reserved: now.reserved + accepted.length,
+				saving: now.saving + accepted.length,
+			}));
 			setStatus(`Attaching ${fileCount(accepted.length)}…`);
 			const now = new Date();
 			let saved = 0;
@@ -139,8 +138,10 @@ export function useComposerAttachments(workspaceId: string, projectId: string) {
 				const file = (await fitImage(original)) ?? original;
 				const tooLarge = sizeRefusal(file);
 				if (tooLarge !== null) {
-					reserved.current -= 1;
-					setSaving((n) => n - 1);
+					draft.setState((now) => ({
+						reserved: now.reserved - 1,
+						saving: now.saving - 1,
+					}));
 					setRefusal(tooLarge);
 					continue;
 				}
@@ -154,7 +155,6 @@ export function useComposerAttachments(workspaceId: string, projectId: string) {
 					const previewUrl = THUMBNAIL_TYPES.includes(file.type)
 						? URL.createObjectURL(file)
 						: null;
-					if (previewUrl) urls.current.add(previewUrl);
 					const item = {
 						key: crypto.randomUUID(),
 						path,
@@ -165,15 +165,17 @@ export function useComposerAttachments(workspaceId: string, projectId: string) {
 						text: paste?.text ?? null,
 					};
 					keys.push(item.key);
-					// Known at once, so a discard straight after the save finds it before the next render.
-					current.current = [...current.current, item];
-					setItems((now) => [...now, item]);
-					setSaving((n) => n - 1);
+					draft.setState((now) => ({
+						items: [...now.items, item],
+						saving: now.saving - 1,
+					}));
 					saved += 1;
 				} catch (error) {
 					const left = accepted.length - index;
-					reserved.current -= left;
-					setSaving((n) => n - left);
+					draft.setState((now) => ({
+						reserved: now.reserved - left,
+						saving: now.saving - left,
+					}));
 					setStatus(saved > 0 ? `Attached ${fileCount(saved)}.` : "");
 					toast.show(fileErrorToast(error));
 					return keys;
@@ -182,22 +184,23 @@ export function useComposerAttachments(workspaceId: string, projectId: string) {
 			setStatus(savedStatus(saved, accepted[0], paste));
 			return keys;
 		},
-		[workspaceId, projectId, toast],
+		[workspaceId, projectId, draft, toast],
 	);
 
-	const remove = useCallback((key: string) => {
-		setItems((current) => {
-			const gone = current.find((item) => item.key === key);
-			if (gone?.previewUrl) {
-				URL.revokeObjectURL(gone.previewUrl);
-				urls.current.delete(gone.previewUrl);
-			}
-			if (gone) setStatus(`Removed ${displayName(gone.name)}.`);
-			return current.filter((item) => item.key !== key);
-		});
-		reserved.current -= 1;
-		setRefusal("");
-	}, []);
+	const remove = useCallback(
+		(key: string) => {
+			const gone = draft.getState().items.find((item) => item.key === key);
+			if (!gone) return;
+			if (gone.previewUrl) URL.revokeObjectURL(gone.previewUrl);
+			draft.setState((now) => ({
+				items: now.items.filter((item) => item.key !== key),
+				reserved: now.reserved - 1,
+			}));
+			setStatus(`Removed ${displayName(gone.name)}.`);
+			setRefusal("");
+		},
+		[draft],
+	);
 
 	/**
 	 * Take back a long paste's text file, which has no thumbnail, and delete
@@ -207,30 +210,34 @@ export function useComposerAttachments(workspaceId: string, projectId: string) {
 	const discard = useCallback(
 		/** `said` is what the status region announces. */
 		(key: string, said: string) => {
-			const gone = current.current.find((item) => item.key === key);
+			const gone = draft.getState().items.find((item) => item.key === key);
 			if (!gone) return;
-			reserved.current -= 1;
-			current.current = current.current.filter((item) => item.key !== key);
-			setItems((now) => now.filter((item) => item.key !== key));
+			draft.setState((now) => ({
+				items: now.items.filter((item) => item.key !== key),
+				reserved: now.reserved - 1,
+			}));
 			setStatus(said);
 			deleteFile(gone.path);
 		},
-		[deleteFile],
+		[draft, deleteFile],
 	);
 
 	/** Drop the files that went with a message; any attached since then stay. */
-	const clear = useCallback((keys: readonly string[]) => {
-		const sent = new Set(keys);
-		const gone = current.current.filter((item) => sent.has(item.key));
-		for (const item of gone) {
-			if (!item.previewUrl) continue;
-			URL.revokeObjectURL(item.previewUrl);
-			urls.current.delete(item.previewUrl);
-		}
-		reserved.current -= gone.length;
-		setItems((now) => now.filter((item) => !sent.has(item.key)));
-		setRefusal("");
-	}, []);
+	const clear = useCallback(
+		(keys: readonly string[]) => {
+			const sent = new Set(keys);
+			const gone = draft.getState().items.filter((item) => sent.has(item.key));
+			for (const item of gone) {
+				if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+			}
+			draft.setState((now) => ({
+				items: now.items.filter((item) => !sent.has(item.key)),
+				reserved: now.reserved - gone.length,
+			}));
+			setRefusal("");
+		},
+		[draft],
+	);
 
 	return { items, saving, refusal, status, add, remove, discard, clear };
 }
