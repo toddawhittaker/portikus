@@ -791,3 +791,47 @@ test("a tab opened after the saved layout arrives is not added again by a later 
 		"file:a.ts",
 	]);
 });
+
+test("the saved layout arriving through loadRemote ends the early opens too", () => {
+	const layout = store();
+	layout.getState().openFile("early.ts");
+	layout.getState().loadRemote(savedTabs, 3);
+	layout.getState().openFile("late.ts");
+	layout.getState().load(savedTabs, 4);
+	expect(layout.getState().layout.tabs.map((tab) => tab.id)).toEqual([
+		"t1",
+		"file:a.ts",
+	]);
+});
+
+test("a store with no project never adds early opens back", () => {
+	const layout = createLayoutStore();
+	layout.getState().openFile("b.ts");
+	layout.getState().load(savedTabs);
+	expect(layout.getState().layout.tabs.map((tab) => tab.id)).toEqual([
+		"t1",
+		"file:a.ts",
+	]);
+});
+
+test("a file renamed before the saved layout arrives keeps its tab under the new name", () => {
+	const layout = store();
+	layout.getState().openFile("old.ts");
+	layout.getState().retargetTabs("old.ts", "new.ts");
+	layout.getState().load(savedTabs);
+	const ids = layout.getState().layout.tabs.map((tab) => tab.id);
+	expect(ids).toEqual(["t1", "file:a.ts", "file:new.ts"]);
+	expect(layout.getState().activeTabId).toBe("file:new.ts");
+});
+
+test("files in a folder moved before the saved layout arrives keep their tabs", () => {
+	const layout = store();
+	layout.getState().openFile("src/a.ts");
+	layout.getState().openFile("srcx/c.ts");
+	layout.getState().retargetTabs("src", "lib");
+	layout.getState().load({ tabs: [] });
+	expect(layout.getState().layout.tabs.map((tab) => tab.id)).toEqual([
+		"file:lib/a.ts",
+		"file:srcx/c.ts",
+	]);
+});

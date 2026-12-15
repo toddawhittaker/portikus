@@ -20,7 +20,8 @@ test("a tab opened before the saved layout arrives survives it", async ({
 	const project = await createProject(student.workspaceId, { name: "Early" });
 	await seedFile(student.workspaceId, project.slug, "saved.txt", "saved\n");
 	await seedFile(student.workspaceId, project.slug, "early.txt", "early\n");
-	await query("update projects set layout = $2 where id = $1", [
+	// A saved version above 0, so a save sent before the read would be refused.
+	await query("update projects set layout = $2, layout_version = 5 where id = $1", [
 		project.id,
 		JSON.stringify({
 			tabs: [{ id: "file:saved.txt", root: { type: "file", path: "saved.txt" } }],
@@ -34,10 +35,14 @@ test("a tab opened before the saved layout arrives survives it", async ({
 		release = resolve;
 	});
 	let reads = 0;
+	let savesBeforeRelease = 0;
+	let released = false;
 	await page.route("**/layout", async (route) => {
 		if (route.request().method() === "GET") {
 			reads += 1;
 			await held;
+		} else if (!released) {
+			savesBeforeRelease += 1;
 		}
 		await route.fallback();
 	});
@@ -47,6 +52,11 @@ test("a tab opened before the saved layout arrives survives it", async ({
 	const strip = page.getByRole("tablist", { name: /Open tabs/ });
 	await expect(strip.getByTestId("tab-file:early.txt")).toBeVisible();
 	expect(reads).toBeGreaterThan(0);
+	// Wait out the save delay (one second), so a save that did not wait for the
+	// read would be sent now.
+	await page.waitForTimeout(2_000);
+	expect(savesBeforeRelease).toBe(0);
+	released = true;
 	release();
 
 	await expect(strip.getByTestId("tab-file:saved.txt")).toBeVisible({

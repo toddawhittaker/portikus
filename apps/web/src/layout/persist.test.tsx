@@ -419,3 +419,86 @@ test("a change made during a save that is sent as the project is left names the 
 	);
 	expect(ids).toEqual(["first", "second"]);
 });
+
+/** SPEC.md §9.3: a tab opened before the saved layout is read is saved after it. */
+function heldRead(response: Response) {
+	let release = () => {};
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const fetchMock = vi.fn(async (_input: string, init?: RequestInit) => {
+		if (init?.method === "PUT") {
+			return new Response(null, { status: 204, headers: { etag: '"8"' } });
+		}
+		await held;
+		return response.clone();
+	});
+	vi.stubGlobal("fetch", fetchMock);
+	return { fetchMock, release };
+}
+
+test("an early tab is saved once, after the saved layout is read, over its version", async () => {
+	vi.useFakeTimers({ shouldAdvanceTime: true });
+	const saved = {
+		tabs: [{ id: "file:a.ts", root: { type: "file", path: "a.ts" } }],
+	};
+	const { fetchMock, release } = heldRead(
+		new Response(JSON.stringify(saved), { status: 200, headers: { etag: '"7"' } }),
+	);
+	const store = createLayoutStore("p1");
+	render(<Harness store={store} />);
+
+	act(() => {
+		store.getState().openPreview(3000);
+	});
+	// The save delay passes while the first read is still out.
+	await act(async () => {
+		vi.advanceTimersByTime(2_500);
+	});
+	expect(fetchMock.mock.calls.filter(isPut)).toHaveLength(0);
+
+	await act(async () => {
+		release();
+	});
+	await waitFor(() => expect(screen.getByTestId("loaded").textContent).toBe("yes"));
+	await act(async () => {
+		vi.advanceTimersByTime(1_100);
+	});
+	const puts = fetchMock.mock.calls.filter(isPut);
+	expect(puts).toHaveLength(1);
+	expect(ifMatch(puts[0])).toBe('"7"');
+	expect(
+		JSON.parse(String(puts[0]?.[1]?.body)).tabs.map((tab: { id: string }) => tab.id),
+	).toEqual(["file:a.ts", "preview:3000"]);
+	expect(store.getState().version).toBe(8);
+});
+
+test("an early tab with no saved layout is saved over version 0 after the empty read", async () => {
+	vi.useFakeTimers({ shouldAdvanceTime: true });
+	const { fetchMock, release } = heldRead(
+		new Response(null, { status: 204, headers: { etag: '"0"' } }),
+	);
+	const store = createLayoutStore("p1");
+	render(<Harness store={store} />);
+
+	act(() => {
+		store.getState().openPreview(3000);
+	});
+	await act(async () => {
+		vi.advanceTimersByTime(2_500);
+	});
+	expect(fetchMock.mock.calls.filter(isPut)).toHaveLength(0);
+
+	await act(async () => {
+		release();
+	});
+	await waitFor(() => expect(screen.getByTestId("loaded").textContent).toBe("yes"));
+	await act(async () => {
+		vi.advanceTimersByTime(1_100);
+	});
+	const puts = fetchMock.mock.calls.filter(isPut);
+	expect(puts).toHaveLength(1);
+	expect(ifMatch(puts[0])).toBe('"0"');
+	expect(store.getState().layout.tabs.map((tab) => tab.id)).toEqual(["preview:3000"]);
+	expect(store.getState().version).toBe(8);
+});

@@ -22,6 +22,7 @@ import {
 	earlyFile,
 	earlyPreview,
 	earlyTerminal,
+	retargetEarly,
 } from "./earlyOpens.js";
 import { forgetFiles, moveKeys } from "./fileState.js";
 import type { LocalLayout } from "./local.js";
@@ -232,7 +233,8 @@ export function createLayoutStore(projectId: string | null = null) {
 		const carried = new Map<string, unknown>();
 		// Tabs opened before the saved layout arrives; its load adds them back
 		// (SPEC.md §9.3). Null once the saved layout, or its absence, is known.
-		let earlyOpens: EarlyOpen[] | null = [];
+		// A store with no project never reads one, so it keeps nothing.
+		let earlyOpens: EarlyOpen[] | null = projectId === null ? null : [];
 
 		/** Forget the unsaved text and the zoom kept for files that were closed. */
 		function dropCarried(paths: string[]) {
@@ -372,7 +374,9 @@ export function createLayoutStore(projectId: string | null = null) {
 			heldRemote: null,
 			remoteFocusLost: 0,
 
-			loadRemote: (saved, version) =>
+			loadRemote: (saved, version) => {
+				// The saved layout is here, so nothing opened since is early.
+				earlyOpens = null;
 				set((state) => {
 					if (state.version !== null && version <= state.version) return state;
 					if (state.dragging) {
@@ -403,7 +407,8 @@ export function createLayoutStore(projectId: string | null = null) {
 						heldRemote: null,
 						dirty: false,
 					};
-				}),
+				});
+			},
 
 			setDragging: (dragging) => {
 				const held = get().heldRemote;
@@ -638,6 +643,7 @@ export function createLayoutStore(projectId: string | null = null) {
 			setFocused: (paneId) => set({ focusedPaneId: paneId }),
 
 			retargetTabs: (from, to) => {
+				if (earlyOpens !== null) earlyOpens = retargetEarly(earlyOpens, from, to);
 				const replaced = moveBuffers(from, to);
 				if (projectId !== null) movePaneZooms(projectId, from, to);
 				set((state) => {
