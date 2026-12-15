@@ -1,7 +1,11 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { readLocalLayout, writeLocalLayout } from "../layout/local.js";
+import {
+	claimLocalLayouts,
+	readLocalLayout,
+	writeLocalLayout,
+} from "../layout/local.js";
 
 vi.mock("@tanstack/react-router", () => ({
 	Link: ({ to, children, ...rest }: { to: string; children: ReactNode }) => (
@@ -26,7 +30,9 @@ test.each([
 	["SignOutFooter", <SignOutFooter key="a" />],
 	["NotAuthorized", <NotAuthorized key="b" />],
 ])("%s: Sign out clears the browser-local layout, then submits", (_name, page) => {
+	claimLocalLayouts("user-a");
 	writeLocalLayout("project-a", { activeTabId: "tab-1", viewStates: {} });
+	expect(readLocalLayout("project-a")?.activeTabId).toBe("tab-1");
 	render(page);
 	const form = document.querySelector('form[action="/auth/logout"]') as HTMLFormElement;
 	const submitted = vi.fn((event: Event) => event.preventDefault());

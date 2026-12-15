@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { readLocalLayout, writeLocalLayout } from "./layout/local";
+import { claimLocalLayouts, readLocalLayout, writeLocalLayout } from "./layout/local";
 import { signOut } from "./signOut";
 
 afterEach(() => {
@@ -13,7 +13,9 @@ function formThatSubmits() {
 }
 
 test("sign-out clears the layout, then submits, and a later pagehide write adds nothing", () => {
+	claimLocalLayouts("user-a");
 	writeLocalLayout("project-a", { activeTabId: "tab-1", viewStates: {} });
+	expect(readLocalLayout("project-a")?.activeTabId).toBe("tab-1");
 	const form = formThatSubmits();
 
 	signOut(form);

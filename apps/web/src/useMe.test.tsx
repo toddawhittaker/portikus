@@ -4,6 +4,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useEditorSettings } from "./editor/settingsQueries.js";
+import { readLocalLayout, writeLocalLayout } from "./layout/local.js";
 import { readPaneZoom, resetPaneZooms } from "./layout/paneZoomKeeper.js";
 import { json, stubFetch, USER } from "./test-utils.js";
 import { useMe } from "./useMe.js";
@@ -37,4 +38,20 @@ test("a different signed-in user's pane zooms are loaded again, though their set
 	await client.invalidateQueries({ queryKey: ["me"], exact: true });
 
 	await waitFor(() => expect(readPaneZoom("p1:t:t1")).toBe(90));
+});
+
+test("learning who is signed in lets this tab save layouts again, as after a failed sign-out", async () => {
+	stubFetch(() => json(200, USER));
+	localStorage.clear();
+	const client = new QueryClient();
+	const wrapper = ({ children }: { children: ReactNode }) => (
+		<QueryClientProvider client={client}>{children}</QueryClientProvider>
+	);
+	const { result } = renderHook(() => useMe(), { wrapper });
+	await waitFor(() => expect(result.current.status).toBe("authenticated"));
+
+	expect(localStorage.getItem("portikus.layoutOwner")).toBe(USER.id);
+	writeLocalLayout("project-a", { activeTabId: "tab-1", viewStates: {} });
+	expect(readLocalLayout("project-a")?.activeTabId).toBe("tab-1");
+	localStorage.clear();
 });

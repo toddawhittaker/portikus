@@ -1,7 +1,11 @@
 import type { Workspace } from "@portikus/contracts";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { readLocalLayout, writeLocalLayout } from "../layout/local.js";
+import {
+	claimLocalLayouts,
+	readLocalLayout,
+	writeLocalLayout,
+} from "../layout/local.js";
 import {
 	json,
 	project,
@@ -85,7 +89,9 @@ test("signing out posts a form to the API", () => {
 });
 
 test("signing out clears the browser-local layout and stops later writes", async () => {
+	claimLocalLayouts("user-a");
 	writeLocalLayout("project-a", { activeTabId: "tab-1", viewStates: {} });
+	expect(readLocalLayout("project-a")?.activeTabId).toBe("tab-1");
 	renderHeader();
 	openAccountMenu();
 	const form = document.querySelector("form") as HTMLFormElement;

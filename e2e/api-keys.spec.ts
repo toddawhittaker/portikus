@@ -97,6 +97,10 @@ test("creating a key shows its secret once, with a Claude Code command", async (
 		"This is the only time Portikus shows it.",
 	);
 	await expectCommandWithoutSecret(dialog, new URL(page.url()).origin, secret);
+	// The steps give the order: the command first, then the secret at the idle prompt.
+	await expect(dialog.getByTestId("api-key-claude-steps")).toHaveText(
+		/^Copy the command and run it .* waiting for the key\. Press Copy secret above, paste the key and press Enter\./,
+	);
 	// Only a hash is stored.
 	expect(await storedHash(name)).not.toContain(secret);
 

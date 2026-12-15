@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { stubFetch } from "../test-utils.js";
+import { claimLocalLayouts } from "./local";
 import { useLayoutPersistence } from "./persist";
 import { createLayoutStore, type LayoutStore } from "./store";
 
@@ -244,6 +245,7 @@ test("the selected tab and the editor view states are kept in this browser", asy
 	vi.useFakeTimers();
 	stubLayoutApi(noContent);
 	localStorage.clear();
+	claimLocalLayouts("user-a");
 	const store = createLayoutStore();
 	render(<Harness store={store} />);
 	await act(async () => {
