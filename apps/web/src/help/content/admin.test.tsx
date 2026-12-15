@@ -100,6 +100,7 @@ test("the removal topic says what Remove does for single sign-on and LDAP accoun
 	expect(text).toContain("sign-in ID can never come back, even from a new directory");
 	expect(text).toContain("signs everyone out at once except you");
 	expect(text).toContain("asks for your second-factor code every time");
+	expect(text).toContain("single sign-on accounts are not asked by Portikus");
 	expect(text).toContain("Accounts, workspaces and API keys are kept");
 	expect(text).toContain("may sign people straight back in");
 });
@@ -224,6 +225,9 @@ test("the AI topic explains coding agent keys", () => {
 test("the Root shell topic says every shell asks for the second factor", () => {
 	expect(topicText("admin-shell")).toContain(
 		"Every shell you open asks for your second factor first, even if you confirmed one a moment ago.",
+	);
+	expect(topicText("admin-shell")).toContain(
+		"if you sign in through single sign-on, Portikus does not ask",
 	);
 });
 

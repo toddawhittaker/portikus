@@ -325,10 +325,20 @@ password or second factor is reset, or if you stop being an instructor.
 
 The address is your site's name followed by `/mcp`.
 
-Claude Code, in a terminal:
+Claude Code: run this in a terminal to add Portikus as an MCP server. It
+asks for the key without showing it: paste the key you copied with **Copy
+secret**, then press Enter. The command does not hold the key, so it stays
+out of your shell history. This form is for bash and zsh:
 
 ```
-claude mcp add --transport http portikus https://<site>/mcp --header "Authorization: Bearer <key>"
+read -rs PORTIKUS_KEY && claude mcp add --transport http portikus https://<site>/mcp --header "Authorization: Bearer $PORTIKUS_KEY"; unset PORTIKUS_KEY
+```
+
+On Windows, in PowerShell, this form also asks without showing the key and
+clears it afterwards:
+
+```
+$k = Read-Host -AsSecureString "Portikus key"; $PORTIKUS_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($k)); claude mcp add --transport http portikus https://<site>/mcp --header "Authorization: Bearer $PORTIKUS_KEY"; Remove-Variable k, PORTIKUS_KEY
 ```
 
 Codex, in `~/.codex/config.toml`:

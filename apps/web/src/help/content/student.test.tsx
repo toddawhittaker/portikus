@@ -219,6 +219,25 @@ test("the live-help terms in Help name Codex credentials beside Git, Claude and 
 	);
 });
 
+test("the sharing topic says a share goes to one course and only its instructors see it", () => {
+	const text = topicText("student-sharing").replace(/\s+/g, " ");
+	expect(text).toContain("A share goes to one course, the one you choose");
+	expect(text).toContain("only the instructors of that course");
+});
+
+test("the live-help topic says a helper can open a preview of anything running in the workspace", () => {
+	const text = topicText("student-live-help").replace(/\s+/g, " ");
+	expect(text).toContain("can open a preview of anything running in your workspace");
+	expect(text).not.toContain("terminals and previews of that project");
+});
+
+test("the agent-usage topic says each instructor sees total use over 7, 30 or 90 days", () => {
+	const text = topicText("student-agent-usage").replace(/\s+/g, " ");
+	expect(text).toContain("Every instructor of your courses");
+	expect(text).toContain("over the last 7, 30 or 90 days");
+	expect(text).toContain("including work outside that instructor's course");
+});
+
 test("the keyboard topic lists the completion and hover keys", () => {
 	const text = topicText("student-keyboard");
 	expect(text).toContain("Ctrl+Space");
