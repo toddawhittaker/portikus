@@ -32,6 +32,7 @@ export {
 	hashDexPassword,
 	loadDexApi,
 } from "./dex-api.js";
+export { DexPasswordGone } from "./dex-password-gone.js";
 export {
 	DEX_ACCOUNT_ISSUER,
 	dexConnectorId,

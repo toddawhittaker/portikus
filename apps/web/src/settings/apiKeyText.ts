@@ -70,7 +70,11 @@ export function canRenew(key: Pick<ApiKey, "state">): boolean {
 	return key.state !== "revoked";
 }
 
-/** A ready-to-paste command that adds this site's MCP server to Claude Code. */
-export function claudeCommand(origin: string, secret: string): string {
-	return `claude mcp add --transport http portikus ${origin}/mcp --header "Authorization: Bearer ${secret}"`;
+/**
+ * A ready-to-paste command that adds this site's MCP server to Claude Code.
+ * It reads the key at a hidden prompt, so the key never enters shell history
+ * (SPEC.md section 24.13); "Copy secret" is the only place the key is copied.
+ */
+export function claudeCommand(origin: string): string {
+	return `read -rs PORTIKUS_KEY && claude mcp add --transport http portikus ${origin}/mcp --header "Authorization: Bearer $PORTIKUS_KEY"; unset PORTIKUS_KEY`;
 }

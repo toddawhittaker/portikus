@@ -21,10 +21,12 @@ export const REMOVE_TOPIC: Topic = {
 			<p>
 				<strong>End every session…</strong>, in the <strong>Users</strong> toolbar,
 				signs everyone out at once except you and closes every preview. Open terminals
-				close within seconds. It asks for your second-factor code every time. Accounts,
-				workspaces and API keys are kept; revoke keys on the <strong>API keys</strong>{" "}
-				tab. A single sign-on provider may sign people straight back in, so pair it with
-				staff only (under <strong>Settings</strong>) or disable the accounts.
+				close within seconds. If you sign in with a Portikus password, it asks for your
+				second-factor code every time; single sign-on accounts are not asked by
+				Portikus. Accounts, workspaces and API keys are kept; revoke keys on the{" "}
+				<strong>API keys</strong> tab. A single sign-on provider may sign people
+				straight back in, so pair it with staff only (under <strong>Settings</strong>)
+				or disable the accounts.
 			</p>
 		</>
 	),

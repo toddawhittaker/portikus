@@ -1,6 +1,16 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import {
+	link,
+	mkdir,
+	mkdtemp,
+	readFile,
+	rm,
+	symlink,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MAX_EDITOR_FILE_BYTES } from "@portikus/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
 	PORTIKUS_IGNORE_LINES,
@@ -66,6 +76,32 @@ describe("handoff notes", () => {
 	});
 });
 
+describe("a rewrite never goes through a linked parent folder", () => {
+	test.each([".portikus", ".portikus/handoffs"])(
+		"%s swapped for a link to another project folder is refused",
+		async (linked) => {
+			const path = await writeHandoffNote(project, "first", NOW);
+			// A real copy of the note's folders elsewhere in the project, so the
+			// write would land inside the project if the link were followed.
+			await mkdir(join(project, "elsewhere", "handoffs"), { recursive: true });
+			const copy = join(project, "elsewhere", path.split("/").slice(1).join("/"));
+			await writeFile(copy, "copy");
+			if (linked === ".portikus") {
+				await rm(join(project, ".portikus"), { recursive: true });
+				await symlink(join(project, "elsewhere"), join(project, ".portikus"));
+			} else {
+				await rm(join(project, ".portikus", "handoffs"), { recursive: true });
+				await symlink(
+					join(project, "elsewhere", "handoffs"),
+					join(project, ".portikus", "handoffs"),
+				);
+			}
+			await expect(rewriteHandoffNote(project, path, "changed")).rejects.toThrow();
+			await expect(readFile(copy, "utf8")).resolves.toBe("copy");
+		},
+	);
+});
+
 describe("a handoff note path is checked before it is read or written", () => {
 	test.each([
 		"../../.codex/auth.json",
@@ -101,5 +137,41 @@ describe("a handoff note path is checked before it is read or written", () => {
 		} finally {
 			await rm(outside, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("a handoff note is read and rewritten as safely as a project file", () => {
+	const NOTE = ".portikus/handoffs/2026-11-14T10-20-30Z.md";
+
+	test("a named pipe at the note's path is refused without blocking", async () => {
+		await mkdir(join(project, ".portikus", "handoffs"), { recursive: true });
+		execFileSync("mkfifo", [join(project, NOTE)]);
+		await expect(readHandoffNote(project, NOTE)).rejects.toThrow();
+		await expect(rewriteHandoffNote(project, NOTE, "x")).rejects.toThrow();
+	});
+
+	test("a note over the size limit is refused, never read whole", async () => {
+		await mkdir(join(project, ".portikus", "handoffs"), { recursive: true });
+		await writeFile(join(project, NOTE), Buffer.alloc(MAX_EDITOR_FILE_BYTES + 1, "a"));
+		await expect(readHandoffNote(project, NOTE)).rejects.toThrow();
+	});
+
+	test("a hard-linked note is not read, and a rewrite leaves the other name unchanged", async () => {
+		await mkdir(join(project, ".portikus", "handoffs"), { recursive: true });
+		const other = join(project, "essay.md");
+		await writeFile(other, "the student's essay");
+		await link(other, join(project, NOTE));
+		await expect(readHandoffNote(project, NOTE)).rejects.toThrow();
+		await rewriteHandoffNote(project, NOTE, "short").catch(() => {});
+		await expect(readFile(other, "utf8")).resolves.toBe("the student's essay");
+	});
+
+	test("a rewrite replaces the file by rename, so no other name sees the new text", async () => {
+		const path = await writeHandoffNote(project, "first", NOW);
+		const alias = join(project, "alias.md");
+		await link(join(project, path), alias);
+		await rewriteHandoffNote(project, path, "second");
+		await expect(readFile(alias, "utf8")).resolves.toBe("first");
+		await expect(readHandoffNote(project, path)).resolves.toBe("second");
 	});
 });

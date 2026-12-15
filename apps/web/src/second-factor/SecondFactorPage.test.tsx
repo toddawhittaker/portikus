@@ -1,6 +1,11 @@
 /** Two-step sign-in pages (SPEC.md section 24.13). */
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import {
+	claimLocalLayouts,
+	readLocalLayout,
+	writeLocalLayout,
+} from "../layout/local.js";
 import { json, renderApp, stubFetch, USER } from "../test-utils.js";
 import { gatePath } from "../useMe.js";
 
@@ -158,6 +163,27 @@ test("an account without a factor is sent to set one up, with the QR code and ke
 	const field = screen.getByLabelText("Code from your app");
 	expect(field.getAttribute("autocomplete")).toBe("one-time-code");
 	expect(field.getAttribute("inputmode")).toBe("numeric");
+});
+
+test("Sign out on the code page clears the browser-local layout", async () => {
+	stubFetch((url) => {
+		if (url === "/auth/me") return json(200, { ...LOCAL, secondFactor: "verify" });
+		return json(403, GATED);
+	});
+	// The earlier tests in this file loaded the app as USER, which fixed this tab's user.
+	claimLocalLayouts(USER.id);
+	writeLocalLayout("project-a", { activeTabId: "tab-1", viewStates: {} });
+	expect(readLocalLayout("project-a")?.activeTabId).toBe("tab-1");
+	renderApp("/");
+	await screen.findByLabelText("Code from your app");
+	const form = document.querySelector('form[action="/auth/logout"]') as HTMLFormElement;
+	const submitted = vi.fn((event: Event) => event.preventDefault());
+	form.addEventListener("submit", submitted);
+
+	fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+
+	await waitFor(() => expect(submitted).toHaveBeenCalled());
+	expect(readLocalLayout("project-a")).toBeNull();
 });
 
 test("a short code is refused on the field before anything is sent", async () => {

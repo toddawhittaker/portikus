@@ -2,6 +2,7 @@ import { type Database, migrateToLatest, recordAudit } from "@portikus/db";
 import type { Kysely } from "kysely";
 import { revokeApiKeys } from "./api-keys.js";
 import { type DexApi, generateDexPassword, hashDexPassword } from "./dex-api.js";
+import { DexPasswordGone } from "./dex-password-gone.js";
 import { DEX_ACCOUNT_ISSUER, dexLocalSubject } from "./dex-subject.js";
 import { precreateDexAccount } from "./links.js";
 import { resetSecondFactor } from "./second-factor.js";
@@ -129,7 +130,8 @@ export async function resetLocalAdmin(
 		});
 		// Last, so a refusal rolls the account back with it.
 		if (existing) {
-			await dex.updatePassword(existing.email, hash);
+			const updated = await dex.updatePassword(existing.email, hash);
+			if (updated === "not_found") throw new DexPasswordGone();
 		} else {
 			const created = await dex.createPassword({
 				email,
@@ -208,7 +210,7 @@ export async function runResetAdmin(
 		io.stderr(`Local administrator ${result.email} ${result.outcome}.\n`);
 		return 0;
 	} catch (err) {
-		if (err instanceof LocalAdminEmailTaken) {
+		if (err instanceof LocalAdminEmailTaken || err instanceof DexPasswordGone) {
 			io.stderr(`${err.message}\n`);
 			return 1;
 		}

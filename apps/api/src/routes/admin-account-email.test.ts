@@ -295,6 +295,93 @@ dbDescribe("Send reset link", () => {
 		expect(sent[1]?.metadata).toEqual({ tokenId: rows[1]?.id });
 	});
 
+	/** Hold the API's `nth` Dex listing, after Dex has answered, until `release`. */
+	function holdListing(nth: number) {
+		const list = stub.dex.listPasswords.bind(stub.dex);
+		let reached = () => {};
+		const atPause = new Promise<void>((resolve) => {
+			reached = resolve;
+		});
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let calls = 0;
+		stub.dex.listPasswords = async () => {
+			const listed = await list();
+			if (++calls === nth) {
+				reached();
+				await held;
+			}
+			return listed;
+		};
+		return { atPause, release };
+	}
+
+	async function liveResetLinks(userId: string) {
+		return (await tokenRows(userId)).filter(
+			(r) => r.purpose === "reset" && r.revoked_at === null,
+		);
+	}
+
+	test("an email change during the send leaves no reset link at the old address", async () => {
+		await switchOn();
+		const jar = await adminJar();
+		const { user } = await addDana(jar);
+		// The send's first look at the address, before any lock.
+		const hold = holdListing(1);
+		const sending = send(jar, "POST", `/admin/dex-users/${user.id}/send-reset-link`);
+		await hold.atPause;
+		const moved = await send(jar, "PATCH", `/admin/dex-users/${user.id}`, {
+			email: "dana.new@example.edu",
+		});
+		expect(moved.statusCode).toBe(200);
+		hold.release();
+		expect((await sending).statusCode).toBe(204);
+		const resets = (await mail()).filter(
+			(m) => m.subject === "Reset your Portikus password",
+		);
+		expect(resets.map((m) => m.to)).toEqual([["dana.new@example.edu"]]);
+		const toOld = (await mail()).filter((m) => m.to.includes("dana@example.edu"));
+		expect(toOld.map((m) => m.subject)).toEqual([
+			"Your Portikus email address was changed",
+		]);
+	});
+
+	test("an email change waiting on the send's lock ends the link the send issued", async () => {
+		await switchOn();
+		const jar = await adminJar();
+		const { user } = await addDana(jar);
+		// The second listing is the one under the account's lock.
+		const hold = holdListing(2);
+		const sending = send(jar, "POST", `/admin/dex-users/${user.id}/send-reset-link`);
+		await hold.atPause;
+		const moving = send(jar, "PATCH", `/admin/dex-users/${user.id}`, {
+			email: "dana.new@example.edu",
+		});
+		hold.release();
+		expect((await sending).statusCode).toBe(204);
+		expect((await moving).statusCode).toBe(200);
+		// The mail went to the old address before the move, and its link no longer works.
+		expect(await liveResetLinks(user.id)).toEqual([]);
+	});
+
+	test("an account deleted during the send answers 404 and sends nothing", async () => {
+		await switchOn();
+		const jar = await adminJar();
+		const { user } = await addDana(jar);
+		// The first listing is the send's look before any lock.
+		const hold = holdListing(1);
+		const sending = send(jar, "POST", `/admin/dex-users/${user.id}/send-reset-link`);
+		await hold.atPause;
+		await world.db.deleteFrom("users").where("id", "=", user.id).execute();
+		hold.release();
+		const res = await sending;
+		expect(res.statusCode).toBe(404);
+		expect(res.json().code).toBe("NOT_FOUND");
+		expect(await mail()).toEqual([]);
+	});
+
 	test("is refused with account email off", async () => {
 		const jar = await adminJar();
 		const { user } = await addDana(jar);
@@ -524,6 +611,25 @@ dbDescribe("Editing a Dex user", () => {
 		expect(res.statusCode).toBe(200);
 		expect([...stub.passwords.keys()]).toEqual(["dana.new@example.edu"]);
 		expect(res.json().password).toMatch(/^[A-Za-z0-9]{20}$/);
+	});
+
+	test("a retry whose Dex password vanishes before the update shows no password", async () => {
+		const jar = await adminJar();
+		const { user } = await addDana(jar);
+		const stored = stub.passwords.get("dana@example.edu");
+		if (!stored) throw new Error("no password");
+		stub.passwords.set("dana.new@example.edu", {
+			...stored,
+			email: "dana.new@example.edu",
+		});
+		// Listed, then gone by the time the update arrives.
+		stub.dex.updatePassword = async () => "not_found";
+		const res = await send(jar, "PATCH", `/admin/dex-users/${user.id}`, {
+			email: "dana.new@example.edu",
+		});
+		expect(res.statusCode).toBe(400);
+		expect(JSON.stringify(res.json())).not.toMatch(/"password":"[A-Za-z0-9]{20}"/);
+		expect(await audit("dex_user.updated")).toEqual([]);
 	});
 
 	test("a retry where Dex holds only the new address still tells the old one", async () => {

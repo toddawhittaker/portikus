@@ -10,6 +10,13 @@ import { loadOpenSession } from "../sessions/rotate.js";
 /** How often an attached socket re-checks that its session still exists (SPEC.md §5.3). */
 const SESSION_CHECK_INTERVAL_MS = 1000;
 
+/**
+ * How long a relay with `stillAllowed` stays open without one successful
+ * check, so a failing or stalled database cannot outlast the 2 second close
+ * SPEC.md §5.3 requires for a helper. Owners stay open (ADR 0088).
+ */
+const ACCESS_DEADLINE_MS = 2 * SESSION_CHECK_INTERVAL_MS;
+
 /** Pause the agent socket once this much output is waiting on the browser socket. */
 const HIGH_WATER_BYTES = 1024 * 1024;
 
@@ -125,7 +132,10 @@ export interface RelayOptions {
 	browserClosedReason: (browserReason: string) => string;
 	/** Also re-check the session on browser input, at most once per interval (SPEC.md §5.3). */
 	checkSessionOnInput: boolean;
-	/** Checked after the session on each re-check; a close it returns ends the pipe. */
+	/**
+	 * Checked after the session on each re-check; a close it returns ends the
+	 * pipe, and so does no check succeeding for ACCESS_DEADLINE_MS.
+	 */
 	stillAllowed?: () => Promise<CloseWords | null>;
 	/** The text to send the agent for a browser frame, or null to drop it. */
 	browserFrame: (data: RawData, isBinary: boolean, relay: Relay) => string | null;
@@ -176,7 +186,14 @@ export function startRelay(options: RelayOptions): Relay & { done: Promise<void>
 	let queuedBytes = 0;
 	let closed = false;
 	let refused = false;
-	let lastSessionCheck = Date.now();
+	let lastSessionCheck = performance.now();
+	// When the last check that succeeded finished.
+	let lastGoodCheck = lastSessionCheck;
+	// When each check still running began. A helper's check that never settles
+	// is not joined by another. An owner's is joined by one more once it is
+	// older than the deadline, so a hung query cannot hide a revocation and a
+	// slow database sees at most two checks per terminal.
+	const checksInFlight: number[] = [];
 	// Set once the API ends the browser socket. ws keeps delivering frames
 	// for up to 30 seconds while it waits for the peer's close, so nothing
 	// after this point may reach the agent (SPEC.md §24.1).
@@ -213,14 +230,40 @@ export function startRelay(options: RelayOptions): Relay & { done: Promise<void>
 	};
 
 	async function checkSession(): Promise<void> {
-		lastSessionCheck = Date.now();
-		const user = sessionToken ? await loadOpenSession(db, sessionToken) : null;
-		if (!user || sessionGate(user)) {
-			if (!inputStopped) endBrowser(CloseCode.SESSION_ENDED, "session revoked");
-			return;
+		const started = performance.now();
+		if (checksInFlight.length > 0) {
+			const oldOwnerCheck =
+				options.stillAllowed === undefined &&
+				checksInFlight.length === 1 &&
+				started - (checksInFlight[0] ?? started) >= ACCESS_DEADLINE_MS;
+			if (!oldOwnerCheck) return;
 		}
-		const refusal = options.stillAllowed ? await options.stillAllowed() : null;
+		checksInFlight.push(started);
+		lastSessionCheck = started;
+		let refusal: CloseWords | null;
+		try {
+			const user = sessionToken ? await loadOpenSession(db, sessionToken) : null;
+			if (!user || sessionGate(user)) {
+				refusal = { code: CloseCode.SESSION_ENDED, reason: "session revoked" };
+			} else {
+				refusal = options.stillAllowed ? await options.stillAllowed() : null;
+			}
+		} catch {
+			return;
+		} finally {
+			checksInFlight.splice(checksInFlight.indexOf(started), 1);
+		}
+		lastGoodCheck = performance.now();
+		// A late answer after the relay ended changes nothing.
 		if (refusal && !inputStopped) endBrowser(refusal.code, refusal.reason);
+	}
+
+	/** True, after ending the relay, once a helper's access has gone unconfirmed too long. */
+	function deadlinePassed(): boolean {
+		if (!options.stillAllowed) return false;
+		if (performance.now() - lastGoodCheck < ACCESS_DEADLINE_MS) return false;
+		if (!inputStopped) endBrowser(CloseCode.SERVER_ERROR, "access cannot be checked");
+		return true;
 	}
 
 	// Frames that arrive while the agent socket is still connecting are held.
@@ -241,7 +284,7 @@ export function startRelay(options: RelayOptions): Relay & { done: Promise<void>
 	}
 
 	const sessionTimer = setInterval(() => {
-		void checkSession().catch(() => {});
+		if (!deadlinePassed()) void checkSession();
 	}, SESSION_CHECK_INTERVAL_MS);
 
 	const done = new Promise<void>((resolve) => {
@@ -256,14 +299,14 @@ export function startRelay(options: RelayOptions): Relay & { done: Promise<void>
 		}
 
 		socket.on("message", (data: RawData, isBinary: boolean) => {
-			if (inputStopped) return;
+			if (inputStopped || deadlinePassed()) return;
 			// Revocation must take effect at once, but one check a second is
 			// enough for a stream of keystrokes (SPEC.md §5.3).
 			if (
 				options.checkSessionOnInput &&
-				Date.now() - lastSessionCheck >= SESSION_CHECK_INTERVAL_MS
+				performance.now() - lastSessionCheck >= SESSION_CHECK_INTERVAL_MS
 			) {
-				void checkSession().catch(() => {});
+				void checkSession();
 			}
 			const text = options.browserFrame(data, isBinary, relay);
 			if (text !== null) sendToAgent(text);

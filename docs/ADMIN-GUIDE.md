@@ -176,8 +176,9 @@ different people (see "Sign-in", below).
 
 **End every session…**, in the **Users** toolbar, signs everyone out at
 once, you excepted, and closes every preview. Open terminals and workspace
-connections close within seconds. It asks for your second-factor code every
-time. Accounts, workspaces and API keys are kept; revoke keys on the **API
+connections close within seconds. If you sign in with a Portikus password,
+it asks for your second-factor code every time; single sign-on accounts are
+not asked by Portikus (see "Your own second factor", below). Accounts, workspaces and API keys are kept; revoke keys on the **API
 keys** tab. A single sign-on provider may sign people straight back in, so
 pair it with **Open Portikus to staff only** (see "Site settings") or
 disable the accounts. The steps for a whole incident are in OPERATIONS.md,
@@ -1338,6 +1339,11 @@ existing methods first, unless you confirmed one in the last 30 minutes. You
 cannot remove your last method. This applies to accounts with a Portikus
 password. Single sign-on accounts rely on their provider.
 
+The same holds wherever this guide says an action asks for your second-factor
+code: Portikus asks only accounts with a Portikus password. Single sign-on
+administrators are never asked, so make sure your provider requires
+multi-factor sign-in for them (see "Root shell", below, and OPERATIONS.md).
+
 ## LMS platforms and courses
 
 The second group on **Sign-in**, **Learning management systems**, registers the
@@ -1409,8 +1415,11 @@ or you open **Removed students** under the course in **Courses** and choose
 **Lift removal** there; the person returns at their next launch or roster
 sync. Lifting is written to the audit log. A removal follows the person
 when they link their course account to an SSO account. After an unlink the
-removal is kept on both accounts, so the person is listed twice and each
-entry needs its own lift.
+removal is kept on both accounts, but the two rows one removal wrote show as
+one entry, and one **Lift removal** clears both; the audit event records
+the second account as `alsoLifted`. Removals made separately, for example
+once on each account before they were linked, stay separate entries and
+each needs its own lift.
 
 ### Roster alerts
 
@@ -1567,8 +1576,11 @@ tab is there only when the server's operator has left root shells on.
 
 ![The Root shell tab: a warning that the shell is root on the server, and one open shell with two commands run](images/admin-shell.png)
 
-- Every shell you open asks for your second factor first, even if you
-  confirmed it a moment ago.
+- If you sign in with a Portikus password, every shell you open asks for
+  your second factor first, even if you confirmed it a moment ago.
+  Administrators who sign in through single sign-on are not asked: Portikus
+  has no factor for them, so a root shell is only as safe as your identity
+  provider's sign-in and multi-factor policy.
 - Open several shells and split or drag panes as in a workspace.
 - Nothing you type or see is recorded. Opening and closing each shell
   is audited, and the server's journal records it too.
@@ -1925,9 +1937,11 @@ either. Each key may make 300 requests a minute.
 2. If you sign in with a Portikus password, enter a code from your
    authenticator app in **Two-step sign-in code**, or use a passkey.
    Single sign-on (SSO) and course accounts need no extra step.
-3. Choose **Copy secret** now. It starts with `portikus_` and is shown
-   only once. Portikus keeps only a fingerprint of it. **I have saved it,
-   continue** closes the screen.
+3. The secret starts with `portikus_` and is shown only once. Portikus
+   keeps only a fingerprint of it. Keep the screen open and connect your
+   client first (see "Connect Claude Code and Codex" below): run the
+   copied command, then choose **Copy secret** when the terminal waits for
+   the key. **I have saved it, continue** closes the screen.
 
 How long a key lasts depends on how you sign in. SSO and course accounts
 get 30-day keys. Accounts with a Portikus password choose 7, 30 or 90
@@ -1962,10 +1976,21 @@ before for a 7-day key.
 
 The address is your site's name followed by `/mcp`.
 
-Claude Code, in a terminal:
+Claude Code: choose **Copy command** on the new-key screen and run it in a
+terminal to add Portikus as an MCP server. The terminal then looks idle: it
+is waiting for the key. Press **Copy secret** above, paste the key and press
+Enter. The command does not hold the key, so it stays out of your shell
+history. The form below is for bash and zsh:
 
 ```
-claude mcp add --transport http portikus https://<site>/mcp --header "Authorization: Bearer <key>"
+read -rs PORTIKUS_KEY && claude mcp add --transport http portikus https://<site>/mcp --header "Authorization: Bearer $PORTIKUS_KEY"; unset PORTIKUS_KEY
+```
+
+On Windows, in PowerShell, this form waits for the key the same way, without
+showing it, and clears it afterwards:
+
+```
+$k = Read-Host -AsSecureString "Portikus key"; $PORTIKUS_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($k)); claude mcp add --transport http portikus https://<site>/mcp --header "Authorization: Bearer $PORTIKUS_KEY"; Remove-Variable k, PORTIKUS_KEY
 ```
 
 Codex, in `~/.codex/config.toml`:

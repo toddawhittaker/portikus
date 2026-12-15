@@ -15,12 +15,21 @@ import {
 	unlink,
 	writeFile,
 } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { Readable } from "node:stream";
 import { HANDOFF_NOTES_DIR } from "@portikus/contracts";
+import { locate } from "./beneath.js";
 import { readBounded } from "./bounded-read.js";
 import { errorCode } from "./errors.js";
+import { readFileAt, writeFileAt } from "./files.js";
 import { isInside, relativeInside } from "./inside.js";
-import { fdPath, lstatAt, openDirAt, openDirectory } from "./project-dir.js";
+import {
+	fdPath,
+	lstatAt,
+	OpenProject,
+	openDirAt,
+	openDirectory,
+} from "./project-dir.js";
 
 /** Everything under `.portikus/` is working data except these two files. */
 export const PORTIKUS_IGNORE_LINES = [
@@ -304,11 +313,11 @@ export async function writeHandoffNote(
 }
 
 /**
- * The absolute path of a handoff note, refusing any path that is absolute,
- * climbs with `..`, or lands outside `<project>/.portikus/handoffs/`, since
- * a recorded path could have been planted (SPEC.md §24).
+ * A handoff note's path relative to the project, refusing any path that is
+ * absolute, climbs with `..`, or lands outside `<project>/.portikus/handoffs/`,
+ * since a recorded path could have been planted (SPEC.md §24).
  */
-function handoffNoteFile(projectPath: string, relPath: string): string {
+function handoffNotePath(projectPath: string, relPath: string): string {
 	if (isAbsolute(relPath) || relPath.split(/[\\/]/).includes("..")) {
 		throw new Error("not a handoff note path");
 	}
@@ -316,49 +325,58 @@ function handoffNoteFile(projectPath: string, relPath: string): string {
 	const file = resolve(projectPath, relPath);
 	// Strictly below the directory: the directory itself is not a note.
 	if (!relativeInside(dir, file)) throw new Error("not a handoff note path");
-	return file;
+	return relative(projectPath, file);
 }
 
-/** `.portikus` and `handoffs` are real directories, not symlinks out of the project. */
-async function realNotesDir(projectPath: string): Promise<void> {
-	for (const dir of [".portikus", HANDOFF_NOTES_DIR]) {
-		if (!(await lstat(join(projectPath, dir))).isDirectory()) {
-			throw new Error("not a directory");
-		}
+/**
+ * Run `work` on the project folder, held open, so the file helpers walk the
+ * note's path from a handle and not by name. The path is the chat's own
+ * working directory, so it is trusted (SPEC.md §24.6).
+ */
+async function withNoteProject<T>(
+	projectPath: string,
+	work: (project: OpenProject) => Promise<T>,
+): Promise<T> {
+	const dir = await openDirectory(projectPath);
+	const project = new OpenProject(basename(projectPath), dir, dir, "");
+	try {
+		return await work(project);
+	} finally {
+		await project.close();
 	}
 }
 
-/** Read a saved handoff note, never through a symlink or outside the notes directory. */
+/**
+ * Read a saved handoff note the way the file API reads a project file: an
+ * ordinary file with one link, within the editor's size limit, and never
+ * through a symlink (SPEC.md §11.2, §24.6).
+ */
 export async function readHandoffNote(
 	projectPath: string,
 	relPath: string,
 ): Promise<string> {
-	const path = handoffNoteFile(projectPath, relPath);
-	await realNotesDir(projectPath);
-	const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-	try {
-		return await file.readFile("utf8");
-	} finally {
-		await file.close();
-	}
+	const note = handoffNotePath(projectPath, relPath);
+	const { body } = await withNoteProject(projectPath, (project) =>
+		readFileAt(project, note, { noLinks: true }),
+	);
+	return (body as Buffer).toString("utf8");
 }
 
-/** Replace a saved handoff note's text, never through a symlink or outside the notes directory. */
+/**
+ * Replace a saved handoff note's text, by rename, as the file API saves a
+ * file. A linked `.portikus` or `handoffs` folder is refused first, because
+ * the write itself would follow a link that stays in the project.
+ */
 export async function rewriteHandoffNote(
 	projectPath: string,
 	relPath: string,
 	markdown: string,
 ): Promise<void> {
-	await realDirectory(join(projectPath, ".portikus"));
-	await realDirectory(join(projectPath, HANDOFF_NOTES_DIR));
-	const file = await open(
-		handoffNoteFile(projectPath, relPath),
-		constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW,
-		0o644,
-	);
-	try {
-		await file.writeFile(markdown);
-	} finally {
-		await file.close();
-	}
+	const note = handoffNotePath(projectPath, relPath);
+	await withNoteProject(projectPath, async (project) => {
+		await locate(project, dirname(note), { follow: false, noLinks: true });
+		await writeFileAt(project, note, Readable.from([Buffer.from(markdown, "utf8")]), {
+			ifMatch: "*",
+		});
+	});
 }

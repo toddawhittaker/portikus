@@ -13,6 +13,11 @@ export interface LocalLayout {
 }
 
 const PREFIX = "portikus.layout.";
+// The signed-in user whose layouts this browser keeps. In localStorage so
+// every tab sees a sign-out or a new sign-in, not only the tab it happened in.
+const OWNER = "portikus.layoutOwner";
+// The user this tab loaded for, so a tab left open across a sign-out writes nothing.
+let tabUser: string | null = null;
 
 function key(projectId: string): string {
 	return `${PREFIX}${projectId}`;
@@ -40,6 +45,8 @@ export function readLocalLayout(projectId: string): LocalLayout | null {
 
 export function writeLocalLayout(projectId: string, state: LocalLayout): void {
 	try {
+		// A tab closing or redirecting after a sign-out would otherwise write its layout back.
+		if (tabUser === null || localStorage.getItem(OWNER) !== tabUser) return;
 		localStorage.setItem(key(projectId), JSON.stringify(state));
 	} catch {
 		// A full or blocked store only costs the cursor position.
@@ -53,6 +60,7 @@ export function writeLocalLayout(projectId: string, state: LocalLayout): void {
  */
 export function clearLocalLayouts(): void {
 	try {
+		localStorage.removeItem(OWNER);
 		const doomed: string[] = [];
 		for (let at = 0; at < localStorage.length; at += 1) {
 			const name = localStorage.key(at);
@@ -61,5 +69,35 @@ export function clearLocalLayouts(): void {
 		for (const name of doomed) localStorage.removeItem(name);
 	} catch {
 		// A blocked store has nothing to clear.
+	}
+}
+
+/**
+ * Record that this tab belongs to the signed-in user, and that their layouts
+ * are the ones this browser keeps. Called whenever the app learns who is
+ * signed in, so a failed sign-out leaves saving working (SPEC.md §24.2).
+ */
+export function claimLocalLayouts(userId: string): void {
+	// A tab already showing another user's project keeps that user, so it can
+	// never write their layout into this user's storage once the owner changes.
+	tabUser ??= userId;
+	try {
+		localStorage.setItem(OWNER, userId);
+	} catch {
+		// A blocked store saves nothing anyway.
+	}
+}
+
+/**
+ * Forget who owns this browser's layouts, without touching the layouts. Called
+ * when `/auth/me` answers 401: a tab that gets there is about to flush, and
+ * with no owner it writes nothing, even if a request already in flight at
+ * sign-out had claimed the owner again (SPEC.md §24.2).
+ */
+export function dropLayoutOwner(): void {
+	try {
+		localStorage.removeItem(OWNER);
+	} catch {
+		// A blocked store saves nothing anyway.
 	}
 }

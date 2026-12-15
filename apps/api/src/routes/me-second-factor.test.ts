@@ -12,6 +12,7 @@ import { dbDescribe } from "@portikus/db/testing";
 import { collectingLogger } from "@portikus/observability/testing";
 import { sql } from "kysely";
 import { expect, test, vi } from "vitest";
+import { holdOpen, someoneWaits } from "../testing/held-transaction.js";
 import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
 
 /**
@@ -923,6 +924,123 @@ dbDescribe("one enrolment makes one factor (SPEC.md sections 5.3 and 24.13)", ()
 		expect(await storedCounts()).toEqual({ factors: 1, codes: 10 });
 	});
 });
+
+dbDescribe(
+	"an enrolment whose session ends meanwhile writes nothing (SPEC.md section 5.3)",
+	() => {
+		async function sessionIds(): Promise<string[]> {
+			const rows = await world.db.selectFrom("sessions").select("id").execute();
+			return rows.map((r) => r.id);
+		}
+
+		async function storedFactors() {
+			const factors = await world.db
+				.selectFrom("user_second_factors")
+				.select("id")
+				.execute();
+			const codes = await world.db
+				.selectFrom("user_recovery_codes")
+				.select("code_hash")
+				.execute();
+			return { factors: factors.length, codes: codes.length };
+		}
+
+		test("a session ended while the confirmation waits on the account lock is refused", async () => {
+			const jar = await signIn("admin");
+			const mine = await sessionIds();
+			const start = (await post(jar, "/me/second-factor/totp/start")).json();
+			const secret = base32Decode(start.secret);
+			const other = await signIn("admin");
+			const id = (await get(jar, "/auth/me")).json().id as string;
+			const held = await holdOpen(async (trx) => {
+				await trx
+					.selectFrom("users")
+					.select("id")
+					.where("id", "=", id)
+					.forUpdate()
+					.execute();
+			});
+			const confirming = world.app.inject({
+				method: "POST",
+				url: "/me/second-factor/totp",
+				headers: csrfHeaders(jar, PUBLIC_URL),
+				payload: { token: start.token, code: totpCode(secret, totpStep(Date.now())) },
+			});
+			try {
+				await expect.poll(() => someoneWaits(world.db)).toBe(true);
+				await world.db.deleteFrom("sessions").where("id", "in", mine).execute();
+			} finally {
+				await held.commit();
+			}
+			const res = await confirming;
+			expect(res.statusCode).toBe(401);
+			expect(await storedFactors()).toEqual({ factors: 0, codes: 0 });
+			expect(await auditActions()).not.toContain("auth.second_factor_enrolled");
+			expect((await get(other, "/auth/me")).statusCode).toBe(200);
+		});
+
+		test("a session another transaction is deleting, not yet committed, does not enrol", async () => {
+			const jar = await signIn("admin");
+			const mine = await sessionIds();
+			const start = (await post(jar, "/me/second-factor/totp/start")).json();
+			const secret = base32Decode(start.secret);
+			const other = await signIn("admin");
+			// "End every session" deletes sessions without taking the account's lock.
+			const held = await holdOpen(async (trx) => {
+				await trx.deleteFrom("sessions").where("id", "in", mine).execute();
+			});
+			const confirming = world.app.inject({
+				method: "POST",
+				url: "/me/second-factor/totp",
+				headers: csrfHeaders(jar, PUBLIC_URL),
+				payload: { token: start.token, code: totpCode(secret, totpStep(Date.now())) },
+			});
+			try {
+				await expect.poll(() => someoneWaits(world.db)).toBe(true);
+			} finally {
+				await held.commit();
+			}
+			const res = await confirming;
+			expect(res.statusCode).toBe(401);
+			expect(await storedFactors()).toEqual({ factors: 0, codes: 0 });
+			expect(await auditActions()).not.toContain("auth.second_factor_enrolled");
+			expect((await get(other, "/auth/me")).statusCode).toBe(200);
+		});
+
+		test("two gate sessions confirming at once leave exactly one factor", async () => {
+			const first = await signIn("admin");
+			const second = await signIn("admin");
+			const confirm = async (jar: CookieJar) => {
+				const start = (await post(jar, "/me/second-factor/totp/start")).json();
+				const secret = base32Decode(start.secret);
+				return () =>
+					world.app.inject({
+						method: "POST",
+						url: "/me/second-factor/totp",
+						headers: csrfHeaders(jar, PUBLIC_URL),
+						payload: {
+							token: start.token,
+							code: totpCode(secret, totpStep(Date.now())),
+						},
+					});
+			};
+			const sends = [await confirm(first), await confirm(second)];
+			const results = await Promise.all(sends.map((send) => send()));
+			expect(results.map((r) => r.statusCode).sort()).toEqual([200, 401]);
+			expect(await storedFactors()).toEqual({ factors: 1, codes: 10 });
+			const enrolled = (await auditActions()).filter(
+				(a) => a === "auth.second_factor_enrolled",
+			);
+			expect(enrolled).toHaveLength(1);
+			// The winner's codes are the ones stored.
+			const won = results.find((r) => r.statusCode === 200);
+			const ok = await post(await signIn("admin"), "/me/second-factor/verify", {
+				code: won?.json().recoveryCodes[0],
+			});
+			expect(ok.statusCode).toBe(204);
+		});
+	},
+);
 
 dbDescribe("a second-factor change cleans up the account (SPEC.md section 5.3)", () => {
 	async function userId(jar: CookieJar): Promise<string> {

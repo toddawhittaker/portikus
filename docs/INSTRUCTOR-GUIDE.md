@@ -303,8 +303,11 @@ cannot be undone and rarely applies to a course.
    password, you choose 7, 30 or 90 days, or never (7 or 30 for a
    **Destructive** key, which lasts 30 days at most), and enter a code in
    **Two-step sign-in code** or use a passkey.
-2. Choose **Copy secret** now. It starts with `portikus_` and is shown only
-   once. **I have saved it, continue** closes the screen.
+2. The secret starts with `portikus_` and is shown only once. Keep the
+   screen open and connect your client first (see "Connect Claude Code and
+   Codex" below): run the copied command, then choose **Copy secret** when
+   the terminal waits for the key. **I have saved it, continue** closes the
+   screen.
 3. **Renew** restarts a key's time and keeps the same secret, so nothing in
    your client changes. If you sign in with a Portikus password and have not
    confirmed a second factor in the last 30 minutes, **Confirm it's you**
@@ -325,10 +328,21 @@ password or second factor is reset, or if you stop being an instructor.
 
 The address is your site's name followed by `/mcp`.
 
-Claude Code, in a terminal:
+Claude Code: choose **Copy command** on the new-key screen and run it in a
+terminal to add Portikus as an MCP server. The terminal then looks idle: it
+is waiting for the key. Press **Copy secret** above, paste the key and press
+Enter. The command does not hold the key, so it stays out of your shell
+history. The form below is for bash and zsh:
 
 ```
-claude mcp add --transport http portikus https://<site>/mcp --header "Authorization: Bearer <key>"
+read -rs PORTIKUS_KEY && claude mcp add --transport http portikus https://<site>/mcp --header "Authorization: Bearer $PORTIKUS_KEY"; unset PORTIKUS_KEY
+```
+
+On Windows, in PowerShell, this form waits for the key the same way, without
+showing it, and clears it afterwards:
+
+```
+$k = Read-Host -AsSecureString "Portikus key"; $PORTIKUS_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($k)); claude mcp add --transport http portikus https://<site>/mcp --header "Authorization: Bearer $PORTIKUS_KEY"; Remove-Variable k, PORTIKUS_KEY
 ```
 
 Codex, in `~/.codex/config.toml`:

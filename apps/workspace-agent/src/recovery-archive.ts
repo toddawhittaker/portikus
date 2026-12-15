@@ -8,7 +8,7 @@ import { pipeline } from "node:stream/promises";
 import { createZstdCompress, createZstdDecompress } from "node:zlib";
 import { AgentFailure } from "./errors.js";
 
-/** Run GNU tar over the listed paths, zstd-compress it, and hash what is written. */
+/** Run GNU tar in `cwd` over the listed paths, zstd-compress it, and hash what is written. */
 export async function writeArchive(
 	cwd: string,
 	entries: string[],
@@ -21,8 +21,6 @@ export async function writeArchive(
 		[
 			"--create",
 			"--file=-",
-			"--directory",
-			cwd,
 			"--no-recursion",
 			"--null",
 			"--no-unquote",
@@ -31,7 +29,9 @@ export async function writeArchive(
 			"--ignore-failed-read",
 			"--files-from=-",
 		],
-		{ stdio: ["pipe", "pipe", "ignore"], signal },
+		// `cwd` is entered before tar starts: a held folder's `/proc/self/fd` path
+		// does not exist inside tar, which does not inherit the handle.
+		{ cwd, stdio: ["pipe", "pipe", "ignore"], signal },
 	);
 	const tap = hashingTap();
 	child.stdin.on("error", () => {
@@ -72,14 +72,15 @@ export interface ArchiveRead {
 
 /**
  * Stream the archive, hashing the compressed bytes, through zstd into tar
- * with the given arguments. The file is opened without following a link.
+ * with the given arguments, started in `cwd` when given. The file is opened
+ * without following a link.
  * Running past `timeoutMs` is `RECOVERY_READ_TIMEOUT`; any other failure is
  * `RECOVERY_POINT_INVALID`.
  */
 export async function readArchive(
 	archive: string,
 	tarArgs: string[],
-	limits: { maxStdoutBytes?: number; timeoutMs?: number } = {},
+	limits: { maxStdoutBytes?: number; timeoutMs?: number; cwd?: string } = {},
 ): Promise<ArchiveRead> {
 	let handle: Awaited<ReturnType<typeof open>>;
 	try {
@@ -93,6 +94,7 @@ export async function readArchive(
 	}
 	// First, so a `--` in tarArgs cannot turn it into a member name.
 	const child = spawn("tar", ["--file=-", ...tarArgs], {
+		...(limits.cwd === undefined ? {} : { cwd: limits.cwd }),
 		stdio: ["pipe", "pipe", "pipe"],
 		env: { ...process.env, LC_ALL: "C" },
 	});

@@ -38,6 +38,7 @@ class FakeRecognition implements Recognizer {
 	onend: Recognizer["onend"] = null;
 	started = false;
 	stopped = false;
+	aborted = false;
 	constructor() {
 		FakeRecognition.last = this;
 	}
@@ -47,7 +48,9 @@ class FakeRecognition implements Recognizer {
 	stop() {
 		this.stopped = true;
 	}
-	abort() {}
+	abort() {
+		this.aborted = true;
+	}
 	say(text: string, isFinal: boolean) {
 		const result = Object.assign([{ transcript: text }], { isFinal });
 		this.onresult?.({ resultIndex: 0, results: [result] });
@@ -240,6 +243,40 @@ test("a failed settings load reads as off, since the site's switch is not known"
 	expect(result.current.message).toBe("");
 	act(() => result.current.start());
 	expect(FakeRecognition.last).toBeNull();
+});
+
+test("voice turned off while dictating aborts the recognizer and types nothing more", async () => {
+	vi.stubGlobal("SpeechRecognition", FakeRecognition);
+	const onFinal = vi.fn();
+	const client = new QueryClient();
+	client.setQueryData(editorSettingsKey, { voiceInputEnabled: true });
+	const { result } = renderHook(() => useSpeechInput(onFinal), {
+		wrapper: ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>
+		),
+	});
+	act(() => result.current.start());
+	act(() => fake().say("git sta", false));
+	const listening = fake();
+	expect(result.current.state).toBe("listening");
+
+	// A refetch reports the switch off.
+	act(() => client.setQueryData(editorSettingsKey, { voiceInputEnabled: false }));
+
+	await waitFor(() => expect(result.current.state).toBe("unsupported"));
+	expect(listening.aborted).toBe(true);
+	expect(result.current.interim).toBe("");
+	expect(result.current.message).toBe("");
+	// A phrase already on its way is dropped, not typed.
+	act(() => listening.say("rm -rf", true));
+	expect(onFinal).not.toHaveBeenCalled();
+	expect(result.current.interim).toBe("");
+
+	// Turned back on, the next press listens again.
+	act(() => client.setQueryData(editorSettingsKey, { voiceInputEnabled: true }));
+	await waitFor(() => expect(result.current.state).toBe("idle"));
+	act(() => result.current.start());
+	expect(result.current.state).toBe("listening");
 });
 
 test("settings loaded without the voice field read as on, the default", () => {

@@ -14,6 +14,7 @@ import { FakeControllerClient } from "./fake-controller.js";
 import { doStop, settleInFlight } from "./lifecycle.js";
 import { type ReconcileConfig, reconcile, settleKeepRunning } from "./reconcile.js";
 import { useTestDb } from "./test-db.js";
+import { failAudits } from "./test-fail-audits.js";
 
 /** One sweep, then wait for the stops it began in the background. */
 async function sweep(
@@ -3162,5 +3163,181 @@ test.skipIf(skip)(
 		await swept;
 
 		expect((await getWorkspace(id)).state).toBe("running");
+	},
+);
+
+// SPEC.md section 24.11: a state change and its audit row commit together, so a
+// failed audit insert leaves the row as it was and the next sweep records it once.
+const resolvedFromList = { resolvedFromList: true };
+const AUDIT_TOGETHER: Array<{
+	name: string;
+	row: Partial<Insertable<Database["workspaces"]>>;
+	listed: { status: "Running" | "Stopped"; ipv4: string | null } | null;
+	state: string;
+	action: string;
+	metadata?: Record<string, unknown>;
+}> = [
+	{
+		name: "a running row whose instance is Stopped",
+		row: { state: "running", desired_state: "running" },
+		listed: { status: "Stopped", ipv4: null },
+		state: "stopped",
+		action: "workspace.observed_stopped",
+	},
+	{
+		name: "a stopped row whose instance is Running",
+		row: { state: "stopped", desired_state: "stopped" },
+		listed: { status: "Running", ipv4: "10.0.0.9" },
+		state: "running",
+		action: "workspace.observed_running",
+	},
+	{
+		name: "a starting row whose instance is Running",
+		row: { state: "starting", desired_state: "running" },
+		listed: { status: "Running", ipv4: "10.0.0.9" },
+		state: "running",
+		action: "workspace.start",
+		metadata: resolvedFromList,
+	},
+	{
+		name: "a starting row whose instance is Stopped",
+		row: { state: "starting", desired_state: "running" },
+		listed: { status: "Stopped", ipv4: null },
+		state: "error",
+		action: "workspace.start_failed",
+		metadata: resolvedFromList,
+	},
+	{
+		name: "a stopping row whose instance is Stopped",
+		row: { state: "stopping", desired_state: "stopped" },
+		listed: { status: "Stopped", ipv4: null },
+		state: "stopped",
+		action: "workspace.stop",
+		metadata: resolvedFromList,
+	},
+	{
+		name: "a stopping row whose instance is Running",
+		row: { state: "stopping", desired_state: "running" },
+		listed: { status: "Running", ipv4: "10.0.0.9" },
+		state: "running",
+		action: "workspace.observed_running",
+		metadata: resolvedFromList,
+	},
+	{
+		name: "a running row whose instance is missing",
+		row: { state: "running", desired_state: "running" },
+		listed: null,
+		state: "error",
+		action: "workspace.instance_missing",
+	},
+];
+
+for (const c of AUDIT_TOGETHER) {
+	test.skipIf(skip)(
+		`${c.name}: a failed audit insert leaves the row alone, and the next sweep audits it once`,
+		async () => {
+			const id = await insertWorkspace({
+				...c.row,
+				incus_instance_name: "ws-audit-together",
+			});
+			await insertConnection(id);
+			const terminal = await insertTerminal(id);
+			fake.listResult = c.listed ? [{ name: "ws-audit-together", ...c.listed }] : [];
+			const before = (await getWorkspace(id)).state;
+
+			await expect(
+				sweep(tdb.db.withPlugin(failAudits), fake, cfg, new Date()),
+			).rejects.toThrow("audit insert failed");
+			expect((await getWorkspace(id)).state).toBe(before);
+			expect(await getAudits(id)).toEqual([]);
+			expect((await getTerminal(terminal)).ended_at).toBeNull();
+
+			await sweep(tdb.db, fake, cfg, new Date());
+			expect((await getWorkspace(id)).state).toBe(c.state);
+			const audits = (await getAudits(id)).filter((a) => a.action === c.action);
+			expect(audits).toHaveLength(1);
+			if (c.metadata) expect(audits[0]?.metadata).toEqual(c.metadata);
+		},
+	);
+}
+
+// SPEC.md section 24.11 again, for the hold and idle-stop steps of a sweep.
+const KEEP_RUNNING_AUDIT_CASES: Array<{
+	name: string;
+	setup: (now: Date) => Promise<string>;
+	action: string;
+	column: "keep_running_until";
+}> = [
+	{
+		name: "a hold cut by a cap of zero",
+		setup: async (now) => {
+			await tdb.db.updateTable("settings").set({ keep_running_max_hours: 0 }).execute();
+			return heldWorkspace(now, 0, new Date(now.getTime() + 10 * HOUR));
+		},
+		action: "workspace.keep_running_ended",
+		column: "keep_running_until",
+	},
+	{
+		name: "a hold cut to a lowered cap",
+		setup: async (now) => {
+			await tdb.db.updateTable("settings").set({ keep_running_max_hours: 2 }).execute();
+			return heldWorkspace(now, 0, new Date(now.getTime() + 10 * HOUR));
+		},
+		action: "workspace.keep_running_set",
+		column: "keep_running_until",
+	},
+	{
+		name: "an expired hold",
+		setup: async (now) => heldWorkspace(now, 0, new Date(now.getTime() - MIN)),
+		action: "workspace.keep_running_ended",
+		column: "keep_running_until",
+	},
+];
+
+for (const c of KEEP_RUNNING_AUDIT_CASES) {
+	test.skipIf(skip)(
+		`${c.name}: a failed audit insert leaves the hold as it was, and the next settle audits it once`,
+		async () => {
+			const now = new Date();
+			const id = await c.setup(now);
+			const before = (await getWorkspace(id)).keep_running_until?.getTime();
+
+			await expect(
+				settleKeepRunning(tdb.db.withPlugin(failAudits), now),
+			).rejects.toThrow("audit insert failed");
+			expect((await getWorkspace(id)).keep_running_until?.getTime()).toBe(before);
+			expect(await getAudits(id)).toEqual([]);
+
+			await settleKeepRunning(tdb.db, now);
+			expect((await getAudits(id)).filter((a) => a.action === c.action)).toHaveLength(
+				1,
+			);
+		},
+	);
+}
+
+test.skipIf(skip)(
+	"an idle stop whose audit insert fails leaves the workspace running with its terminal open, and the next sweep stops it once",
+	async () => {
+		await setIdleMinutes(60);
+		const now = new Date();
+		const id = await activeWorkspace(now, 70 * MIN, {
+			idle_stop_at: new Date(now.getTime() - MIN).toISOString(),
+		});
+		const terminal = await insertTerminal(id);
+
+		await expect(
+			sweep(tdb.db.withPlugin(failAudits), fake, cfg, now, { lastRefreshAt: now }),
+		).rejects.toThrow("audit insert failed");
+		expect((await getWorkspace(id)).state).toBe("running");
+		expect((await getTerminal(terminal)).ended_at).toBeNull();
+		expect(fake.calls.some((c) => c.method === "stop")).toBe(false);
+
+		await sweepAt(now);
+		expect((await getWorkspace(id)).state).toBe("stopped");
+		expect((await getTerminal(terminal)).ended_at).not.toBeNull();
+		expect(
+			(await getAudits(id)).filter((a) => a.action === "workspace.idle_stopped"),
+		).toHaveLength(1);
 	},
 );

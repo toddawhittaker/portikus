@@ -76,20 +76,30 @@ export function registerAdminAgentKeyRoutes(
 			"Send a provider and the file as text of at most 64 KB.",
 		);
 		if (!body) return reply;
-		let checked: Awaited<ReturnType<typeof checkKeyRows>>;
+		let fileRows: ReturnType<typeof readKeyFile>;
 		try {
-			const rows = readKeyFile(body.csv);
-			checked = await checkKeyRows(
-				db,
-				body.provider,
-				rows,
-				await keysInUse(db, config, body.provider, sharedProviderKeys()),
-			);
+			fileRows = readKeyFile(body.csv);
 		} catch (err) {
 			if (!(err instanceof KeyFileError)) throw err;
 			return sendError(reply, 400, "VALIDATION_FAILED", err.message);
 		}
 		const rows = await db.transaction().execute(async (trx) => {
+			// The ai_settings row lock the built-in key save also takes: each reads
+			// the keys in use under it before writing, so no key reaches two
+			// students or a student and the built-in AI (SPEC.md sections 10.6
+			// and 24.8).
+			await trx
+				.selectFrom("ai_settings")
+				.select("id")
+				.where("id", "=", 1)
+				.forUpdate()
+				.execute();
+			const checked = await checkKeyRows(
+				trx,
+				body.provider,
+				fileRows,
+				await keysInUse(trx, config, body.provider, sharedProviderKeys()),
+			);
 			const out: AgentKeyUploadRow[] = [];
 			for (const row of checked) {
 				if (row.refused !== null) {

@@ -279,6 +279,29 @@ class Base(unittest.TestCase):
         return json.loads((self.images / "aliases.json").read_text())
 
 
+class WriteJsonTest(unittest.TestCase):
+    """The request copy is written in full even when the disk takes only part of each write (SPEC.md section 24)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.fd = os.open(self.tmp.name, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, self.fd)
+        self.target = Path(self.tmp.name, "request.json")
+
+    def test_a_short_write_is_finished(self):
+        real = os.write
+        with mock.patch("os.write", side_effect=lambda fd, data: real(fd, bytes(data)[: max(1, len(data) // 2)])):
+            ij.write_json_at(self.fd, "request.json", {"a": "x" * 40}, 0o640, -1)
+        self.assertEqual(json.loads(self.target.read_text()), {"a": "x" * 40})
+
+    def test_no_progress_is_an_error_and_keeps_the_old_file(self):
+        self.target.write_text("old")
+        with mock.patch("os.write", return_value=0), self.assertRaises(OSError):
+            ij.write_json_at(self.fd, "request.json", {"a": 1}, 0o640, -1)
+        self.assertEqual(self.target.read_text(), "old")
+
+
 class ValidationTest(unittest.TestCase):
     def doc(self, request, **top):
         base = {"id": ID, "requestedAt": "2026-09-28T12:00:00.000Z", "requestedBy": USER, "request": request}
@@ -497,11 +520,12 @@ class RequestAcceptanceTest(Base):
         self.go()
         self.assert_refused_and_removed("not valid JSON")
 
-    def test_a_request_that_cannot_be_removed_is_taken_once(self):
+    def test_a_request_that_cannot_be_removed_is_dropped_unacted(self):
         self.raw_request(self.doc)
-        with _unlink_refused("request-"):
+        with _unlink_refused("request-"), contextlib.redirect_stderr(io.StringIO()):
             self.go()
-        self.assertNotIn("not a regular file", self.status()["message"])
+        self.assertEqual(self.status()["state"], "refused")
+        self.assertEqual(self.host.calls, [])
 
 
 class ClaudeLoginCheckTest(unittest.TestCase):

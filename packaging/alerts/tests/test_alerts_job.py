@@ -571,11 +571,12 @@ class RequestAcceptance(Host):
         self.run_pending()
         self.assert_refused_and_removed()
 
-    def test_a_request_that_cannot_be_removed_is_taken_once(self):
+    def test_a_request_that_cannot_be_removed_is_dropped_unacted(self):
         self.request(None, raw=self.doc)
-        with _unlink_refused("request-"):
+        with _unlink_refused("request-"), contextlib.redirect_stderr(io.StringIO()):
             self.run_pending()
-        self.assertEqual(self.job_status()["state"], "succeeded")
+        self.assertEqual(self.job_status()["state"], "refused")
+        self.assertFalse(os.path.exists(self.path(aj.NOTIFY_FILE)))
 
 
 class Seed(Host):

@@ -14,6 +14,7 @@ import os
 import shutil
 import signal
 import stat
+import tempfile
 import time
 import unittest
 from unittest import mock
@@ -232,6 +233,30 @@ class JobTest(unittest.TestCase):
         for name in ("settings.json", "tls.caddy"):
             text += Path(self.tree.state(name)).read_text()
         return text
+
+
+class AtomicWrite(unittest.TestCase):
+    """Saved files are written in full even when the disk takes only part of each write (SPEC.md section 24)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.fd = os.open(self.tmp.name, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, self.fd)
+        self.target = Path(self.tmp.name, "tls.key")
+        self.host = mock.Mock(own=lambda fd, uid, gid: None)
+
+    def test_a_short_write_is_finished(self):
+        real = os.write
+        with mock.patch("os.write", side_effect=lambda fd, data: real(fd, bytes(data)[: max(1, len(data) // 2)])):
+            cj.write_at(self.fd, "tls.key", "0123456789", 0o600, self.host)
+        self.assertEqual(self.target.read_text(), "0123456789")
+
+    def test_no_progress_is_an_error_and_keeps_the_old_file(self):
+        self.target.write_text("old")
+        with mock.patch("os.write", return_value=0), self.assertRaises(OSError):
+            cj.write_at(self.fd, "tls.key", "0123456789", 0o600, self.host)
+        self.assertEqual(self.target.read_text(), "old")
 
 
 class DnsProviderFields(unittest.TestCase):
@@ -533,11 +558,12 @@ class RequestAcceptance(JobTest):
         self.run_pending()
         self.assert_refused_and_removed("not valid JSON")
 
-    def test_a_request_that_cannot_be_removed_is_taken_once(self):
+    def test_a_request_that_cannot_be_removed_is_dropped_unacted(self):
         self.name.write_text(self.doc)
-        with _unlink_refused("request-"):
+        with _unlink_refused("request-"), contextlib.redirect_stderr(io.StringIO()):
             self.run_pending()
-        self.assertEqual(self.status()["state"], "succeeded")
+        self.assertEqual(self.status()["state"], "refused")
+        self.assertEqual(self.fake.calls, [])
 
 
 class FirstInstall(JobTest):

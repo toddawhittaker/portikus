@@ -480,6 +480,43 @@ dbDescribe("reset-admin", () => {
 		expect(after.oidc_subject).toBe(dexLocalSubject(LOCAL_ADMIN_USER_ID));
 	});
 
+	test("fails, prints no password and changes nothing when the Dex password vanishes before the update", async () => {
+		await run();
+		const before = await account();
+		await t.db
+			.updateTable("users")
+			.set({ must_change_password: false, granted_role: null, role: "student" })
+			.where("id", "=", before.id)
+			.execute();
+		await openSessions(before.id);
+		const auditBefore = await auditRows();
+		const hashBefore = storedHash(DEFAULT_EMAIL);
+		// Listed, then gone by the time the update arrives.
+		const update = vi.spyOn(dex, "updatePassword").mockResolvedValueOnce("not_found");
+		let result: Awaited<ReturnType<typeof run>>;
+		try {
+			result = await run();
+		} finally {
+			update.mockRestore();
+		}
+		expect(result.code).toBe(1);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).not.toBe("");
+		expect(storedHash(DEFAULT_EMAIL)).toBe(hashBefore);
+		expect(await account()).toMatchObject({
+			must_change_password: false,
+			granted_role: null,
+			role: "student",
+		});
+		const sessions = await t.db
+			.selectFrom("sessions")
+			.select("id")
+			.where("user_id", "=", before.id)
+			.execute();
+		expect(sessions).toHaveLength(1);
+		expect(await auditRows()).toEqual(auditBefore);
+	});
+
 	test("refuses an email another Dex password holds, and makes no account", async () => {
 		await dex.createPassword({
 			email: DEFAULT_EMAIL,

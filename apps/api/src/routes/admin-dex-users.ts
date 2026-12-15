@@ -1,5 +1,6 @@
 import {
 	type DexApi,
+	DexPasswordGone,
 	generateDexPassword,
 	hashDexPassword,
 	isStaff,
@@ -183,7 +184,7 @@ export function registerAdminDexUserRoutes(
 			}
 			if (found.found === "not_local") return notLocal(reply);
 			const hash = await hashDexPassword(password);
-			const updated = await db.transaction().execute(async (trx) => {
+			await db.transaction().execute(async (trx) => {
 				await credentialsChanged(trx, id);
 				await trx
 					.updateTable("users")
@@ -205,10 +206,12 @@ export function registerAdminDexUserRoutes(
 					reason: "password_reset",
 					...requestMetadata(request),
 				});
-				return viaDex(dex.updatePassword(found.email, hash));
+				// Last, so a password Dex no longer holds rolls the reset back.
+				const updated = await viaDex(dex.updatePassword(found.email, hash));
+				if (updated === "not_found") throw new DexPasswordGone();
 			});
-			if (updated === "not_found") return notLocal(reply);
 		} catch (err) {
+			if (err instanceof DexPasswordGone) return notLocal(reply);
 			return dexUnavailable(request, reply, err);
 		}
 		const out: DexPasswordResponse = { password };
@@ -328,12 +331,31 @@ export function registerAdminDexUserRoutes(
 			if (found.found === "not_local") return notLocal(reply);
 			if (!(await accountEmailEnabled(db)))
 				return sendAdminSendFailure(reply, "disabled");
-			const result = await sender.setPasswordLink({
-				userId: id,
-				actorId: actor.id,
-				purpose: "reset",
-				to: found.email,
-			});
+			let result: Awaited<ReturnType<typeof sender.setPasswordLink>>;
+			let deleted = false;
+			try {
+				result = await sender.setPasswordLink({
+					userId: id,
+					actorId: actor.id,
+					purpose: "reset",
+					// Read again under the account's lock: the address may have moved since.
+					to: async (trx) => {
+						const locked = await findDexPasswords(trx, dex, id);
+						deleted = locked.found === "no_account";
+						return locked.found === "yes" && locked.current
+							? locked.current.email
+							: null;
+					},
+				});
+			} catch (err) {
+				return dexUnavailable(request, reply, err);
+			}
+			if (result === "no_address") {
+				// The account was deleted after the first look: not found, like that look.
+				return deleted
+					? sendError(reply, 404, "NOT_FOUND", "User not found")
+					: notLocal(reply);
+			}
 			if (result !== "sent") return sendAdminSendFailure(reply, result);
 			return reply.status(204).send();
 		},

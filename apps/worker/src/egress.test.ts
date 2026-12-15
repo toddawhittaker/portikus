@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { createEgressSync, EGRESS_RETRY_SECONDS } from "./egress.js";
 import { FakeControllerClient } from "./fake-controller.js";
 import { useTestDb } from "./test-db.js";
+import { failAudits } from "./test-fail-audits.js";
 
 const skip = !hasTestDb();
 const tdb = useTestDb();
@@ -103,6 +104,60 @@ describe.skipIf(skip)("the egress apply loop (ADR 0038)", () => {
 			ports: [22, 443],
 			blocked: 0,
 		});
+	});
+
+	// SPEC.md section 24.11: the applied version and its audit row commit together.
+	test("a failed audit insert leaves the applied version alone, and the next tick records it once", async () => {
+		await setPolicy({ version: 3, applied: 2 });
+		const controller = new FakeControllerClient();
+		const options = { controller, logger: collectingLogger().logger };
+		await createEgressSync({ ...options, db: tdb.db.withPlugin(failAudits) })();
+
+		expect((await settings()).egress_applied_version).toBe(2);
+		expect(await audits()).toEqual([]);
+
+		await createEgressSync({ ...options, db: tdb.db })();
+		expect((await settings()).egress_applied_version).toBe(3);
+		expect((await audits()).map((a) => a.action)).toEqual(["egress.applied"]);
+	});
+
+	test("a failed apply whose audit insert fails records no error, and the next tick audits it once", async () => {
+		await setPolicy({ version: 3, applied: 2 });
+		const controller = new FakeControllerClient();
+		controller.egressResult = new Error("helper refused");
+		const options = { controller, logger: collectingLogger().logger };
+		await createEgressSync({ ...options, db: tdb.db.withPlugin(failAudits) })();
+
+		expect((await settings()).egress_apply_error).toBeNull();
+		expect(await audits()).toEqual([]);
+
+		await createEgressSync({ ...options, db: tdb.db })();
+		expect((await settings()).egress_apply_error).toBe("helper refused");
+		expect((await audits()).map((a) => a.action)).toEqual(["egress.apply_failed"]);
+	});
+
+	test("an apply that lost the race to a newer one writes no applied audit row", async () => {
+		await setPolicy({ version: 3, applied: 2 });
+		const controller = new FakeControllerClient();
+		const apply = controller.applyEgressPolicy.bind(controller);
+		controller.applyEgressPolicy = async (policy) => {
+			const status = await apply(policy);
+			// A newer apply finishes while this one is still answering.
+			await tdb.db
+				.updateTable("settings")
+				.set({ egress_version: 5, egress_applied_version: 5 })
+				.where("id", "=", 1)
+				.execute();
+			return status;
+		};
+		await createEgressSync({
+			db: tdb.db,
+			controller,
+			logger: collectingLogger().logger,
+		})();
+
+		expect((await settings()).egress_applied_version).toBe(5);
+		expect(await audits()).toEqual([]);
 	});
 
 	test("a saved preset name the code does not know is dropped, not sent", async () => {

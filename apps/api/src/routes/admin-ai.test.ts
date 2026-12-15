@@ -21,6 +21,7 @@ import { createLogger } from "@portikus/observability";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { sealAgentKey } from "../agent-keys/store.js";
 import { createFakeModelClient, type FakeStep } from "../ai/fake-model.js";
 import type {
 	ModelClient,
@@ -29,7 +30,12 @@ import type {
 	StepRequest,
 } from "../ai/model.js";
 import { recordUsage } from "../ai/usage.js";
-import { buildTestServer, PUBLIC_URL, useApiWorld } from "../testing/test-support.js";
+import {
+	buildTestServer,
+	PUBLIC_URL,
+	testConfig,
+	useApiWorld,
+} from "../testing/test-support.js";
 
 const model = vi.hoisted(() => ({
 	client: null as unknown,
@@ -284,6 +290,67 @@ dbDescribe("PUT /admin/ai", () => {
 			expect(row.key_sealed).toMatch(/^v1:/);
 			expect(row.key_sealed).not.toContain(KEY);
 			expect(row.key_hint).toBe(KEY.slice(-4));
+		});
+	});
+
+	test("a key a student already holds is refused, and a fresh key saves (SPEC.md sections 10.6, 24.8)", async () => {
+		await withApp(async (call, app) => {
+			await as(app, "alice");
+			const alice = await world.db
+				.selectFrom("users")
+				.select("id")
+				.where("oidc_subject", "=", "alice")
+				.executeTakeFirstOrThrow();
+			const config = testConfig("http://127.0.0.1:1/unused");
+			const held = `sk-ant-test-${"a1".repeat(20)}`;
+			await world.db
+				.insertInto("agent_provider_keys")
+				.values({
+					user_id: alice.id,
+					provider: "anthropic",
+					key_sealed: sealAgentKey(config, alice.id, "anthropic", held),
+					key_hint: held.slice(-4),
+				})
+				.execute();
+
+			const refused = await call("PUT", "/admin/ai", { ...FULL, key: held });
+			expect(refused.statusCode).toBe(400);
+			expect(refused.json()).toMatchObject({ code: "VALIDATION_FAILED" });
+			expect(refused.body).not.toContain(held);
+			const row = await world.db
+				.selectFrom("ai_settings")
+				.select("key_sealed")
+				.executeTakeFirst();
+			expect(row?.key_sealed ?? null).toBeNull();
+
+			expect((await call("PUT", "/admin/ai", FULL)).statusCode).toBe(200);
+		});
+	});
+
+	test("a key a student holds for the other provider is refused too (SPEC.md sections 10.6, 24.8)", async () => {
+		await withApp(async (call, app) => {
+			await as(app, "alice");
+			const alice = await world.db
+				.selectFrom("users")
+				.select("id")
+				.where("oidc_subject", "=", "alice")
+				.executeTakeFirstOrThrow();
+			const config = testConfig("http://127.0.0.1:1/unused");
+			const held = `sk-test-${"b2".repeat(20)}`;
+			await world.db
+				.insertInto("agent_provider_keys")
+				.values({
+					user_id: alice.id,
+					provider: "openai",
+					key_sealed: sealAgentKey(config, alice.id, "openai", held),
+					key_hint: held.slice(-4),
+				})
+				.execute();
+
+			const refused = await call("PUT", "/admin/ai", { ...FULL, key: held });
+			expect(refused.statusCode).toBe(400);
+			expect(refused.json()).toMatchObject({ code: "VALIDATION_FAILED" });
+			expect(refused.body).not.toContain(held);
 		});
 	});
 

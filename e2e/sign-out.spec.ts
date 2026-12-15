@@ -1,5 +1,12 @@
-import { expect, test } from "@playwright/test";
-import { createStudent, query, WEB_ORIGIN } from "./helpers";
+import { expect, type Page, test } from "@playwright/test";
+import {
+	createProject,
+	createStudent,
+	query,
+	seedFile,
+	WEB_ORIGIN,
+	workspacePath,
+} from "./helpers";
 
 /**
  * Sign out from the header ends the session, even when the browser sends
@@ -56,3 +63,54 @@ for (const colorScheme of ["dark", "light"] as const) {
 		expect(sessions).toHaveLength(0);
 	});
 }
+
+const layoutKeys = (page: Page) =>
+	page.evaluate(() =>
+		Object.keys(localStorage).filter((name) => name.startsWith("portikus.layout.")),
+	);
+
+test("Sign out leaves no layout in the browser, from this tab or a sibling", async ({
+	page,
+	context,
+}) => {
+	const student = await createStudent(context);
+	const project = await createProject(student.workspaceId, { name: "Layout leak" });
+	await seedFile(student.workspaceId, project.slug, "notes.txt", "hello\n");
+	await query("update projects set layout = $2 where id = $1", [
+		project.id,
+		JSON.stringify({
+			tabs: [{ id: "file:notes.txt", root: { type: "file", path: "notes.txt" } }],
+		}),
+	]);
+	const open = async (tab: Page) => {
+		await tab.goto(workspacePath(student.workspaceId, project.id));
+		await expect(tab.getByTestId("tab-file:notes.txt")).toBeVisible({
+			timeout: 15_000,
+		});
+		await tab.getByTestId("tab-file:notes.txt").click();
+	};
+	await open(page);
+	// One sibling is focused after the sign-out, the other closed.
+	const focused = await context.newPage();
+	await open(focused);
+	const closed = await context.newPage();
+	await open(closed);
+	await expect.poll(() => layoutKeys(page), { timeout: 10_000 }).not.toEqual([]);
+
+	await page.bringToFront();
+	await page.getByTestId("me").click();
+	await page.getByRole("menuitem", { name: "Sign out" }).click();
+	await expect(page.getByTestId("signin")).toBeVisible({ timeout: 15_000 });
+
+	// Focused, the sibling finds the session gone and leaves for the front door,
+	// and its layout saver flushes as it unmounts.
+	await focused.bringToFront();
+	await focused.evaluate(() => {
+		window.dispatchEvent(new Event("focus"));
+		document.dispatchEvent(new Event("visibilitychange"));
+	});
+	await expect(focused.getByTestId("signin")).toBeVisible({ timeout: 15_000 });
+	// Closing flushes on pagehide.
+	await closed.close();
+	expect(await layoutKeys(page)).toEqual([]);
+});

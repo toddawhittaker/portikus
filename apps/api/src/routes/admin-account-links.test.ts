@@ -10,6 +10,7 @@ import type { FastifyInstance } from "fastify";
 import { beforeEach, expect, test } from "vitest";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
+import { holdOpen, someoneWaits } from "../testing/held-transaction.js";
 import { PUBLIC_URL, testConfig, useApiWorld } from "../testing/test-support.js";
 
 /**
@@ -354,6 +355,105 @@ dbDescribe("Administrator linking", () => {
 			.execute();
 		const linked = await call(carol.jar, "POST", url, { courseUserId: course.id });
 		expect(linked.statusCode).toBe(200);
+	});
+
+	/**
+	 * Send the link while a second connection holds an uncommitted change to
+	 * one of the two rows, commit that change once the link waits on it,
+	 * and answer the link's response.
+	 */
+	async function linkDuring(
+		carol: { jar: CookieJar },
+		ssoId: string,
+		courseUserId: string,
+		change: { id: string; role?: "instructor" | "student"; provider_role?: "student" },
+	) {
+		const { id, ...set } = change;
+		const held = await holdOpen(async (trx) => {
+			await trx.updateTable("users").set(set).where("id", "=", id).execute();
+		});
+		const linking = call(carol.jar, "POST", `/admin/users/${ssoId}/links`, {
+			courseUserId,
+		});
+		try {
+			await expect.poll(() => someoneWaits(world.db)).toBe(true);
+		} finally {
+			await held.commit();
+		}
+		return linking;
+	}
+
+	/** Nothing a refused link would have moved, archived or ended has changed. */
+	async function expectUntouched(course: { id: string; workspaceId: string }) {
+		expect(await world.db.selectFrom("account_links").selectAll().execute()).toEqual(
+			[],
+		);
+		const workspace = await world.db
+			.selectFrom("workspaces")
+			.select("archived_at")
+			.where("id", "=", course.workspaceId)
+			.executeTakeFirstOrThrow();
+		expect(workspace.archived_at).toBeNull();
+		const memberships = await world.db
+			.selectFrom("lti_memberships")
+			.select("user_id")
+			.where("user_id", "=", course.id)
+			.execute();
+		expect(memberships).toHaveLength(1);
+		const sessions = await world.db
+			.selectFrom("sessions")
+			.select("id")
+			.where("user_id", "=", course.id)
+			.execute();
+		expect(sessions).toHaveLength(1);
+	}
+
+	test("an SSO account raised to instructor while the link waits is refused", async () => {
+		const carol = await signIn("carol");
+		const alice = await signIn("alice");
+		const course = await courseAccount();
+		const res = await linkDuring(carol, alice.id, course.id, {
+			id: alice.id,
+			role: "instructor",
+		});
+		expect(res.statusCode).toBe(400);
+		expect(res.json().message).toContain("higher role");
+		await expectUntouched(course);
+	});
+
+	test("a course account whose last launch drops to student while the link waits is refused", async () => {
+		const carol = await signIn("carol");
+		const alice = await signIn("alice");
+		await world.db
+			.updateTable("users")
+			.set({ role: "instructor", granted_role: "instructor" })
+			.where("id", "=", alice.id)
+			.execute();
+		const course = await courseAccount();
+		await world.db
+			.updateTable("users")
+			.set({ provider_role: "instructor", role: "instructor" })
+			.where("id", "=", course.id)
+			.execute();
+		const res = await linkDuring(carol, alice.id, course.id, {
+			id: course.id,
+			provider_role: "student",
+		});
+		expect(res.statusCode).toBe(400);
+		expect(res.json().message).toContain("higher role");
+		await expectUntouched(course);
+	});
+
+	test("an equal role still links when the rows change but the roles do not", async () => {
+		const carol = await signIn("carol");
+		const alice = await signIn("alice");
+		const course = await courseAccount();
+		const res = await linkDuring(carol, alice.id, course.id, {
+			id: alice.id,
+			role: "student",
+		});
+		expect(res.statusCode).toBe(200);
+		expect(res.json().links).toMatchObject([{ courseUserId: course.id }]);
 	});
 
 	test("unlinking a link that does not exist is 404", async () => {

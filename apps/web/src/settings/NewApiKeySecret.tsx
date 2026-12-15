@@ -21,7 +21,7 @@ export function NewApiKeySecret({
 	renewed: boolean;
 	onDone: () => void;
 }) {
-	const command = claudeCommand(window.location.origin, created.secret);
+	const command = claudeCommand(window.location.origin);
 	return (
 		<section
 			className="pk-key-secret grid gap-3"
@@ -57,9 +57,14 @@ export function NewApiKeySecret({
 				/>
 			</div>
 			<h4 className="pk-text-label m-0 text-ink">Use it with Claude Code</h4>
-			<p className="pk-text-compact m-0 text-ink-muted">
-				Run this in a terminal to add Portikus as an MCP server. It holds the secret, so
-				do not share it.
+			<p
+				className="pk-text-compact m-0 text-ink-muted"
+				data-testid="api-key-claude-steps"
+			>
+				Copy the command and run it in a terminal to add Portikus as an MCP server. The
+				terminal then looks idle: it is waiting for the key. Press Copy secret above,
+				paste the key and press Enter. The command does not hold the key, so it stays
+				out of your shell history.
 			</p>
 			<pre
 				className="pk-key-code pk-mono-small m-0"

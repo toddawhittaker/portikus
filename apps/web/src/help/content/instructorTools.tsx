@@ -123,8 +123,12 @@ export const API_KEYS_TOPIC: HelpPart["topics"][number] = {
 					<strong>Two-step sign-in code</strong> or use a passkey.
 				</li>
 				<li>
-					Choose <strong>Copy secret</strong> at once. It starts with{" "}
-					<code className="pk-mono-body">portikus_</code> and is shown only once.
+					The secret starts with <code className="pk-mono-body">portikus_</code> and is
+					shown only once. Keep the screen open and choose <strong>Copy command</strong>
+					. Run it in a terminal to add Portikus as an MCP server; the terminal then
+					looks idle, because it is waiting for the key. Press{" "}
+					<strong>Copy secret</strong>, paste the key and press Enter. The command does
+					not hold the key, so it stays out of your shell history.
 				</li>
 				<li>
 					<strong>Renew</strong> restarts a key's time and keeps its secret. With a

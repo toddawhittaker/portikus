@@ -72,6 +72,7 @@ that is not a gap in something built goes in a GitHub issue instead.
 - **Epic 101, network usage and limits.** The Users tab shows each account's and each workspace's CPU, network and storage use over 1, 5 or 15 minutes; a network guard slows a workspace over its average upload or download budget, summed across reboots, judged per direction and lifted when the guard is turned off; workspace network caps are split into upload and download; host traffic shaping (HTB with cake and fq_codel) keeps workspace uploads from starving the tunnel and reports through a self-healing status timer; every workspace limit (CPU, memory, processes, upload, download, home and Docker sizes) is a Settings value, and each workspace now gets 4 GiB of memory by default; backup retention is size-aware and set in Settings, and a restore checks each size (SPEC.md sections 18.3, 19.4, 20.1, 23.6, 24.9 and 26, ADR 0089).
 - **Epic 102, test cleanups and unreliable tests.** The API, worker and web suites use the shared test setup (`useApiWorld` gains `reset: false` for suites that seed once), `e2e/helpers.ts` is split by topic with shared helpers for repeated steps, every e2e lock wait goes through `holdSharedState` so another spec holding a lock no longer eats a test's budget, every test builds `ws-` names with `workspaceInstanceName`, the workspace-agent unit suite passes in any order, and the unreliable tests seen since Epic 90 are fixed at their cause: a terminal socket that marked a replaced pane disconnected, races in preview pick, tree drag, chat, terminal wheel and Settings accessibility scans, and a host-hardening port check that collided with the ephemeral port range (SPEC.md sections 9.1, 9.7 and 24.1, STACK.md section 13).
 - **Epic 103, fix batch.** The Users tab remembers its usage window per browser; Caddy answers a fixed `ok` on `/__portikus/ping` on every preview name except `clear.<suffix>`, so an uptime check adds no API errors; and `portikus-hosts-pin.service` restores the site's loopback line in `/etc/hosts` at every boot, instead of an edit to cloud-init's template (SPEC.md sections 20.1, 23 and 24.7).
+- **Epic 104, security batch 10.** The 32 findings of the 14 December 2026 security review are fixed: an administrator's reset link, a Dex "not found" reply, the link role check and the enrolment session recheck close their identity races, and the second-factor reset takes its locks in the enrolment order; helper terminals close when the access check stalls and agent-key uploads are serialized; the worker's retention lock has a time budget, every worker audit row is written in its state change's transaction, and kept alerts reach the install-time channels when the page's alert file is broken; the controller's readiness check refuses redirects and caps the reply; restore and recovery points use the held project directory; handoff notes go through the file helpers and Codex images get Claude's checks; the API key command no longer holds the key and secrets leave the browser's request cache; sign-out no longer leaves layouts behind (layouts are saved only for the signed-in owner), a helper's preview switch clears cookies, and dictation stops when voice input is turned off; restore re-applies the egress policy, the off-site marker is tied to its target, the smoke DNS check follows the egress mode, the worker reads only the `api_keys` columns it needs, and image keyrings are pinned by fingerprint; a package upgrade stops the worker when its grants fail, root jobs drop requests they cannot remove and write files in full, and the release checks signatures against the committed key; and the docs match the code (the single sign-on root-shell exemption, removals, student scope and the ADR index) (SPEC.md sections 5.3, 7.6, 9.7, 10.6, 15.8, 20.1, 20.3, 21.13, 23.5, 23.6, 24, 24.1 to 24.3, 24.6, 24.8, 24.9, 24.11, 24.13 and 25.10).
 
 ## Open items
 
@@ -94,6 +95,8 @@ that is not a gap in something built goes in a GitHub issue instead.
 - Accepted: Codex downloads rely on GitHub's digest and checksum file, with no signature check (ADR 0056).
 - During a database stall, ending a session reaches an owner's open preview streams up to about 35 seconds late, because owners fail open (ADR 0088).
 - The app cannot close a live-help helper's previous-student preview tab, because the window's opener is cut; the clearing page would have to cut it itself, so helpers are told to close it (#2819).
+- Accepted: while the database is stalled, a helper's terminal can stay open up to about 4 seconds after its access ends, not 2, because the deadline counts from the last good check's finish (#3146).
+- Accepted: a helper's preview switch is marked as cleared after a repeated clearing stop; there is no signal that the helper's tab reached the clearing host (#3161).
 
 ### Sign-in and courses
 
@@ -128,13 +131,14 @@ that is not a gap in something built goes in a GitHub issue instead.
 - The usage samples query scans the table sequentially; that is acceptable at the current size, and an index is the fix if the Health page slows.
 - Turning the network guard off lifts a stopped workspace's throttle only after its next start, about a minute later.
 - A missing byte counter reads as zero, so the guard sees no traffic in that direction and cannot trip it (ADR 0089).
+- The worker's background recovery points send no directory identity, so a folder swapped in at the project's name by the same student could be archived (`apps/worker/src/recovery.ts`).
 
 ### Files, editor and terminals
 
 - A terminal OSC 8 link to a non-web address is not a link to xterm, so a click shows no refusal message.
 - Live file updates in hidden and generated folders reach one level deep, at the project root only.
 - The destination of a create-folder or move can race, because Node has no `RENAME_NOREPLACE`.
-- Git, search, watch, checks, recovery, chat attachments and language servers still reopen a project folder by path after the agent's check, so a folder swapped in that moment is missed; file, archive and extract operations use held handles.
+- Git, search, watch, checks and language servers still reopen a project folder by path after the agent's check, so a folder swapped in that moment is missed; file, archive and extract operations use held handles.
 - The recovery diff reads the resolved path by name after its check, so a link the student swaps in at that moment can change what is read (within the student's own home).
 - Without a recorded creation time, a project folder's identity is its inode alone, so a folder deleted and remade can inherit the old share; the event, language server and check sockets do not send that identity.
 - A clone or template refused at the project limit in a race leaves its folder on disk without a row.
@@ -221,3 +225,4 @@ that is not a gap in something built goes in a GitHub issue instead.
 - `projects.state` and `projects.source` are typed as strings in the database schema, and the Vite dev proxy in `apps/web/vite.config.ts` lacks `/mcp`, `/openapi.json` and `/.well-known/portikus-preflight/*`.
 - CI's change classifier test (`scripts/ci-classifier.test.ts`) catches single infra files that app code reads, not whole-directory reads such as `infra/ansible`.
 - `apps/workspace-agent/src/chat/host.ts` is over 800 lines.
+- The `a11y-api-keys` light-mode contrast scan fails about one run in fifteen, on the epic base too.

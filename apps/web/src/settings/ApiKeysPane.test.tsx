@@ -1,5 +1,6 @@
 /** Settings, API keys (SPEC.md sections 24.8 and 24.13). */
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import type { QueryClient } from "@tanstack/react-query";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { json, renderWithQuery, stubFetch } from "../test-utils.js";
 import { ApiKeysPane } from "./ApiKeysPane.js";
@@ -201,9 +202,12 @@ test("creating shows the secret once with a Claude Code command, then it is gone
 	await waitFor(() => expect(document.activeElement?.id).toBe("api-key-secret-title"));
 	expect(within(secret).getByTestId("api-key-secret-value").textContent).toBe(SECRET);
 	expect(secret.textContent).toContain("only time Portikus shows it");
-	expect(within(secret).getByTestId("api-key-claude-command").textContent).toBe(
-		`claude mcp add --transport http portikus ${window.location.origin}/mcp --header "Authorization: Bearer ${SECRET}"`,
+	const command = within(secret).getByTestId("api-key-claude-command").textContent;
+	expect(command).toBe(
+		`read -rs PORTIKUS_KEY && claude mcp add --transport http portikus ${window.location.origin}/mcp --header "Authorization: Bearer $PORTIKUS_KEY"; unset PORTIKUS_KEY`,
 	);
+	expect(command).not.toContain(SECRET);
+	expect(secret.textContent).toContain("paste the key");
 	expect(calls.find((call) => call.method === "POST")?.body).toEqual({
 		name: "Codex",
 		scope: "write",
@@ -213,6 +217,35 @@ test("creating shows the secret once with a Claude Code command, then it is gone
 	fireEvent.click(screen.getByTestId("api-key-secret-done"));
 	expect(screen.queryByTestId("api-key-secret")).toBeNull();
 	expect(document.body.textContent).not.toContain(SECRET);
+});
+
+test("Copy command puts a command without the key on the clipboard; Copy secret copies the key", async () => {
+	const writeText = vi.fn(async (_text: string) => {});
+	vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+	renderWithQuery(<ApiKeysPane highlightId={null} needsSecondFactor={false} />);
+	await openCreate();
+	fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Codex" } });
+	fireEvent.click(screen.getByTestId("api-key-create-submit"));
+	const secret = await screen.findByTestId("api-key-secret");
+	fireEvent.click(within(secret).getByRole("button", { name: "Copy command" }));
+	await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+	expect(String(writeText.mock.calls[0]?.[0])).toContain("read -rs PORTIKUS_KEY");
+	expect(String(writeText.mock.calls[0]?.[0])).not.toContain(SECRET);
+	fireEvent.click(within(secret).getByTestId("api-key-copy"));
+	await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(SECRET));
+});
+
+test("the Claude Code steps say to run the command first, then copy the secret at the idle prompt", async () => {
+	renderWithQuery(<ApiKeysPane highlightId={null} needsSecondFactor={false} />);
+	await openCreate();
+	fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Codex" } });
+	fireEvent.click(screen.getByTestId("api-key-create-submit"));
+	const steps = (await screen.findByTestId("api-key-claude-steps")).textContent ?? "";
+	// Copying the secret first and the command second would paste the command at the hidden prompt.
+	expect(steps).toMatch(
+		/Copy the command.*looks idle.*waiting for the key.*Copy secret above.*paste the key/s,
+	);
+	expect(steps).toContain("stays out of your shell history");
 });
 
 test("a Dex local-password account sends its code with the new key", async () => {
@@ -763,5 +796,93 @@ describe("the create form's period choices follow the access (SPEC.md section 20
 		await openCreate();
 		fireEvent.click(screen.getByRole("radio", { name: /^Destructive/ }));
 		expect(screen.getByTestId("api-key-period-fixed").textContent).toContain("30 days");
+	});
+});
+
+/** Everything the mutation cache still holds, as one string. */
+function heldByMutations(client: QueryClient): string {
+	return client
+		.getMutationCache()
+		.getAll()
+		.map(
+			(mutation) =>
+				JSON.stringify(mutation.state.variables ?? null) +
+				JSON.stringify(mutation.state.data ?? null),
+		)
+		.join("");
+}
+
+describe("secrets leave the mutation cache (SPEC.md section 24.1)", () => {
+	test("a new key's secret is on screen but not in the cache, and stays out after Done", async () => {
+		const client = renderWithQuery(
+			<ApiKeysPane highlightId={null} needsSecondFactor={false} />,
+		);
+		await openCreate();
+		fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Codex" } });
+		fireEvent.click(screen.getByTestId("api-key-create-submit"));
+		await screen.findByTestId("api-key-secret");
+		await waitFor(() => expect(heldByMutations(client)).not.toContain(SECRET));
+		fireEvent.click(screen.getByTestId("api-key-secret-done"));
+		await waitFor(() => expect(heldByMutations(client)).not.toContain(SECRET));
+	});
+
+	test("a rejected code leaves the cache once the form shows the error", async () => {
+		const client = renderWithQuery(
+			<ApiKeysPane highlightId={null} needsSecondFactor />,
+		);
+		await openCreate();
+		fireEvent.change(screen.getByLabelText("Name"), { target: { value: "CI" } });
+		fireEvent.change(screen.getByLabelText("Two-step sign-in code"), {
+			target: { value: "000000" },
+		});
+		fireEvent.click(screen.getByTestId("api-key-create-submit"));
+		expect(await screen.findByText("That code is not right.")).toBeTruthy();
+		await waitFor(() => expect(heldByMutations(client)).not.toContain("000000"));
+	});
+
+	test("a passkey-made key's secret is not left in the cache", async () => {
+		const client = renderWithQuery(
+			<ApiKeysPane highlightId={null} needsSecondFactor />,
+		);
+		await openCreate();
+		fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Laptop" } });
+		fireEvent.click(await screen.findByTestId("api-key-passkey"));
+		await screen.findByTestId("api-key-secret");
+		await waitFor(() => expect(heldByMutations(client)).not.toContain(SECRET));
+	});
+
+	test("a rotated key's new secret and the code sent with it are not left in the cache", async () => {
+		const client = renderWithQuery(
+			<ApiKeysPane highlightId={null} needsSecondFactor />,
+		);
+		await screen.findByTestId("api-key-portikus_aaaa");
+		fireEvent.click(
+			row("portikus_aaaa").getByRole("button", { name: "Renew with a new secret…" }),
+		);
+		const confirm = await screen.findByTestId("api-key-rotate-confirm");
+		fireEvent.change(within(confirm).getByLabelText("Two-step sign-in code"), {
+			target: { value: "123456" },
+		});
+		fireEvent.click(
+			within(confirm).getByRole("button", { name: "Renew with a new secret" }),
+		);
+		await screen.findByTestId("api-key-secret");
+		await waitFor(() => {
+			const held = heldByMutations(client);
+			expect(held).not.toContain("portikus_dddd_new");
+			expect(held).not.toContain("123456");
+		});
+	});
+
+	test("leaving the page while the secret is shown drops it from the cache", async () => {
+		const client = renderWithQuery(
+			<ApiKeysPane highlightId={null} needsSecondFactor={false} />,
+		);
+		await openCreate();
+		fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Codex" } });
+		fireEvent.click(screen.getByTestId("api-key-create-submit"));
+		await screen.findByTestId("api-key-secret");
+		cleanup();
+		await waitFor(() => expect(heldByMutations(client)).not.toContain(SECRET));
 	});
 });
