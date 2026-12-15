@@ -76,6 +76,32 @@ describe("handoff notes", () => {
 	});
 });
 
+describe("a rewrite never goes through a linked parent folder", () => {
+	test.each([".portikus", ".portikus/handoffs"])(
+		"%s swapped for a link to another project folder is refused",
+		async (linked) => {
+			const path = await writeHandoffNote(project, "first", NOW);
+			// A real copy of the note's folders elsewhere in the project, so the
+			// write would land inside the project if the link were followed.
+			await mkdir(join(project, "elsewhere", "handoffs"), { recursive: true });
+			const copy = join(project, "elsewhere", path.split("/").slice(1).join("/"));
+			await writeFile(copy, "copy");
+			if (linked === ".portikus") {
+				await rm(join(project, ".portikus"), { recursive: true });
+				await symlink(join(project, "elsewhere"), join(project, ".portikus"));
+			} else {
+				await rm(join(project, ".portikus", "handoffs"), { recursive: true });
+				await symlink(
+					join(project, "elsewhere", "handoffs"),
+					join(project, ".portikus", "handoffs"),
+				);
+			}
+			await expect(rewriteHandoffNote(project, path, "changed")).rejects.toThrow();
+			await expect(readFile(copy, "utf8")).resolves.toBe("copy");
+		},
+	);
+});
+
 describe("a handoff note path is checked before it is read or written", () => {
 	test.each([
 		"../../.codex/auth.json",

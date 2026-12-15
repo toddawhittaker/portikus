@@ -168,7 +168,7 @@ restart_unit() { # VERB UNIT
 
 # A running worker restarts only once its grants are in place; without them it
 # would keep whatever privileges the last release left, so it stays stopped
-# until setup starts it. STATUS is apply_worker_grants's exit status.
+# until 'portikus setup' starts it. STATUS is apply_worker_grants's exit status.
 restart_worker() { # STATUS
 	case " $running " in
 		*" portikus-worker.service "*) ;;
@@ -177,8 +177,11 @@ restart_worker() { # STATUS
 	if [ "$1" = 0 ]; then
 		restart_unit restart portikus-worker.service
 	else
-		systemctl stop portikus-worker.service || true
-		echo "portikus: the worker is stopped until its database privileges are set; setup will start it" >&2
+		if systemctl stop portikus-worker.service; then
+			echo "portikus: the worker is stopped until its database privileges are set; run 'sudo portikus setup' to set them and start it" >&2
+		else
+			echo "portikus: could not stop the worker, which may still hold its old database privileges; run 'sudo portikus setup'" >&2
+		fi
 	fi
 }
 
