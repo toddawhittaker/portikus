@@ -20,6 +20,7 @@ import { RESET_NOTICE_TITLES } from "../admin/reset-notice.js";
 import { toAuthOptions } from "../auth-options.js";
 import { buildServer } from "../server.js";
 import { failAuditFor } from "../testing/fail-audit.js";
+import { holdOpen, someoneWaits } from "../testing/held-transaction.js";
 import { stubDex } from "../testing/stub-dex.js";
 import { PUBLIC_URL, testConfig, useApiWorld } from "../testing/test-support.js";
 
@@ -144,6 +145,48 @@ dbDescribe("Reset two-factor sign-in", () => {
 		expect(notice?.body).toMatch(
 			/^An administrator reset your two-factor sign-in on \d{4}-\d{2}-\d{2}\. If you did not ask for this, tell your instructor or the site administrator\.$/,
 		);
+	});
+
+	test("takes the account's lock before it touches a session row (SPEC.md section 24)", async () => {
+		// The enrolment confirm locks the account, then the enrolling session. The
+		// reset must take them in the same order, or the two deadlock.
+		const carol = await adminJar();
+		const hal = await dexAccount(crypto.randomUUID(), "hal@example.edu", "student");
+		await world.db
+			.insertInto("user_second_factors")
+			.values({ user_id: hal, kind: "totp", secret: "s", label: "phone" })
+			.execute();
+		await createSession(world.db, hal, 3600, { method: "oidc", courseUserId: null });
+		const held = await holdOpen(async (trx) => {
+			await trx
+				.selectFrom("users")
+				.select("id")
+				.where("id", "=", hal)
+				.forUpdate()
+				.execute();
+		});
+		const resetting = post(carol, `/admin/dex-users/${hal}/reset-second-factor`);
+		try {
+			await expect.poll(() => someoneWaits(world.db)).toBe(true);
+			// A session row the reset has already changed or deleted is locked by it.
+			const free = await world.db
+				.selectFrom("sessions")
+				.select("id")
+				.where("user_id", "=", hal)
+				.forUpdate()
+				.skipLocked()
+				.execute();
+			expect(free).toHaveLength(1);
+		} finally {
+			await held.commit();
+		}
+		expect((await resetting).statusCode).toBe(200);
+		const left = await world.db
+			.selectFrom("sessions")
+			.select("id")
+			.where("user_id", "=", hal)
+			.execute();
+		expect(left).toEqual([]);
 	});
 
 	test("refuses the caller's own account and an account with no Dex password", async () => {
