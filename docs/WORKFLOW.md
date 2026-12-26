@@ -558,8 +558,9 @@ step 8).
   Application checks rather than after it. A
   last job with the required name "Browser end-to-end tests" passes only
   when every shard passed. The Playwright browser download is cached. Each
-  job checks the runner image for the libraries Chromium needs and installs
-  only the missing ones, through `.github/actions/apt-install`.
+  job asks Playwright which of Chromium's libraries are missing or outdated
+  on the runner image, and `.github/actions/apt-install` installs only the
+  missing ones.
   Skipped until the script exists.
 - **Infrastructure checks**: `infra/tests/run-checks.sh` runs `tofu fmt`
   and `tofu validate`, ansible-lint, shellcheck, the Python checks and the

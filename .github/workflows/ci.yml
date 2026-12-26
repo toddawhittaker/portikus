@@ -404,10 +404,10 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
       # Skip --with-deps: it runs apt-get update against Ubuntu's mirrors, which
-      # stalls when they are slow. A runner image can lack a library headless
-      # Chromium needs, so list what is missing and install only that from the
-      # cached packages. Missing fonts are for non-Latin scripts, which no test
-      # needs.
+      # stalls when they are slow. Playwright's dry run also lists an installed
+      # library that has a newer version, so its list must not fail the job; the
+      # apt-install action skips what is installed and installs what is truly
+      # missing. Missing fonts are for non-Latin scripts, which no test needs.
       - id: chromium
         if: needs.changes.outputs.app == 'true'
         timeout-minutes: 5
