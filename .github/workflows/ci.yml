@@ -403,11 +403,13 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-      # The runner image already has the libraries headless Chromium needs, so
-      # skip --with-deps: it runs apt-get update, which stalls when Ubuntu's
-      # mirrors are slow. The image lacks only extra fonts for non-Latin
-      # scripts, which no test needs; the check fails if a library goes missing.
-      - if: needs.changes.outputs.app == 'true'
+      # Skip --with-deps: it runs apt-get update against Ubuntu's mirrors, which
+      # stalls when they are slow. A runner image can lack a library headless
+      # Chromium needs, so list what is missing and install only that from the
+      # cached packages. Missing fonts are for non-Latin scripts, which no test
+      # needs.
+      - id: chromium
+        if: needs.changes.outputs.app == 'true'
         timeout-minutes: 5
         run: |
           pnpm exec playwright install --only-shell chromium
@@ -417,7 +419,13 @@ jobs:
           if echo "$out" | grep -q 'All system dependencies are installed.'; then exit 0; fi
           if ! echo "$out" | grep -q 'Missing system dependencies'; then echo "Unexpected output:"; echo "$out"; exit 1; fi
           missing=$(echo "$out" | grep '^  ' | grep -Ev '^  x?fonts-' || true)
-          if [ -n "$missing" ]; then echo "The runner image lacks libraries Chromium needs:"; echo "$missing"; exit 1; fi
+          echo "missing=$(echo $missing)" >> "$GITHUB_OUTPUT"
+      - name: Install the libraries Chromium lacks
+        if: needs.changes.outputs.app == 'true' && steps.chromium.outputs.missing != ''
+        timeout-minutes: 5
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ${{ steps.chromium.outputs.missing }}
       # The Playwright servers run the compiled output, and Vite serves the
       # ui package's theme and fonts from its dist, so build both first. The
       # stand-in preview gateway serves the built wrapper page, so build that
