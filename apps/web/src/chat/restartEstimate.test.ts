@@ -66,6 +66,8 @@ test("the reference values", () => {
 test("price ratios by agent, model and cache length", () => {
 	expect(priceRatios("claude", "claude-opus-5-5", 3600)).toEqual(ONE_HOUR);
 	expect(priceRatios("claude", "claude-sonnet-5-5", 300)).toEqual(FIVE_MINUTES);
+	expect(priceRatios("claude", "claude-opus-5-6", 3600)).toEqual(ONE_HOUR);
+	expect(priceRatios("claude", "claude-sonnet-5-6", 300)).toEqual(FIVE_MINUTES);
 	expect(priceRatios("claude", "claude-fable-5", 300).read).toBe(0.025);
 	expect(priceRatios("claude", "claude-mythos-5", null).read).toBe(0.025);
 	expect(priceRatios("claude", "claude-other", null)).toEqual({

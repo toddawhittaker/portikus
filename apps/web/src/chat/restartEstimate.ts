@@ -37,7 +37,9 @@ export interface PriceRatios {
 const PRICE_TABLE = {
 	claude: {
 		readByModel: [
+			{ contains: "opus-5-6", read: 0.05 },
 			{ contains: "opus-5-5", read: 0.05 },
+			{ contains: "sonnet-5-6", read: 0.05 },
 			{ contains: "sonnet-5-5", read: 0.05 },
 			{ contains: "fable-5", read: 0.025 },
 			{ contains: "mythos-5", read: 0.025 },
