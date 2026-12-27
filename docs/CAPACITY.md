@@ -6,6 +6,7 @@ This note records how Portikus behaves with many students working at once, and w
 
 - **Target:** 25 active workspaces (SPEC.md section 25.2).
 - **Smallest server that holds the class:** 8 vCPUs and 16 GiB of RAM, with a 200 GiB data disk (20 GiB of RAM for 25 Agentic students with code help). Because a real coding agent uses more memory than the load test's stand-in, docs/OPERATIONS.md, "Host hardware for a class of about 24", recommends 24 to 32 GiB and 12 or more vCPUs. The retired pilot VM, where the first runs were made, had 4 vCPUs and 8 GiB, which cannot hold 25. The lab VM has 32 GiB ("Twenty-four students on 16 cores and 32 GB", below).
+- **If students run end-to-end test suites, size for CPU first.** The load test leaves those out. Measured on 16 vCPUs, about 8 suites at once is the practical limit. For a class of 24 to 30, plan on 32 vCPUs and 64 GiB. See "End-to-end test suites and CPU" below.
 - **Once workspaces are running, the target is met with a wide margin.** At 25 and at 40 workspaces, every steady-state latency was far inside its limit, and nothing failed.
 - **Code help (the language servers) answers fast but costs memory.** On a 16 GiB VM with 25 students, completions came back at a p95 of 124 ms for Python and 54 ms for TypeScript, far inside the 1 second target. But with a coding agent running for each student, free memory fell to 945 MiB, below the 2 GiB the target asks for. The three servers add about 240 MiB per student. The target is stated by course profile (SPEC.md section 8.7): a 16 GiB server holds 25 students in a Traditional course, which has no coding agent, and about 23 in an Agentic course; 25 Agentic students need 20 GiB. See "Code help on a 16 GiB VM" below.
 - **An 8 GiB server, the retired pilot's size, cannot hold a full class with code help on.** At about 550 MiB per student with code help, 8 GiB holds about nine students with the 2 GiB reserve. An administrator can untick languages under Student tools on the Settings tab, which shows the memory each one costs and how many students the server holds.
@@ -201,6 +202,120 @@ A stand-in coding agent is lighter than a real one. If every student's real agen
 **CPU.** The 25-student runs used between 8% and 37% of their vCPUs at steady state, and the 8 vCPU run (with code help) had a start p95 of 6 962 ms against the 10 000 ms target. Each workspace may use 2 cores while building, so by the same rule that lets three students build at full speed on 8 vCPUs, 16 cores let about seven. The platform's slice weight keeps the site responsive when the cores are all busy ("When the VM is busy").
 
 **Student storage.** The lab's disk for student files is 500 GB, which is about 465 GiB. The thin pool is 90% of the disk, so about 419 GiB. Of that, 24 started workspaces take about 26 GiB (1.1 GiB each) and the backup's staging volume 30 GiB, leaving about 363 GiB for student files, or about 15 GiB per student. The default home quota is 25 GiB. So the disk holds 24 students unless more than about 14 of them fill their whole quota. The pool warns the administrator at 70% full and refuses new workspaces at 90% ("When the storage pool fills"). The 500 GB is under half of the 1 000 GiB that docs/INSTALL.md suggests for 24, so watch the Health tab during the first weeks.
+
+## End-to-end test suites and CPU
+
+The load test leaves out browser tests, builds and installs. In a course where students run end-to-end tests, those decide the size of the server, so they were measured separately. This section is the full record of that benchmark, so it need not be run again to answer a sizing question.
+
+### How many students this supports
+
+**For a class of 24 to 30, give the VM 32 vCPUs and 64 GiB.** The benchmark below measured the present VM. Everything in this subsection is worked out from it, not measured. It assumes that:
+
+- the CPU change in "Why a workspace gets four visible CPUs" below is in place;
+- the host runs at full clock speed ("The host's clock speed" below);
+- the data disk keeps up, which is the least certain part;
+- a suite may take up to twice as long as it does alone (about 30 minutes instead of 15).
+
+What matters is how many students run a whole suite at the same moment:
+
+| vCPUs | Suites at once, up to 1.5 times as long | Up to 2 times as long | Class size if a third test at once | If half do | If all do |
+|---|---|---|---|---|---|
+| 16 (today) | 7 to 8 | 11 to 12 | 33 to 36 | 22 to 24 | 11 to 12 |
+| 32 | 12 to 15 | 17 to 22 | 51 to 66 | 34 to 44 | 17 to 22 |
+| 40 | 14 to 18 | 20 to 26 | 60 to 78 | 40 to 52 | 20 to 26 |
+
+The class sizes are the "up to 2 times" column divided by the share testing. Memory is a second limit, and the smaller of the two applies. This table uses the cautious 1 104 MiB per student from "Twenty-four students on 16 cores and 32 GB", 1.6 GiB more for each student who is testing (the measured peak of program memory per suite), and 4 GiB for the platform and the reserve:
+
+| VM memory | A third testing | Half testing | All testing |
+|---|---|---|---|
+| 32 GiB (today) | 17 | 14 | 10 |
+| 48 GiB | 27 | 23 | 16 |
+| 64 GiB | 37 | 31 | 22 |
+| 96 GiB | 57 | 48 | 34 |
+
+Putting the two together:
+
+| VM | Class it supports, a third to half testing at once | Limited by |
+|---|---|---|
+| 16 vCPUs, 32 GiB (today) | 14 to 17 | memory |
+| 16 vCPUs, 64 GiB | 22 to 36 | CPU at half; about even at a third |
+| **32 vCPUs, 64 GiB** | **31 to 37** | memory |
+| 40 vCPUs, 96 GiB | 40 to 57 | CPU at half, memory at a third |
+
+- The recommendation of 24 to 30 leaves a margin below the 31 to 37 worked out, because the disk was already busy.
+- For all 24 to test at the same moment, plan on 40 vCPUs and 80 GiB. That is at the edge of what one host of this kind does.
+- The memory figures are cautious. The benchmark itself held 16 suites in 32 GiB with 6 GB free, but with no coding agents, language servers or Docker containers running.
+- The host (`pve1`) has 24 cores and 48 threads. Two threads on one core do less than two cores, and other VMs share them, so more than about 40 vCPUs gains little. Beyond that, add a second compute server (docs/MULTI-SERVER-PLAN.md).
+
+### The benchmark
+
+Run on the lab VM on 2026-12-26 and 27, package `0.1.2529+g4847c9ed5`: 16 vCPUs, 32 GB, on `pve1`, an HPE ProLiant DL380 Gen9 with two Xeon E5-2670 v3 processors (24 cores, 48 threads). Student storage is on a pool of spinning disks.
+
+- **Workspaces.** Temporary containers from the real workspace image, with the real limits: `limits.cpu: 2`, 4 GiB, 2,000 processes and 50 MB/s of disk. They ran in their own Incus project, all starting a suite at the same moment.
+- **Suite.** 314 browser tests from 157 files of Foreman, a Go web application, at commit `0ae3834d`. They are a fixed random sample of tests that took 3.5 seconds or less. Playwright 1.64.1, 2 workers, no retries, 30 seconds allowed per test.
+- **Watching.** A sampler read CPU, memory, disk and pressure figures every second, and requested `/health`, the sign-in page and its script every second.
+
+| Suites at once | 1 | 4 | 8 | 16 | 24 (stopped at 38 min) |
+|---|---|---|---|---|---|
+| Median run time (min) | 14.9 | 18.7 | 22.6 | 42.3 | none finished |
+| Slowest run (min) | 14.9 | 18.7 | 33.7 | 42.6 | none finished |
+| Median slowdown | 1.0 | 1.26 | 1.52 | 2.85 | about 5.1 (same tests compared) |
+| Tests passed | 314 | 1 252 | 2 495 | 4 944 | 1 693 |
+| Tests failed | 0 (see below) | 4 (0.3%) | 17 (0.7%) | 80 (1.6%) | 1 249 (42%) |
+| Failures that were timeouts | 0 | 2 | 11 | 54 | 1 219 |
+| VM CPU busy | 17% | 49% | 79% | 99% | 94% |
+| CPU pressure (some) | 45% | 49% | 58% | 92% | 84% |
+| Memory pressure (some) | 0% | 0% | 0% | 1% | 27% |
+| I/O pressure (some) | 6% | 13% | 19% | 23% | 56% |
+| Lowest available memory (GB) | 27.6 | 22.4 | 16.2 | 6.1 | 2.2 |
+| Data disk busy | 34% | 80% | 94% | 94% | 89% |
+| Data disk write wait (ms) | 5.5 | 6.5 | 8.5 | 9.1 | 8.6 |
+| CPU used, share of 2 CPUs | 93% | 88% | 84% | 47% | 29% |
+| CPU seconds per suite, median | 1 655 | 1 984 | 2 261 | 2 375 | not finished |
+| `/health` p50 / p95 / worst (ms) | 23 / 38 / 44 | 24 / 41 / 541 | 27 / 47 / 75 | 42 / 101 / 369 | 41 / 86 / 413 |
+
+- **About 8 suites at once is the practical limit of the VM as it was.** At 16 the limit is CPU. At 24 memory runs short too: programs are pushed out and read back from disk, and tests fail in large numbers. A student would take those failures for faults in their own code.
+- **The site stayed fast.** No request failed at any level.
+- **The disk was already busy at 4 and 8 suites**, while CPUs were spare. More vCPUs alone may therefore gain less than the estimates say.
+- **Program memory** peaked at about 1.6 GiB per suite at every finished level. Nothing was killed for lack of memory at the levels up to 16.
+- **The resource guard** (ADR 0032) throttles a workspace that averages over 80% CPU for 30 minutes. One suite ends sooner, but suites run back to back on a quiet server would trip it.
+
+What the benchmark does not cover:
+
+- Each level ran once, so the variation between runs is unknown.
+- Tests longer than 3.5 seconds, about a third of those that passed, were left out. A whole suite could time out more often.
+- One more test failed at the first level because of a race in the test itself. It was dropped from the later levels and from the table.
+- Compiling, installing packages, Docker and network traffic were not included, nor were signed-in pages of Portikus or its database.
+- Two of the 24 containers in the last level saved no results.
+- Foreman refuses to work in a workspace's 1 GB `/tmp`, so `TMPDIR` pointed at the home volume.
+
+### Why a workspace gets four visible CPUs
+
+`limits.cpu: 2` on its own does not mean "two CPUs' worth of time". Incus ties the container to two particular CPUs, and picks them by how many containers each CPU has, not by how busy it is. In the 8-suite level, two containers were tied to the same pair and took about 33.5 and 33.7 minutes while the other six took about 22.5. With 24 workspaces open on 16 CPUs, about three share each pair, so two students testing can collide while other CPUs sit idle.
+
+The chosen fix (Todd, 2026-12-27) keeps the limit at 2 CPUs' worth of time but lets a workspace use any of 4 CPUs: `limits.cpu: 4` with `limits.cpu.allowance: 200ms/100ms`. Rejected:
+
+- **Leaving it.** No work, but the collisions stay.
+- **A time limit with every CPU visible.** It shares best, but programs size themselves by the CPUs they see. Sixteen build or test workers in a 4 GiB workspace could run it out of memory. Playwright starts one worker for every two visible CPUs, so four gives the 2 workers measured here.
+
+The change removes most collisions. It does not raise the ceiling when every CPU is busy, as at 16 suites.
+
+### The host's clock speed
+
+Every figure here was taken at full clock speed. On 2026-12-27 the host's own counters (APERF and MPERF) showed, under a short load in the VM:
+
+| Busy threads | Clock | Processor power, each of the two |
+|---|---|---|
+| 1 | 2.95 to 3.07 GHz | 30 to 49 W |
+| 8 | 2.73 to 2.75 GHz | 54 to 60 W |
+| 16 | 2.60 GHz, this processor's all-core limit | 71 to 75 W of 120 W |
+
+The Linux governor was `performance` on all 48 threads, turbo was on, and there had been no thermal throttling since the boot on 2026-11-24.
+
+The server's management controller (iLO) shows **Static Low Power Mode**, which is wanted while the server is in an office, because it keeps the fans quiet. It was not in force; it probably waits for a host reboot. Once it is, expect about 1.2 GHz under load, which means less than half this capacity: about 3 to 4 suites at once on 16 vCPUs, each taking more than twice as long (estimated). Before the class starts:
+
+1. Set the iLO Power Regulator to OS Control Mode, keep Turbo Boost enabled in the BIOS, and reboot the host.
+2. Check the clock under load again. Only then compare any new measurement with this section.
 
 ## Backups on a local disk
 
