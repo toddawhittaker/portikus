@@ -126,6 +126,9 @@ each workspace's limits again within seconds:
 sudo runuser -u postgres -- psql -d portikus -c 'UPDATE workspaces SET limits_applied = NULL;'
 ```
 
+Run it once more after upgrading again. Otherwise a workspace whose CPU limit
+was changed on the old version keeps the limit it had before.
+
 ## Deploying
 
 **A server installed with apt** (docs/INSTALL.md), the lab VM included, is
