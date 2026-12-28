@@ -174,6 +174,76 @@ function harness(opts: {
 	};
 }
 
+// SPEC.md 19.4: a share of 100% is the whole limit, which Incus reports as no throttle.
+test.skipIf(skip)(
+	"a throttle at a 100% share writes nothing tick after tick",
+	async () => {
+		const ws = await insertWorkspace({
+			guard_config: JSON.stringify({ windowMinutes: 5, throttleSharePercent: 100 }),
+		});
+		const h = harness({ instance: ws.instance, busy: () => 1 });
+		await h.tick();
+		await h.steps(8);
+		expect((await row(ws.id)).cpu_throttle).toMatchObject({
+			sharePercent: 100,
+			allowance: "400ms/100ms",
+		});
+		expect(h.allowanceCalls()).toHaveLength(0);
+		expect((await audits(ws.id)).map((a) => a.action)).toEqual([
+			"workspace.cpu_throttled",
+		]);
+	},
+);
+
+// SPEC.md 19.4: the slice is a share of the limit in force, not of the one at throttle time.
+test.skipIf(skip).each([
+	{ from: 4, to: 1, stored: "100ms/100ms", wanted: "25ms/100ms" },
+	{ from: 2, to: 4, stored: "50ms/100ms", wanted: "100ms/100ms" },
+])(
+	"a throttle follows a site CPU limit change from $from to $to",
+	async ({ to, stored, wanted }) => {
+		const ws = await insertWorkspace({
+			cpu_throttle: JSON.stringify({
+				at: new Date(T0).toISOString(),
+				averagePercent: 100,
+				thresholdPercent: 80,
+				windowMinutes: 30,
+				sharePercent: 25,
+				allowance: stored,
+			}),
+		});
+		const controller = new FakeControllerClient();
+		const { logger } = collectingLogger();
+		const usage: InstanceUsage = {
+			name: ws.instance,
+			cpuUsageNs: MINUTE_NS,
+			bootMarker: 7,
+			cpuLimit: to,
+			memoryBytes: GiB,
+			memoryLimitBytes: 4 * GiB,
+			cpuAllowance: stored,
+			rxBytes: 0,
+			txBytes: 0,
+		};
+		controller.usageResult = [usage];
+		const tick = createGuard({
+			db: tdb.db,
+			controller,
+			logger,
+			now: () => new Date(T0),
+		});
+		const writes = () => controller.calls.filter((c) => c.method === "setCpuAllowance");
+
+		await tick();
+		expect(writes().map((c) => c.args)).toEqual([[ws.instance, wanted]]);
+
+		// Once Incus holds it, nothing more is written.
+		controller.usageResult = [{ ...usage, cpuAllowance: wanted }];
+		await tick();
+		expect(writes()).toHaveLength(1);
+	},
+);
+
 test.skipIf(skip)(
 	"a steady 100% workspace is throttled at the first full window, not before",
 	async () => {

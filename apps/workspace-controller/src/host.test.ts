@@ -262,6 +262,17 @@ test("an image without a serial property gives a null serial", async () => {
 	expect(snap.image).toEqual({ fingerprint: FP, serial: null });
 });
 
+test("the profile's CPU figure is the limit, not the count a workspace sees", async () => {
+	routes["GET /1.0/profiles/workspace"] = {
+		status: 200,
+		body: sync({
+			config: { "user.portikus.cpu_limit": "2", "limits.cpu": "4" },
+		}),
+	};
+	const snap = await provider().hostSnapshot();
+	expect(snap.profileLimits.cpu).toBe("2");
+});
+
 test("missing profile limits and resource figures fall back safely", async () => {
 	routes["GET /1.0/profiles/workspace"] = { status: 200, body: sync({ config: {} }) };
 	routes["GET /1.0/resources"] = { status: 200, body: sync({}) };

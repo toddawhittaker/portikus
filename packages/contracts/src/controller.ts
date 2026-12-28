@@ -136,7 +136,7 @@ export const StartInstanceRequest = z.object({
 	// When absent the controller skips that step.
 	recoveryGiB: z.number().int().positive().optional(),
 	// A held throttle's allowance, set before the instance runs so a restart
-	// never gives it a moment at full speed. When absent any allowance is removed.
+	// never gives it a moment at full speed. When absent the full CPU limit applies.
 	cpuAllowance: CpuAllowance.optional(),
 	// Registry cache and ghcr settings written into the workspace before it
 	// runs. When absent the controller leaves Docker's config alone.
@@ -220,12 +220,12 @@ export const InstanceUsage = z.object({
 	 * the host PID of the instance's init. Null when Incus does not report it.
 	 */
 	bootMarker: z.number().int().positive().nullable(),
-	/** `limits.cpu` as a count, or the host's CPU count when unset. */
+	/** CPUs' worth of time the instance may use, or the host's CPU count when unset. */
 	cpuLimit: z.number().int().positive(),
 	/** The working set: usage without reclaimable file cache. */
 	memoryBytes: z.number().int().nonnegative(),
 	memoryLimitBytes: z.number().int().positive(),
-	/** The current `limits.cpu.allowance` as Incus holds it, or null. */
+	/** `limits.cpu.allowance` when it is not the full one for `cpuLimit`, else null. */
 	cpuAllowance: z.string().nullable(),
 	/**
 	 * eth0's byte counters since the instance booted: received is what the
@@ -307,7 +307,7 @@ export const InstanceSignalResponse = z
 	.strict();
 export type InstanceSignalResponse = z.infer<typeof InstanceSignalResponse>;
 
-/** Request body for `PUT /instances/:name/cpu-allowance`; null removes it. */
+/** Request body for `PUT /instances/:name/cpu-allowance`; null is the full CPU limit. */
 export const SetCpuAllowanceRequest = z
 	.object({ allowance: CpuAllowance.nullable() })
 	.strict();

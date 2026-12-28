@@ -40,6 +40,9 @@ export const StorageFigure = z.object({
 });
 export type StorageFigure = z.infer<typeof StorageFigure>;
 
+/** The query on the agent's `/usage` naming the CPU limit percentages are measured against. */
+export const USAGE_CPU_LIMIT_PARAM = "cpuLimit";
+
 /**
  * One usage sample from the workspace agent (SPEC.md §18.2, §18.3).
  *
@@ -49,7 +52,7 @@ export type StorageFigure = z.infer<typeof StorageFigure>;
  */
 export const WorkspaceUsage = z.object({
 	observedAt: z.string().min(1),
-	/** Null until a second sample exists. Share of total CPU time. */
+	/** Null until a second sample exists. Share of the workspace's CPU limit. */
 	cpuPercent: z.number().nonnegative().nullable(),
 	memory: z.object({
 		usedBytes: z.number().int().nonnegative(),

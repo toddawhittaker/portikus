@@ -1976,6 +1976,121 @@ test("usage reports running instances only, with limits, working set and allowan
 	]);
 });
 
+test("usage reports the limit N, and an allowance only when it is not the full one", async () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "usage-cgroup-"));
+	const profile = {
+		"user.portikus.cpu_limit": "2",
+		"limits.cpu": "4",
+		"limits.cpu.allowance": "200ms/100ms",
+		"limits.memory": "4GiB",
+	};
+	const cases: Array<[string, Record<string, string>, Record<string, string>]> = [
+		["ws-plain", {}, profile],
+		["ws-slow", { "limits.cpu.allowance": "50ms/100ms" }, profile],
+		["ws-legacy", { "limits.cpu": "4" }, profile],
+		["ws-old", {}, { "limits.cpu": "2", "limits.memory": "4GiB" }],
+	];
+	for (const [name] of cases) writeMemoryStat(root, name, 0);
+	handler = (_req, res) => {
+		respond(
+			res,
+			200,
+			sync(
+				cases.map(([name, own, base]) => ({
+					...listed(name, "Running", { ...base, ...own }, { cpu: 1, memory: 1 }),
+					config: own,
+				})),
+			),
+		);
+	};
+
+	const result = await usageProvider(root).usage();
+
+	expect(result.map((u) => [u.name, u.cpuLimit, u.cpuAllowance])).toEqual([
+		["ws-plain", 2, null],
+		["ws-slow", 2, "50ms/100ms"],
+		// Its own count is N; the profile's slice is short of it, so the guard rewrites it.
+		["ws-legacy", 4, "200ms/100ms"],
+		["ws-old", 2, null],
+	]);
+});
+
+test("removing the allowance gives an instance with its own limit its full slice", async () => {
+	const state = fakeIncus();
+	state.status = "Running";
+	const base = structuredClone(state.config);
+	const full = {
+		...base,
+		"user.portikus.cpu_limit": "2",
+		"limits.cpu": "4",
+		"limits.cpu.allowance": "200ms/100ms",
+	};
+	state.config = { ...full, "limits.cpu.allowance": "50ms/100ms" };
+	serveIncus(state);
+
+	await provider.setCpuAllowance("ws-test", null);
+	expect(state.config).toEqual({
+		...full,
+		"limits.cpu": String(Math.min(4, os.availableParallelism())),
+	});
+
+	// Already so: no write.
+	await provider.setCpuAllowance("ws-test", null);
+	expect(state.puts).toHaveLength(1);
+});
+
+test("removing the allowance brings an own limits.cpu up to the three keys", async () => {
+	const state = fakeIncus();
+	state.status = "Running";
+	state.config = { ...state.config, "limits.cpu": "1" };
+	serveIncus(state);
+
+	await provider.setCpuAllowance("ws-test", null);
+
+	expect(state.config).toMatchObject({
+		"user.portikus.cpu_limit": "1",
+		"limits.cpu": String(Math.min(2, os.availableParallelism())),
+		"limits.cpu.allowance": "100ms/100ms",
+	});
+});
+
+test("an allowance at or above the limit is written as no throttle", async () => {
+	const state = fakeIncus();
+	serveIncus(state);
+
+	// The fake profile's limit is 4 CPUs.
+	await provider.setCpuAllowance("ws-test", "400ms/100ms");
+
+	expect(state.config["limits.cpu.allowance"]).toBeUndefined();
+	expect(state.puts).toHaveLength(0);
+});
+
+test("start with a held throttle also brings an own limits.cpu up to date", async () => {
+	const state = fakeIncus();
+	state.config = { ...state.config, "limits.cpu": "1" };
+	serveIncus(state);
+
+	await provider.start("ws-test", { ...START, cpuAllowance: "25ms/100ms" });
+
+	expect(state.config).toMatchObject({
+		"user.portikus.cpu_limit": "1",
+		"limits.cpu": String(Math.min(2, os.availableParallelism())),
+		"limits.cpu.allowance": "25ms/100ms",
+	});
+});
+
+test("start gives an own limits.cpu its three keys before the instance runs", async () => {
+	const state = fakeIncus();
+	state.config = { ...state.config, "limits.cpu": "1" };
+	serveIncus(state);
+
+	await provider.start("ws-test", START);
+
+	expect(state.config["user.portikus.cpu_limit"]).toBe("1");
+	expect(state.config["limits.cpu.allowance"]).toBe("100ms/100ms");
+	expect(state.status).toBe("Running");
+});
+
 test("usage reads limits.memory in every unit Incus uses", async () => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "usage-cgroup-"));
 	const units: Array<[string, number]> = [
@@ -2664,7 +2779,9 @@ describe("admin operations", () => {
 		});
 		expect(state.config).toEqual({
 			"image.os": "debian",
-			"limits.cpu": "4",
+			"user.portikus.cpu_limit": "4",
+			"limits.cpu": "8",
+			"limits.cpu.allowance": "400ms/100ms",
 			"limits.memory": "2048MiB",
 		});
 
@@ -2692,6 +2809,62 @@ describe("admin operations", () => {
 			networkDownMbit: null,
 		});
 		expect(state.requests.filter((r) => r.startsWith("PUT")).length).toBe(puts);
+	});
+
+	const NO_LIMITS = {
+		cpu: null,
+		memoryMiB: null,
+		processes: null,
+		networkUpMbit: null,
+		networkDownMbit: null,
+	};
+
+	/** The instance's own CPU keys for a limit of `n` on the 8-CPU host. */
+	const shape = (n: number, allowance = `${n * 100}ms/100ms`) => ({
+		"user.portikus.cpu_limit": String(n),
+		"limits.cpu": String(Math.min(2 * n, 8)),
+		"limits.cpu.allowance": allowance,
+	});
+
+	async function afterSetLimits(own: Record<string, string>, cpu: number | null) {
+		const state = opsState();
+		state.config = { "image.os": "debian", ...own };
+		serveOps(state);
+		await ops.setLimits(WS, { ...NO_LIMITS, cpu });
+		const { "image.os": _os, ...config } = state.config;
+		return config;
+	}
+
+	test("setLimits shows at most the host's CPUs and keeps N CPUs of time", async () => {
+		expect(await afterSetLimits({}, 6)).toEqual(shape(6));
+		expect(shape(6)["limits.cpu"]).toBe("8");
+	});
+
+	test("setLimits follows an unthrottled limit up and down", async () => {
+		expect(await afterSetLimits(shape(4), 2)).toEqual(shape(2));
+		expect(await afterSetLimits(shape(2), 4)).toEqual(shape(4));
+		// An own limits.cpu written without the other keys.
+		expect(await afterSetLimits({ "limits.cpu": "2" }, 2)).toEqual(shape(2));
+	});
+
+	test("setLimits leaves a throttle in place when the limit changes", async () => {
+		const slow = "50ms/100ms";
+		expect(await afterSetLimits(shape(2, slow), 4)).toEqual(shape(4, slow));
+		expect(await afterSetLimits(shape(4, slow), 1)).toEqual(shape(1, slow));
+		expect(
+			await afterSetLimits({ "limits.cpu": "2", "limits.cpu.allowance": slow }, 2),
+		).toEqual(shape(2, slow));
+	});
+
+	test("setLimits never leaves more time than the new limit", async () => {
+		expect(await afterSetLimits(shape(4, "200ms/100ms"), 1)).toEqual(shape(1));
+	});
+
+	test("setLimits with no CPU limit removes the keys, but not a throttle", async () => {
+		expect(await afterSetLimits(shape(2), null)).toEqual({});
+		expect(await afterSetLimits(shape(2, "50ms/100ms"), null)).toEqual({
+			"limits.cpu.allowance": "50ms/100ms",
+		});
 	});
 
 	test("setLimits refuses more CPUs than the host has before touching Incus", async () => {

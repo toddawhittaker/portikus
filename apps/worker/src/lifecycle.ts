@@ -130,7 +130,7 @@ export async function endOpenTerminals(
  * across restarts, except that a cleared throttle drops the samples from
  * before it, so a restart after a throttle starts fresh. A held throttle
  * (SPEC.md §19.4) is kept, with its samples, and the next start passes its
- * allowance; otherwise the controller removes the allowance at the next start.
+ * allowance; otherwise the controller gives back the full one at the next start.
  * A network throttle never holds and deletes no samples (ADR 0089).
  */
 export async function clearGuardAtStop(

@@ -54,7 +54,8 @@ starts, it holds real students and is changed like any real install
 - **To roll back,** install the earlier release with
   `sudo apt-get install --allow-downgrades portikus=<version>`. If a
   development migration ran, only a Proxmox snapshot rollback undoes it.
-  Snapshots are taken on pve1, and only Todd rolls one back.
+  Snapshots are taken on pve1, and only Todd rolls one back. Going back past
+  the CPU time limit needs one more step ("Before a change: a database dump").
 - **It holds Todd's own workspace.** The smoke test skips its lifecycle
   checks while a workspace it did not create exists. That is expected.
 
@@ -114,6 +115,19 @@ database itself is wrong, load the dump with `pg_restore --clean`.
 `apt-cache madison portikus` lists the versions the repository holds; it
 keeps the ten newest of the current major.minor line and the newest
 of each earlier line.
+
+**Going back to a version where a CPU limit was a set of CPUs** (before the
+2026-12-27 amendment of ADR 0032) needs one more step. The old worker removes
+the time limit and leaves the workspace with twice the CPUs. Once the
+downgrade's setup has finished, run this on the server, and the worker writes
+each workspace's limits again within seconds:
+
+```
+sudo runuser -u postgres -- psql -d portikus -c 'UPDATE workspaces SET limits_applied = NULL;'
+```
+
+Run it once more after upgrading again. Otherwise a workspace whose CPU limit
+was changed on the old version keeps the limit it had before.
 
 ## Deploying
 
@@ -2092,6 +2106,13 @@ window later. A student can also restore full speed themselves by
 stopping and starting the workspace. Each throttle, lift and flag is in
 the audit log; look there for a workspace that is throttled again and
 again.
+
+A CPU limit of 2 means 2 CPUs' worth of time, not two particular CPUs. The
+workspace sees 4 CPUs (twice the limit, or all the VM's if it has fewer),
+and its cgroup shows `cpu.max` as `200000 100000`. In Incus these are
+`limits.cpu` (4), `limits.cpu.allowance` (`200ms/100ms`) and
+`user.portikus.cpu_limit` (2). A program that sizes itself by the CPU count
+starts twice as many workers as the limit.
 
 With 2 CPUs per workspace, the default 25% share is an
 allowance of `50ms/100ms`, and the workspace's cgroup shows `cpu.max` as

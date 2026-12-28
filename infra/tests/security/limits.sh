@@ -56,13 +56,17 @@ lim_mem_bytes=$((lim_mem_bytes - lim_mem_bytes % 4096))
 lim_root_gib=$(( ($(lim_bytes "$lim_root") + 1073741823) / 1073741824 ))
 check_output "a's pids.max matches the setting" "$lim_pids" lim_cgroup pids.max
 check_output "a's memory.max matches the setting" "$lim_mem_bytes" lim_cgroup memory.max
-# limits.cpu is a CPU count, which Incus applies as a CPU set; no time quota is set.
+# The CPU limit is that many CPUs' worth of time (cpu.max); a sees twice as
+# many CPUs, up to the VM's (cpuset).
+lim_vm_cpus=$(sec_ssh nproc)
+lim_visible=$((2 * lim_cpu < lim_vm_cpus ? 2 * lim_cpu : lim_vm_cpus))
+lim_full_max="$((lim_cpu * 100000)) 100000"
 lim_cpu_count() {
   lim_cgroup cpuset.cpus.effective | tr ',' '\n' \
     | awk -F- '{ n += ($2 == "" ? 1 : $2 - $1 + 1) } END { print n }'
 }
-check_output "a's CPU set has as many CPUs as the setting" "$lim_cpu" lim_cpu_count
-check_output "a's cpu.max sets no time quota beyond the CPU count" "max 100000" lim_cgroup cpu.max
+check_output "a's CPU set has twice the setting's CPUs, up to the VM's" "$lim_visible" lim_cpu_count
+check_output "a's cpu.max allows the setting's CPUs' worth of time" "$lim_full_max" lim_cgroup cpu.max
 # Checks run in the agent's cgroup and terminals in their own unit's, so an
 # OOM kill must stop neither unit.
 check_output "a's agent unit keeps running after an OOM kill (OOMPolicy=continue)" "continue" \
@@ -243,19 +247,19 @@ sec_exec a student "docker rm -f \$(docker ps -aq --filter name=sectest-pids-) >
 # ── CPU ──────────────────────────────────────────────────────────
 
 # This fully loads the test workspace's CPUs for 20 seconds; run the suite outside class hours.
-# One busy loop per CPU a has, as the student, for 20 seconds under timeout.
+# One busy loop per CPU a sees, as the student, for 20 seconds under timeout.
 # a's cgroup CPU time over the stretch shows the loops really ran (control).
 lim_cpu_usec() { lim_cgroup cpu.stat | awk '$1 == "usage_usec" { print $2 }'; }
 lim_mark=$(lim_watch_count)
 lim_usec_before=$(lim_cpu_usec)
 lim_burn_start=$(date +%s%N)
-sec_exec a student "for i in \$(seq ${lim_cpu}); do timeout 20 sh -c 'while :; do :; done' & done; wait" >/dev/null 2>&1
+sec_exec a student "for i in \$(seq ${lim_visible}); do timeout 20 sh -c 'while :; do :; done' & done; wait" >/dev/null 2>&1
 lim_burn_ns=$(($(date +%s%N) - lim_burn_start))
 lim_usec_after=$(lim_cpu_usec)
 lim_busy=$(awk -v u="$((${lim_usec_after:-0} - ${lim_usec_before:-0}))" -v ns="$lim_burn_ns" -v c="$lim_cpu" \
   'BEGIN { printf "%d", 100 * u * 1000 / (ns * c) }')
 lim_cpu_watch=$(lim_watch_summary "$((${lim_mark:-0} + 1))")
-echo "CPU loops in a: ${lim_busy}% of ${lim_cpu} CPUs over $((lim_burn_ns / 1000000000)) s; liveness meanwhile: ${lim_cpu_watch}"
+echo "CPU loops in a: ${lim_busy}% of ${lim_cpu} CPUs' worth over $((lim_burn_ns / 1000000000)) s; liveness meanwhile: ${lim_cpu_watch}"
 check "a's busy loops kept its CPUs at least 80% busy (control)" test "$lim_busy" -ge 80
 check "the API and b's agent answered within two seconds while a used all its CPUs" \
   lim_watch_ok "$lim_cpu_watch"
@@ -264,7 +268,7 @@ check "the API and b's agent answered within two seconds while a used all its CP
 
 # The database is the source of truth and the worker makes Incus match it
 # each minute, so a throttle row written here must reach a's cgroup as a
-# hard time slice, and clearing it must remove the quota again.  The row is
+# hard time slice, and clearing it must give the full limit again.  The row is
 # the one the guard writes at the default 25% share.
 lim_share=25
 lim_allow_ms=$((lim_share * lim_cpu))
@@ -294,8 +298,8 @@ check "root inside throttled a cannot write its own cpu.max (permission denied)"
 check_output "a's cpu.max is unchanged after root inside a tried to write it" \
   "$((lim_allow_ms * 1000)) 100000" lim_cgroup cpu.max
 lim_set_throttle NULL
-check_output "a's cpu.max returns to no quota once the throttle is cleared" \
-  "max 100000" lim_wait_cpu_max "max 100000"
+check_output "a's cpu.max returns to the full limit once the throttle is cleared" \
+  "$lim_full_max" lim_wait_cpu_max "$lim_full_max"
 
 # ── Disk ─────────────────────────────────────────────────────────
 
@@ -403,8 +407,8 @@ if [ "$SEC_HEAVY" = "1" ]; then
   # The platform's slice outweighs each workspace ten to one, so while a and
   # b fill every CPU they have and write to disk, /health through the edge
   # and a terminal echo in b through the API must stay quick.  This only
-  # contends the platform when the workspaces' CPUs cover the VM's, as on
-  # a 4 vCPU VM; on a bigger VM it measures the quiet case.
+  # contends the platform when the workspaces' CPU limits cover the VM's
+  # CPUs, as on a 4 vCPU VM; on a bigger VM it measures the quiet case.
   lim_bound_ms=1000
   lim_burn_s=45
   echo "VM CPUs: $(sec_ssh nproc); CPUs a and b burn: $((2 * lim_cpu)); bound for /health and a terminal echo: ${lim_bound_ms} ms"
@@ -466,7 +470,7 @@ setTimeout(() => process.exit(1), 60000);'
   lim_calm_echo=$(lim_echo)
   echo "Quiet: /health max ${lim_calm_health% *} ms (${lim_calm_health#* } failed); terminal echo in b max and median ${lim_calm_echo:-none} ms"
   check "heavy: a terminal echo in b works while the VM is quiet (control)" test -n "$lim_calm_echo"
-  # One busy loop per CPU and a direct-I/O write loop in each workspace.
+  # One busy loop per CPU of the limit and a direct-I/O write loop in each workspace.
   lim_burn="f=\$HOME/.sectest-burn-${SEC_RUN_ID}; for i in \$(seq ${lim_cpu}); do timeout ${lim_burn_s} sh -c 'while :; do :; done' & done; \
     timeout ${lim_burn_s} sh -c \"while :; do dd if=/dev/zero of=\$f bs=1M count=512 oflag=direct 2>/dev/null; done\"; rm -f \$f; wait"
   lim_a_before=$(lim_usec a); lim_b_before=$(lim_usec b)

@@ -8,6 +8,7 @@ import {
 	workspaceVolumeName,
 } from "@portikus/contracts";
 import type { z } from "zod";
+import { CPU_LIMIT_KEY } from "./cpu-limit.js";
 import { createHostRateReader } from "./host-rates.js";
 import { type IncusClient, IncusError } from "./incus.js";
 import {
@@ -104,7 +105,8 @@ export async function readHostSnapshot(
 		},
 		pool: { name: opts.pool, ...pool },
 		profileLimits: {
-			cpu: str(profile.config?.["limits.cpu"]),
+			// The limit, not the visible count; a profile without the key has only the latter.
+			cpu: str(profile.config?.[CPU_LIMIT_KEY]) ?? str(profile.config?.["limits.cpu"]),
 			memory: str(profile.config?.["limits.memory"]),
 			processes: str(profile.config?.["limits.processes"]),
 			networkUp: str(profile.devices?.eth0?.["limits.egress"]),

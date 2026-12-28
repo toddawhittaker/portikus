@@ -64,6 +64,37 @@ with `reason: "idle"`. The two settings are platform-wide with no
 per-workspace override, until someone needs one. Reusing the judged
 average keeps one definition of "busy".
 
+### Amendment (2026-12-27): the CPU limit is time, not a set of CPUs
+
+Chosen by Todd. `limits.cpu: 2` makes Incus tie a workspace to two
+particular CPUs, so two busy workspaces can share a pair while other CPUs
+sit idle. With 8 end-to-end test suites running at once, two workspaces
+tied to the same pair took about 2.25 times as long as a suite alone,
+while the others took about 1.5 times.
+
+A CPU limit of N now means N CPUs' worth of time, and the workspace sees
+2N CPUs, or all the VM's if it has fewer. In Incus, `limits.cpu` is the
+visible count, `limits.cpu.allowance` is `<N*100>ms/100ms`, and N is
+recorded in the user key `user.portikus.cpu_limit`. The limit keeps its
+meaning everywhere else. The throttle of decision 1 is a shorter
+allowance, and lifting it puts the full one back rather than removing the
+key. The profile template and the controller both work out the visible
+count.
+
+Measured on the 8-CPU rehearsal VM on 2026-12-27:
+
+- Collisions are fewer, not gone: Incus kept putting containers into the
+  same groups of 4 CPUs, so with three busy workspaces 17% of the possible
+  combinations were held back, by up to 1.5 times, against 48% and up to 3
+  times before; with two busy, none against 17% (worked out from recorded
+  CPU assignments).
+- Inside a workspace, Node's `os.availableParallelism()` returns 2, because
+  it takes the time limit into account, while `nproc` and `os.cpus()` say 4.
+
+Rejected: leaving it, which keeps the uneven sharing. Rejected: a time
+limit with every CPU visible, because programs size their worker counts by
+the CPUs they see, and 4 GiB of memory would run out.
+
 ## Consequences
 
 - A throttle bites on a quiet host too, and changes nothing when the

@@ -1,5 +1,5 @@
 import websocket from "@fastify/websocket";
-import { SetLogLevelRequest } from "@portikus/contracts";
+import { SetLogLevelRequest, USAGE_CPU_LIMIT_PARAM } from "@portikus/contracts";
 import {
 	applyLevel,
 	type Logger,
@@ -300,7 +300,11 @@ export function buildServer(options: ServerOptions): FastifyInstance {
 
 		// One sample serves the Monitor tab and the selected Running row.
 		// The handler logs nothing: the body carries process names.
-		instance.get("/usage", async () => usage.read());
+		instance.get("/usage", async (request) => {
+			const query = request.query as Record<string, unknown>;
+			const limit = Number(query[USAGE_CPU_LIMIT_PARAM]);
+			return usage.read(Number.isInteger(limit) && limit > 0 ? limit : null);
+		});
 
 		// The control plane turns debug logging on and off while the agent
 		// runs (ADR 0012); the level lives only in this process.

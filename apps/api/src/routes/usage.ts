@@ -8,6 +8,7 @@ import {
 	requireAgent,
 	sendAgentError,
 } from "../workspaces/project-scope.js";
+import { agentUsagePath } from "../workspaces/usage-path.js";
 
 /**
  * The workspace's CPU, memory, disk, network and processes (SPEC.md §18.2,
@@ -25,9 +26,10 @@ export function registerUsageRoutes(app: FastifyInstance, deps: ServerDeps): voi
 		// drive the error screen's meters and Docker cleanup (SPEC.md §28).
 		const agent = scope.errorAgent ?? requireAgent(scope, reply);
 		if (!agent) return;
+		const path = await agentUsagePath(db, scope.workspaceId);
 		let response: Response;
 		try {
-			response = await agent.fetchRaw("GET", "/usage", {
+			response = await agent.fetchRaw("GET", path, {
 				signal: AbortSignal.timeout(AGENT_TIMEOUT_MS),
 			});
 		} catch (error) {

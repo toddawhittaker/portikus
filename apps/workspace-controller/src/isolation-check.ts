@@ -52,7 +52,7 @@ export const REQUIRED_CONFIG: Record<string, string> = {
 /**
  * Limits the profile must set. An instance may set its own only in the form
  * and range an administrator's per-workspace limit is written in (SPEC.md
- * 20.1). The worker writes `limits.cpu` itself, so that one is not here.
+ * 20.1). The controller writes the CPU keys itself, so those are not here.
  */
 export const PROFILE_LIMITS = ["limits.memory", "limits.processes"];
 

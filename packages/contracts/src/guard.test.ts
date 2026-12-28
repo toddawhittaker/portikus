@@ -5,6 +5,7 @@ import {
 	effectiveGuard,
 	idleLift,
 	instanceLimits,
+	isThrottling,
 	keepRunningMaxHours,
 	keepRunningRefusal,
 	restartedBetween,
@@ -96,6 +97,12 @@ test("allowanceFor is a time slice for a share of the CPUs", () => {
 	expect(allowanceFor(25, 2)).toBe("50ms/100ms");
 	expect(allowanceFor(100, 4)).toBe("400ms/100ms");
 	expect(allowanceFor(5, 1)).toBe("5ms/100ms");
+});
+
+test("a slice throttles only when it is less than the whole CPU limit", () => {
+	expect(isThrottling("199ms/100ms", 2)).toBe(true);
+	expect(isThrottling(allowanceFor(100, 2), 2)).toBe(false);
+	expect(isThrottling("400ms/100ms", 2)).toBe(false);
 });
 
 test("countIncusCpus reads a count or a CPU set, and null otherwise", () => {
