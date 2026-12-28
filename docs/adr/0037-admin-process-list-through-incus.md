@@ -33,8 +33,8 @@ rows or an error code. The browser polls the API's read route. Rows older
 than an hour are deleted.
 
 The controller asks Incus only for metadata: the instance's state (it must be
-running, and its init's host PID) and its config (`limits.cpu` and
-`volatile.idmap.current`). It then walks the instance's cgroup tree on the
+running, and its init's host PID) and its config (the CPU limit, from
+`user.portikus.cpu_limit` or `limits.cpu`, and `volatile.idmap.current`). It then walks the instance's cgroup tree on the
 host (`/sys/fs/cgroup/lxc.payload.<project>_<instance>`, every
 `cgroup.procs` below it) and reads the host's `/proc/<pid>/stat` and
 `/proc/<pid>/status` for each PID, twice, one second apart:

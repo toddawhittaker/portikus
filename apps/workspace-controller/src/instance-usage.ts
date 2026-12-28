@@ -81,14 +81,13 @@ export async function writeCpuAllowance(
 	const own = inst.config ?? {};
 	const limit = instanceCpuLimit(own, inst.expanded_config ?? {}, host.hostCpuCount);
 	const config = { ...own };
+	// Also brings an own limit written without the other keys up to date.
+	if (hasOwnCpuLimit(own))
+		Object.assign(config, cpuLimitKeys(limit, host.hostCpuCount));
+	// With no own limit, the profile's full allowance applies again.
+	else delete config[CPU_ALLOWANCE_KEY];
 	if (allowance !== null && isThrottling(allowance, limit)) {
 		config[CPU_ALLOWANCE_KEY] = allowance;
-	} else if (hasOwnCpuLimit(own)) {
-		// Also brings an own limit written without the other keys up to date.
-		Object.assign(config, cpuLimitKeys(limit, host.hostCpuCount));
-	} else {
-		// The profile's full allowance applies again.
-		delete config[CPU_ALLOWANCE_KEY];
 	}
 	if (sameProps(own, config)) return inst.status;
 	await host.client.putIfMatch(path, { ...writableFields(inst), config }, etag, signal);

@@ -208,7 +208,9 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 				);
 			}
 		}
-		await syncAllowance(row.id, inst, throttle?.allowance ?? null);
+		// From the share, not the stored slice: the CPU limit may have changed since.
+		const wanted = throttle && allowanceFor(throttle.sharePercent, inst.cpuLimit);
+		await syncAllowance(row.id, inst, wanted);
 	}
 
 	async function recordSample(

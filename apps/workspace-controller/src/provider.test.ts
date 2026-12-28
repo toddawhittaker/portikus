@@ -2065,6 +2065,20 @@ test("an allowance at or above the limit is written as no throttle", async () =>
 	expect(state.puts).toHaveLength(0);
 });
 
+test("start with a held throttle also brings an own limits.cpu up to date", async () => {
+	const state = fakeIncus();
+	state.config = { ...state.config, "limits.cpu": "1" };
+	serveIncus(state);
+
+	await provider.start("ws-test", { ...START, cpuAllowance: "25ms/100ms" });
+
+	expect(state.config).toMatchObject({
+		"user.portikus.cpu_limit": "1",
+		"limits.cpu": String(Math.min(2, os.availableParallelism())),
+		"limits.cpu.allowance": "25ms/100ms",
+	});
+});
+
 test("start gives an own limits.cpu its three keys before the instance runs", async () => {
 	const state = fakeIncus();
 	state.config = { ...state.config, "limits.cpu": "1" };
