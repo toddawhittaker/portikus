@@ -171,7 +171,7 @@ Measured with the stand-in agent, steady activity:
 For 25 active workspaces:
 
 - **Memory: 16 GiB.** The run used 9.3 GiB with a 150 MB stand-in. A real agent CLI, a dev server and an inner Docker container can double a workspace's memory. 16 GiB keeps about 6.5 GiB free for that. At 8 GiB, a server fills at about 19 stand-in workspaces, and sooner with real agents.
-- **CPU: 8 vCPUs.** Steady use was about one core in total. The peak is a build: each workspace may use 2 cores (`limits.cpu`), so 8 vCPUs let three students build at full speed at the same time while the control plane stays responsive.
+- **CPU: 8 vCPUs.** Steady use was about one core in total. The peak is a build: each workspace may use 2 cores (`limits.cpu.allowance`), so 8 vCPUs let three students build at full speed at the same time while the control plane stays responsive.
 - **Data disk: 200 GiB.** The thin pool is 90% of the disk, and the nightly backup needs up to about 30 GiB of it (see "Backups in the thin pool" below). On a 100 GiB disk that leaves about 70 GiB, or about 60 started workspaces at 1.1 GiB each before any student data. SPEC.md section 25.2 targets 100 provisioned workspaces. On a 200 GiB disk the pool is about 180 GiB: 110 GiB for 100 workspaces, 30 GiB for the backup, and about 40 GiB for student files.
 
 With code help on, 16 GiB is not enough for 25 students in an Agentic course: the run at 8 vCPUs and 16 GiB above kept only 945 MiB free. A class of 25 Agentic students needs 20 GiB. A Traditional class of 25 fits in 16 GiB.
@@ -298,7 +298,26 @@ The chosen fix (Todd, 2026-12-27) keeps the limit at 2 CPUs' worth of time but l
 - **Leaving it.** No work, but the collisions stay.
 - **A time limit with every CPU visible.** It shares best, but programs size themselves by the CPUs they see. Sixteen build or test workers in a 4 GiB workspace could run it out of memory. Playwright starts one worker for every two visible CPUs, so four gives the 2 workers measured here.
 
-The change removes most collisions. It does not raise the ceiling when every CPU is busy, as at 16 suites.
+The change was tested on the rehearsal VM (8 vCPUs) on 2026-12-27, with nine containers of which two or three ran a fixed amount of work that takes about 25 seconds alone:
+
+| Busy containers | Shape | Rounds | Median | Worst | Rounds slowed by a collision |
+|---|---|---|---|---|---|
+| 2 | old | 8 | 25.0 s | 26.1 s | 0 |
+| 2 | new | 8 | 26.9 s | 27.9 s | 0 |
+| 3 | old | 10 | 25.6 s | 50.1 s | 2 |
+| 3 | new | 10 | 26.3 s | 38.0 s | 2 |
+
+Those rounds are too few to give a rate, so 14 old and 13 new CPU assignments were also recorded, and every possible choice of busy containers was worked out from them:
+
+| Busy containers | Old shape, share held back | New shape, share held back |
+|---|---|---|
+| 2 | 17%, up to 2 times slower | none |
+| 3 | 48%, up to 3 times slower | 17%, up to 1.5 times slower |
+
+- **Collisions are fewer and milder, not gone.** Incus kept putting the containers into the same groups of 4 CPUs, so three busy workspaces in one group share 4 CPUs while another group may be idle.
+- **It costs 1 to 2 seconds in 25** when there is no collision.
+- **It does not raise the ceiling** when every CPU is busy, as at 16 suites.
+- Inside a workspace, `nproc` and Node's `os.cpus()` say 4, but Node's `os.availableParallelism()` says 2, because it takes the time limit into account.
 
 ### The host's clock speed
 
