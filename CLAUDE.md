@@ -27,6 +27,7 @@ does belong under `docs/`, cited by file and section, never here.
 - `docs/INSTALL.md`: the operator's install guide (`apt install portikus`).
   `docs/OPERATIONS.md`: the operator's runbook and the lab VM.
   `docs/HOSTING.md` and `docs/CAPACITY.md`: server sizing and load tests.
+  `docs/MULTI-SERVER-PLAN.md`: proposed design for several compute servers.
 - `docs/STUDENT-GUIDE.md`, `docs/INSTRUCTOR-GUIDE.md`, `docs/ADMIN-GUIDE.md`:
   the user guides; the in-app Help covers the same ground.
 - `docs/BROWSER-HANDLING.md`: application preview and the URL broker for
