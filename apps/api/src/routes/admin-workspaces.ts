@@ -31,6 +31,7 @@ import {
 import type { ServerDeps } from "../deps.js";
 import { parseOr400, sendError, sendWorkspaceNotFound, UuidParam } from "../http.js";
 import type { ListeningRegistry } from "../preview/registry.js";
+import { agentUsagePath } from "../workspaces/usage-path.js";
 import {
 	loadWorkspaceSettings,
 	siteVolumeSizes,
@@ -54,13 +55,16 @@ const RESET_DOCKER_ROUTE = "/workspaces/:id/reset-docker";
  * One `/usage` call: a success means the agent answers, and its sample
  * without the process list is the live usage.
  */
-async function probeAgent(agent: AgentClient): Promise<{
+async function probeAgent(
+	agent: AgentClient,
+	path: string,
+): Promise<{
 	agent: AdminWorkspaceDetail["agent"];
 	usage: AdminWorkspaceDetail["usage"];
 	storage: AdminWorkspaceDetail["storage"];
 }> {
 	try {
-		const response = await agent.fetchRaw("GET", "/usage", {
+		const response = await agent.fetchRaw("GET", path, {
 			signal: AbortSignal.timeout(AGENT_ANSWER_TIMEOUT_MS),
 		});
 		if (!response.ok) {
@@ -191,7 +195,10 @@ export function registerAdminWorkspaceRoutes(
 		if (row.state === "running") {
 			const client = agentClientFor(row, config.AGENT_PORT);
 			agent = "not_answering";
-			if (client) ({ agent, usage, storage } = await probeAgent(client));
+			if (client) {
+				const path = await agentUsagePath(db, id);
+				({ agent, usage, storage } = await probeAgent(client, path));
+			}
 		}
 
 		const sessions = await db

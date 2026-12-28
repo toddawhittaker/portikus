@@ -191,6 +191,42 @@ test("two samples produce process and workspace CPU from every process", async (
 	}
 });
 
+// SPEC.md 19.4: a workspace sees twice the CPUs it may use.
+test("CPU percents are of the CPU limit, not of every visible CPU", async () => {
+	const root = await mkdtemp(join(tmpdir(), "portikus-usage-limit-"));
+	const sampler = new UsageSampler({ procRoot: root, studentUid: STUDENT });
+	const write = async (total: number, utime: number) => {
+		await writeSample(root, {
+			total,
+			rx: 0,
+			tx: 0,
+			loRx: 0,
+			processes: [{ pid: 7, utime, stime: 0, uid: STUDENT, rssKb: 1, command: "node" }],
+		});
+		// Four visible CPUs.
+		await writeFile(
+			join(root, "stat"),
+			`cpu  ${total} 0 0 0 0 0 0 0 0 0\n${[0, 1, 2, 3]
+				.map((n) => `cpu${n} 1 0 0 0 0 0 0 0\n`)
+				.join("")}`,
+		);
+	};
+	try {
+		await write(1000, 0);
+		await sampler.read(2);
+		// 200 of 400 ticks is half of what it sees and all of its 2 CPUs.
+		await write(1400, 200);
+		const limited = await sampler.read(2);
+		expect(limited.cpuPercent).toBe(100);
+		expect(limited.processes[0]?.cpuPercent).toBe(100);
+
+		await write(1800, 400);
+		expect((await sampler.read()).cpuPercent).toBe(50);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
 test("cgroup memory wins over meminfo when the container has a limit", async () => {
 	const root = await mkdtemp(join(tmpdir(), "portikus-usage-cg-"));
 	const cgroup = join(root, "cgroup");
@@ -313,6 +349,29 @@ describe("the usage routes", () => {
 		// The student sees their own command line; no log line carries it.
 		expect(body.processes[0]?.commandLine).toBe("run --password=zzline");
 		expect(JSON.stringify(logs.lines)).not.toContain("zzline");
+	});
+
+	test("GET /usage measures against the CPU limit it is given", async () => {
+		const sample = async (total: number, utime: number) => {
+			const processes = [
+				{ pid: 7, utime, stime: 0, uid: STUDENT, rssKb: 1, command: "node" },
+			];
+			await writeSample(procRoot, { total, rx: 0, tx: 0, loRx: 0, processes });
+			await writeFile(
+				join(procRoot, "stat"),
+				`cpu  ${total} 0 0 0 0 0 0 0 0 0\ncpu0 1\ncpu1 1\n`,
+			);
+			now += 1000;
+			const response = await app.inject({
+				method: "GET",
+				url: "/usage?cpuLimit=1",
+				headers: { authorization: `Bearer ${TOKEN}` },
+			});
+			return WorkspaceUsage.parse(response.json());
+		};
+		await sample(2000, 0);
+		// Half of two visible CPUs is all of a one-CPU limit.
+		expect((await sample(2100, 50)).cpuPercent).toBe(100);
 	});
 
 	test("the stop route is registered behind the agent token", async () => {

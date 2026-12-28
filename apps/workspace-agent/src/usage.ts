@@ -95,6 +95,11 @@ export function bytesPerSecond(
 	return Math.round(delta / (elapsedMs / 1000));
 }
 
+/** How many CPUs `/proc/stat` lists, which is how many the workspace sees. */
+function countStatCpus(text: string): number {
+	return text.split("\n").filter((entry) => /^cpu\d+ /.test(entry)).length;
+}
+
 /**
  * Total CPU time from the aggregate `cpu` line. Guest and guest_nice are
  * already inside user and nice, so they are not added again.
@@ -229,6 +234,7 @@ function processRows(
 	processes: ReadonlyMap<number, ProcessSnap>,
 	previous: Sample | null,
 	total: number | null,
+	scale: number,
 ): { rows: UsageProcess[]; cpuPercent: number | null } {
 	const rows: UsageProcess[] = [];
 	let usedTicks = 0;
@@ -244,10 +250,11 @@ function processRows(
 			const delta = process.ticks - earlier;
 			if (delta > 0) usedTicks += delta;
 			cpuPercent = roundPercent(
-				cpuPercentBetween(
-					{ ticks: earlier, total: previous.total },
-					{ ticks: process.ticks, total },
-				),
+				scale *
+					cpuPercentBetween(
+						{ ticks: earlier, total: previous.total },
+						{ ticks: process.ticks, total },
+					),
 			);
 		}
 		rows.push({
@@ -267,10 +274,11 @@ function processRows(
 	let cpuPercent: number | null = null;
 	if (compared && previous?.total != null && total != null) {
 		cpuPercent = roundPercent(
-			cpuPercentBetween(
-				{ ticks: 0, total: previous.total },
-				{ ticks: usedTicks, total },
-			),
+			scale *
+				cpuPercentBetween(
+					{ ticks: 0, total: previous.total },
+					{ ticks: usedTicks, total },
+				),
 		);
 	}
 	return { rows, cpuPercent };
@@ -307,9 +315,12 @@ export class UsageSampler {
 		else this.cgroupRoot = options.procRoot === undefined ? "/sys/fs/cgroup" : null;
 	}
 
-	/** One sample. Overlapping calls run one after another so the delta is real. */
-	read(): Promise<WorkspaceUsage> {
-		const run = this.tail.then(() => this.readOnce());
+	/**
+	 * One sample. Overlapping calls run one after another so the delta is real.
+	 * CPU percents are of `cpuLimit` CPUs, or of every visible CPU when null.
+	 */
+	read(cpuLimit: number | null = null): Promise<WorkspaceUsage> {
+		const run = this.tail.then(() => this.readOnce(cpuLimit));
 		this.tail = run.then(
 			() => undefined,
 			() => undefined,
@@ -317,10 +328,10 @@ export class UsageSampler {
 		return run;
 	}
 
-	private async readOnce(): Promise<WorkspaceUsage> {
+	private async readOnce(cpuLimit: number | null): Promise<WorkspaceUsage> {
 		const at = this.now();
-		const [total, processes, memory, disk, net, storage] = await Promise.all([
-			this.totalCpu(),
+		const [stat, processes, memory, disk, net, storage] = await Promise.all([
+			readText(join(this.procRoot, "stat")),
 			this.processes(),
 			this.memory(),
 			this.disk(),
@@ -328,7 +339,11 @@ export class UsageSampler {
 			this.storage(),
 		]);
 		const previous = this.previous;
-		const { rows, cpuPercent } = processRows(processes, previous, total);
+		const total = stat === null ? null : parseTotalCpu(stat);
+		// The workspace sees more CPUs than it may use (SPEC.md section 19.4).
+		const visible = stat === null ? 0 : countStatCpus(stat);
+		const scale = cpuLimit !== null && visible > 0 ? visible / cpuLimit : 1;
+		const { rows, cpuPercent } = processRows(processes, previous, total, scale);
 
 		const elapsed = previous ? at - previous.at : 0;
 		const network = {
@@ -358,11 +373,6 @@ export class UsageSampler {
 			processes: rows,
 			storage,
 		};
-	}
-
-	private async totalCpu(): Promise<number | null> {
-		const text = await readText(join(this.procRoot, "stat"));
-		return text === null ? null : parseTotalCpu(text);
 	}
 
 	private async processes(): Promise<Map<number, ProcessSnap>> {
