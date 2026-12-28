@@ -2093,6 +2093,13 @@ stopping and starting the workspace. Each throttle, lift and flag is in
 the audit log; look there for a workspace that is throttled again and
 again.
 
+A CPU limit of 2 means 2 CPUs' worth of time, not two particular CPUs. The
+workspace sees 4 CPUs (twice the limit, or all the VM's if it has fewer),
+and its cgroup shows `cpu.max` as `200000 100000`. In Incus these are
+`limits.cpu` (4), `limits.cpu.allowance` (`200ms/100ms`) and
+`user.portikus.cpu_limit` (2). A program that sizes itself by the CPU count
+starts twice as many workers as the limit.
+
 With 2 CPUs per workspace, the default 25% share is an
 allowance of `50ms/100ms`, and the workspace's cgroup shows `cpu.max` as
 `50000 100000`. The average recorded with a throttle can be above 100%

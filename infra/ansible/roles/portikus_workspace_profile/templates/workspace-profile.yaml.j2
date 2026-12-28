@@ -11,6 +11,11 @@
   Nesting is enabled only as far as nested Docker requires.  Resource limits
   come from site.yml; SPEC 19.1 suggests 4 vCPU and 6 GiB for a real pilot,
   and the defaults are lower because the pilot VM has only 8 GB in all.
+
+  The CPU limit N is N CPUs' worth of time (limits.cpu.allowance), and a
+  workspace sees twice as many, up to the VM's, so Incus does not tie it to N
+  particular CPUs (ADR 0032).  The controller writes the same three keys on an
+  instance (apps/workspace-controller/src/cpu-limit.ts).
 #}
 config:
   security.nesting: "true"
@@ -20,7 +25,9 @@ config:
   security.syscalls.intercept.setxattr: "true"
   security.guestapi: "false"
   boot.autostart: "false"
-  limits.cpu: "{{ workspace_cpu_limit }}"
+  user.portikus.cpu_limit: "{{ workspace_cpu_limit }}"
+  limits.cpu: "{{ [2 * (workspace_cpu_limit | int), ansible_facts.processor_nproc] | min }}"
+  limits.cpu.allowance: "{{ 100 * (workspace_cpu_limit | int) }}ms/100ms"
   limits.memory: "{{ workspace_memory_limit }}"
   limits.processes: "{{ workspace_process_limit }}"
 devices:

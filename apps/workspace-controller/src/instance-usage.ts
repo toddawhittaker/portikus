@@ -2,15 +2,23 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import {
 	type AddedPackagesResponse,
+	allowanceFor,
 	CpuAllowance,
-	countIncusCpus,
 	type InstanceProcess,
 	type InstanceUsage,
 	incusMbit,
+	isThrottling,
 	parseAptList,
 	type SetInstanceLimitsRequest,
 } from "@portikus/contracts";
 import { errorMessage } from "@portikus/observability";
+import {
+	CPU_ALLOWANCE_KEY,
+	CPU_LIMIT_KEY,
+	cpuLimitKeys,
+	hasOwnCpuLimit,
+	instanceCpuLimit,
+} from "./cpu-limit.js";
 import { parseIncusSize, readInactiveFileBytes } from "./host.js";
 import { IncusError } from "./incus.js";
 import {
@@ -38,9 +46,6 @@ export const ADDED_PACKAGES_MAX_BYTES = 64 * 1024;
 /** How long a command the controller runs inside a container may take before `timeout` ends it. */
 const IN_CONTAINER_SECONDS = 10;
 
-/** The Incus key the resource guard throttles with (ADR 0032). */
-const CPU_ALLOWANCE_KEY = "limits.cpu.allowance";
-
 export async function setCpuAllowance(
 	host: ProviderHost,
 	name: string,
@@ -57,8 +62,9 @@ export async function setCpuAllowance(
 }
 
 /**
- * PATCH cannot remove a config key, so write the instance back as read,
- * with only the allowance changed, guarded by the ETag.
+ * Throttle the instance to `allowance`, or with null give it its full CPU
+ * limit again. PATCH cannot remove a config key, so write the instance back
+ * as read, guarded by the ETag. Returns the instance's status.
  */
 export async function writeCpuAllowance(
 	host: ProviderHost,
@@ -72,13 +78,19 @@ export async function writeCpuAllowance(
 		Instance,
 		signal,
 	);
-	const { [CPU_ALLOWANCE_KEY]: current, ...config } = inst.config ?? {};
-	if ((current ?? null) === allowance) {
-		return inst.status;
-	}
-	if (allowance !== null) {
+	const own = inst.config ?? {};
+	const limit = instanceCpuLimit(own, inst.expanded_config ?? {}, host.hostCpuCount);
+	const config = { ...own };
+	if (allowance !== null && isThrottling(allowance, limit)) {
 		config[CPU_ALLOWANCE_KEY] = allowance;
+	} else if (hasOwnCpuLimit(own)) {
+		// Also brings an own limit written without the other keys up to date.
+		Object.assign(config, cpuLimitKeys(limit, host.hostCpuCount));
+	} else {
+		// The profile's full allowance applies again.
+		delete config[CPU_ALLOWANCE_KEY];
 	}
+	if (sameProps(own, config)) return inst.status;
 	await host.client.putIfMatch(path, { ...writableFields(inst), config }, etag, signal);
 	return inst.status;
 }
@@ -107,18 +119,21 @@ export async function instanceUsage(
 			host.log.warn({ instance: inst.name }, "no memory limit; usage skipped");
 			continue;
 		}
+		const cpuLimit = instanceCpuLimit(inst.config ?? {}, expanded, host.hostCpuCount);
+		const allowance = expanded[CPU_ALLOWANCE_KEY] ?? null;
 		result.push({
 			name: inst.name,
 			cpuUsageNs: Math.max(0, Math.trunc(inst.state?.cpu?.usage ?? 0)),
 			bootMarker: (inst.state?.pid ?? 0) > 0 ? Math.trunc(inst.state?.pid ?? 0) : null,
-			cpuLimit: countIncusCpus(expanded["limits.cpu"]) ?? host.hostCpuCount,
+			cpuLimit,
 			memoryBytes: await workingSetBytes(
 				host,
 				inst.name,
 				inst.state?.memory?.usage ?? 0,
 			),
 			memoryLimitBytes: Math.trunc(memoryLimitBytes),
-			cpuAllowance: expanded[CPU_ALLOWANCE_KEY] ?? null,
+			// The full time slice is not a throttle.
+			cpuAllowance: allowance === allowanceFor(100, cpuLimit) ? null : allowance,
 			rxBytes: counter(inst.state?.network?.eth0?.counters?.bytes_received),
 			txBytes: counter(inst.state?.network?.eth0?.counters?.bytes_sent),
 		});
@@ -159,7 +174,11 @@ export async function instanceOnHost(
 		cgroupDir: `${host.cgroupRoot}/lxc.payload.${scope}`,
 		initPid,
 		idmap: parseIdmap(inst.config?.["volatile.idmap.current"]),
-		cpuLimit: countIncusCpus(inst.expanded_config?.["limits.cpu"]) ?? host.hostCpuCount,
+		cpuLimit: instanceCpuLimit(
+			inst.config ?? {},
+			inst.expanded_config ?? {},
+			host.hostCpuCount,
+		),
 	};
 }
 
@@ -215,7 +234,8 @@ async function workingSetBytes(
 
 /**
  * Set the instance's own limits, never the profile's; Incus applies them
- * live to a running container. Null removes the key so the profile applies.
+ * live to a running container. Null removes the keys so the profile applies.
+ * A throttle below the new CPU limit stays.
  */
 export async function setInstanceLimits(
 	host: ProviderHost,
@@ -231,7 +251,6 @@ export async function setInstanceLimits(
 		);
 	}
 	const wanted: Record<string, string | null> = {
-		"limits.cpu": limits.cpu === null ? null : String(limits.cpu),
 		"limits.memory": limits.memoryMiB === null ? null : `${limits.memoryMiB}MiB`,
 		"limits.processes": limits.processes === null ? null : String(limits.processes),
 	};
@@ -246,6 +265,7 @@ export async function setInstanceLimits(
 		signal,
 	);
 	const config = { ...(inst.config ?? {}) };
+	Object.assign(wanted, cpuChange(host, inst, limits.cpu));
 	let changed = false;
 	for (const [key, value] of Object.entries(wanted)) {
 		if ((config[key] ?? null) === value) continue;
@@ -268,6 +288,30 @@ export async function setInstanceLimits(
 		signal,
 	);
 	host.log.info({ instance: name, ...limits }, "instance limits set");
+}
+
+/** What to set and, with null, remove on the instance for a CPU limit of `cpu`. */
+function cpuChange(
+	host: ProviderHost,
+	inst: Instance,
+	cpu: number | null,
+): Record<string, string | null> {
+	const own = inst.config ?? {};
+	const held = own[CPU_ALLOWANCE_KEY];
+	const limit = instanceCpuLimit(own, inst.expanded_config ?? {}, host.hostCpuCount);
+	const throttle = held !== undefined && isThrottling(held, limit) ? held : null;
+	if (cpu === null) {
+		return {
+			[CPU_LIMIT_KEY]: null,
+			"limits.cpu": null,
+			[CPU_ALLOWANCE_KEY]: throttle,
+		};
+	}
+	const keys = cpuLimitKeys(cpu, host.hostCpuCount);
+	if (throttle !== null && isThrottling(throttle, cpu)) {
+		keys[CPU_ALLOWANCE_KEY] = throttle;
+	}
+	return keys;
 }
 
 /**

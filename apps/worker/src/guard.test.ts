@@ -174,6 +174,27 @@ function harness(opts: {
 	};
 }
 
+// SPEC.md 19.4: a share of 100% is the whole limit, which Incus reports as no throttle.
+test.skipIf(skip)(
+	"a throttle at a 100% share writes nothing tick after tick",
+	async () => {
+		const ws = await insertWorkspace({
+			guard_config: JSON.stringify({ windowMinutes: 5, throttleSharePercent: 100 }),
+		});
+		const h = harness({ instance: ws.instance, busy: () => 1 });
+		await h.tick();
+		await h.steps(8);
+		expect((await row(ws.id)).cpu_throttle).toMatchObject({
+			sharePercent: 100,
+			allowance: "400ms/100ms",
+		});
+		expect(h.allowanceCalls()).toHaveLength(0);
+		expect((await audits(ws.id)).map((a) => a.action)).toEqual([
+			"workspace.cpu_throttled",
+		]);
+	},
+);
+
 test.skipIf(skip)(
 	"a steady 100% workspace is throttled at the first full window, not before",
 	async () => {

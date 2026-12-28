@@ -87,7 +87,7 @@ export interface ControllerClient {
 	growVolumes(name: string, req: GrowVolumesRequest): Promise<GrowVolumesResponse>;
 	/** CPU time and memory of every running instance (ADR 0032). */
 	usage(budgetMs?: number): Promise<InstanceUsage[]>;
-	/** Set a time-slice CPU allowance, or remove it with null (ADR 0032). */
+	/** Set a time-slice CPU allowance, or the full CPU limit with null (ADR 0032). */
 	setCpuAllowance(name: string, allowance: string | null): Promise<void>;
 	/** The heaviest processes of a running instance, short names only (ADR 0037). */
 	processes(name: string, budgetMs?: number): Promise<InstanceProcess[]>;

@@ -83,6 +83,11 @@ export function allowanceFor(sharePercent: number, cpuLimit: number): string {
 	return `${ms}ms/100ms`;
 }
 
+/** Whether a time slice gives less than `cpuLimit` whole CPUs, so it slows anything. */
+export function isThrottling(allowance: string, cpuLimit: number): boolean {
+	return Number.parseInt(allowance, 10) < cpuLimit * 100;
+}
+
 /**
  * The number of CPUs an Incus `limits.cpu` value gives: a count such as "4"
  * or a CPU set such as "0-3" or "0,2,5-6". Null when unset or unreadable.

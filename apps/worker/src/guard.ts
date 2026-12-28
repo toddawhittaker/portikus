@@ -7,6 +7,7 @@ import {
 	type InstanceUsage,
 	idleLift,
 	instanceLimits,
+	isThrottling,
 	latestRun,
 	newRunBetween,
 	SAMPLE_RETENTION_MINUTES,
@@ -527,23 +528,26 @@ export function createGuard(options: GuardOptions): () => Promise<void> {
 		inst: InstanceUsage,
 		wanted: string | null,
 	): Promise<void> {
-		if (inst.cpuAllowance === wanted) {
+		// A share that gives the whole CPU limit is no throttle, and Incus reports none.
+		const allowance =
+			wanted !== null && isThrottling(wanted, inst.cpuLimit) ? wanted : null;
+		if (inst.cpuAllowance === allowance) {
 			gate.clear(id);
 			return;
 		}
 		try {
-			await controller.setCpuAllowance(inst.name, wanted);
+			await controller.setCpuAllowance(inst.name, allowance);
 			gate.clear(id);
 		} catch (e) {
 			const errorCode = controllerErrorCode(e);
 			logger.warn({ workspaceId: id, errorCode }, "cpu allowance write failed");
-			if (gate.recordFailure(id, wanted)) {
+			if (gate.recordFailure(id, allowance)) {
 				await recordAudit(db, {
 					actor: "worker",
 					target: id,
 					action: "workspace.cpu_throttle_failed",
 					result: "failed",
-					metadata: { errorCode, allowance: wanted },
+					metadata: { errorCode, allowance },
 				});
 			}
 		}

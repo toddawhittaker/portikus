@@ -128,7 +128,7 @@ export interface WorkspaceProvider {
 	): Promise<GrowVolumesResponse>;
 	/** CPU time and memory of every running instance, from Incus (ADR 0032). */
 	usage(signal?: AbortSignal): Promise<InstanceUsage[]>;
-	/** Set or, with null, remove `limits.cpu.allowance` (ADR 0032). */
+	/** Throttle to a time slice or, with null, give the full CPU limit again (ADR 0032). */
 	setCpuAllowance(
 		name: string,
 		allowance: string | null,
@@ -191,7 +191,7 @@ export class IncusWorkspaceProvider implements WorkspaceProvider {
 		cgroupRoot?: string;
 		/** Where the host's /proc is mounted; tests point it elsewhere. */
 		procRoot?: string;
-		/** CPUs on the host, for an instance with no `limits.cpu`. */
+		/** CPUs on the host: the most a workspace sees, and the limit when none is set. */
 		hostCpuCount?: number;
 		/** The lvm role's status file; tests point it elsewhere. */
 		thinPoolStatusPath?: string;

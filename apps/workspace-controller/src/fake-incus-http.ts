@@ -105,7 +105,9 @@ const PROFILE_CONFIG: Record<string, string> = {
 	"security.syscalls.intercept.setxattr": "true",
 	"security.guestapi": "false",
 	"boot.autostart": "false",
-	"limits.cpu": "4",
+	"user.portikus.cpu_limit": "4",
+	"limits.cpu": "8",
+	"limits.cpu.allowance": "400ms/100ms",
 	"limits.memory": "6GiB",
 	"limits.processes": "2000",
 };

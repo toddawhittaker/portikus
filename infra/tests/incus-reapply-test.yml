@@ -12,7 +12,9 @@
 - name: Check the workspace profile and bridge are re-applied on every run
   hosts: localhost
   connection: local
-  gather_facts: false
+  # The profile counts the VM's CPUs.
+  gather_facts: true
+  gather_subset: [hardware]
   become: false
 
   vars:
@@ -51,7 +53,9 @@
       security.syscalls.intercept.setxattr: "true"
       security.guestapi: "false"
       boot.autostart: "false"
-      limits.cpu: "{{ workspace_cpu_limit }}"
+      user.portikus.cpu_limit: "{{ workspace_cpu_limit }}"
+      limits.cpu: "{{ [2 * (workspace_cpu_limit | int), ansible_facts.processor_nproc] | min | string }}"
+      limits.cpu.allowance: "{{ 100 * (workspace_cpu_limit | int) }}ms/100ms"
       limits.memory: "{{ workspace_memory_limit }}"
       limits.processes: "{{ workspace_process_limit }}"
     wanted_devices:
