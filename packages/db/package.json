@@ -19,11 +19,11 @@
 	},
 	"dependencies": {
 		"@portikus/contracts": "workspace:*",
-		"kysely": "0.29.9",
+		"kysely": "0.29.10",
 		"pg": "8.23.1"
 	},
 	"devDependencies": {
-		"@types/node": "24.19.4",
+		"@types/node": "24.19.5",
 		"@types/pg": "8.23.1",
 		"vitest": "5.1.2"
 	}

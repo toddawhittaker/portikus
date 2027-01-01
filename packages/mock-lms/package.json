@@ -9,9 +9,9 @@
 		"start": "tsc -b && node dist/main.js"
 	},
 	"dependencies": {
-		"jose": "6.2.18"
+		"jose": "6.3.1"
 	},
 	"devDependencies": {
-		"@types/node": "24.19.4"
+		"@types/node": "24.19.5"
 	}
 }
