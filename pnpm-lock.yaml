@@ -661,8 +661,8 @@ importers:
         specifier: workspace:*
         version: link:../contracts
       nodemailer:
-        specifier: 10.6.1
-        version: 10.6.1
+        specifier: 11.4.1
+        version: 11.4.1
       pino:
         specifier: 10.4.0
         version: 10.4.0
@@ -3454,8 +3454,8 @@ packages:
   node-pty@1.1.0:
     resolution: {integrity: sha512-20JqtutY6JPXTUnL0ij1uad7Qe1baT46lyolh2sSENDd4sTzKZ4nmAFkeAARDKwmlLjPx6XKRlwRUxwjOy+lUg==}
 
-  nodemailer@10.6.1:
-    resolution: {integrity: sha512-d7kfFfS/tR4Aca+SBvRaQ+MXKNv7d2JiRe5TxaRcFT/kYMh4GGPnW9aKksTIEvyEbA7d/7HYWE4YPDEHxzJj/g==}
+  nodemailer@11.4.1:
+    resolution: {integrity: sha512-Vfj6SpGMgdMBoWm9YD3Z90aNNc8Aln5fUYFeaBebKzcAsgTJ1oBqqW/QqtQOHVbBlyMkl+6W/1ms2B7tz7K+zg==}
     engines: {node: '>=20.0.0'}
 
   oauth4webapi@3.8.9:
@@ -7020,7 +7020,7 @@ snapshots:
     dependencies:
       node-addon-api: 7.1.1
 
-  nodemailer@10.6.1: {}
+  nodemailer@11.4.1: {}
 
   oauth4webapi@3.8.9: {}
 
