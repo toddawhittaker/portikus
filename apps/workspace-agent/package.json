@@ -10,23 +10,23 @@
 		"typecheck": "tsc -b"
 	},
 	"dependencies": {
-		"@anthropic-ai/claude-agent-sdk": "0.3.332",
-		"@fastify/websocket": "11.3.7",
+		"@anthropic-ai/claude-agent-sdk": "0.3.358",
+		"@fastify/websocket": "11.3.8",
 		"@portikus/config": "workspace:*",
 		"@portikus/contracts": "workspace:*",
 		"@portikus/observability": "workspace:*",
-		"chokidar": "6.0.0",
-		"fastify": "5.12.8",
-		"ignore": "7.0.17",
+		"chokidar": "6.0.1",
+		"fastify": "5.12.10",
+		"ignore": "7.0.18",
 		"node-pty": "1.1.0",
 		"pyright": "1.1.414",
-		"typescript": "7.0.2",
+		"typescript": "7.1.2",
 		"yazl": "3.3.1",
 		"zod": "4.6.7"
 	},
 	"devDependencies": {
-		"@types/node": "24.19.4",
+		"@types/node": "24.19.5",
 		"@types/yazl": "3.3.1",
-		"tsx": "4.23.15"
+		"tsx": "4.23.16"
 	}
 }
