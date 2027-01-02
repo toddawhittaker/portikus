@@ -1258,6 +1258,96 @@ cannot stay open side by side in one browser (docs/SPEC.md section 24.3).
   same as for any install: key-only, with limits on tries and on new
   connections.
 
+### Optional: edge rules at Cloudflare
+
+Portikus already limits sign-in per address and per account, and limits
+every request that needs no session to 600 a minute per address
+(docs/SPEC.md section 24.13). Those limits are what protect accounts.
+Rules at Cloudflare add one thing: a flood of sign-in traffic stops at
+Cloudflare instead of filling the tunnel and the server's uplink. They
+are optional, and they only apply to installs behind Cloudflare; a
+server on a direct public address relies on Portikus's own limits.
+
+Keep the rules to the routes anyone can reach before signing in, on the
+web address only:
+
+| Route | What it is |
+|---|---|
+| `/auth/*` | Sign-in start, sign-out and password reset |
+| `/dex/*` | The sign-in service's pages and its password form |
+| `/lti/login`, `/lti/launch` | The LMS launch |
+
+Do not put a web application firewall rule set, such as the OWASP Core
+Rule Set, in front of the rest of the site. Students' files, chats and
+terminals carry source code, SQL and shell commands, which those rules
+take for attacks, so students would have saves and commands blocked.
+Leave the preview domain out entirely: it serves whatever students
+build.
+
+Use **Block** as the action, never a challenge (Managed
+Challenge, JS Challenge, Bot Fight Mode or "I'm Under Attack" mode). The
+LMS launch is a form posted from the LMS's own page, and API-key and MCP
+clients are programs, so none of them can answer a challenge.
+
+Cloudflare's Free plan is enough for this section, apart from the
+optional managed rules in step 2. The plan limits below are from
+Cloudflare's WAF documentation as of January 2027.
+
+1. **Rate limit on password attempts (every plan).** Add one
+   rate-limiting rule (Security, WAF, Rate limiting rules). The Free
+   plan allows one rule, counts by IP address only, counts over 10
+   seconds, blocks for 10 seconds, and lets the rule look at the path
+   only, not the host name or the method. This expression works on
+   every plan:
+
+   ```
+   starts_with(http.request.uri.path, "/dex/auth/local/login") or
+   starts_with(http.request.uri.path, "/dex/auth/ldap/login") or
+   starts_with(http.request.uri.path, "/auth/password-reset")
+   ```
+
+   Set it to allow 100 requests in 10 seconds and to block for 10
+   seconds. The threshold is this loose on purpose. A school network
+   often sends a whole lab through one address, so a class signing in
+   at the start of a session looks like one busy client. Because the
+   Free plan cannot match on the method, the count also includes the
+   page loads of the sign-in form, about two or three requests for each
+   sign-in. Portikus's own limits still stop password guessing: 30
+   password attempts per address in 10 minutes and 10 failures per
+   account. They also catch spellings of the path that Cloudflare does
+   not match. The rule covers the whole zone of the web address. When
+   the preview domain is a zone of its own, as in this example, previews
+   are not counted. On Pro and above, add
+   `http.host eq "portikus.kitestringlabs.org" and (...)` around the
+   expression to limit it to the site.
+
+2. **Managed rules (Pro plan and above).** The Cloudflare Managed
+   Ruleset is not on the Free plan. On Pro and above, deploy it
+   (Security, WAF, Managed rules) with a custom filter instead of all
+   incoming requests:
+
+   ```
+   http.host eq "portikus.kitestringlabs.org" and (
+     starts_with(http.request.uri.path, "/auth/") or
+     starts_with(http.request.uri.path, "/dex/") or
+     http.request.uri.path in {"/lti/login" "/lti/launch"})
+   ```
+
+   Leave the OWASP Core Ruleset off. Every plan, the Free plan included,
+   also has Cloudflare's smaller Free Managed Ruleset. Cloudflare's
+   documentation does not say whether it is turned on by itself or
+   whether a Free zone can turn off single rules in it.
+
+3. **Watch the first week.** The Log action, which records a match
+   without blocking it, is available for custom rules only on
+   Enterprise plans. Check Security, Events during the first week of
+   use instead. If anything a real user sent was blocked, narrow the
+   rule that blocked it or turn that rule off.
+
+After any change here, check from a browser outside the school network
+that these still work: a password sign-in, a single sign-on sign-in, a
+launch from the LMS, opening a terminal and opening a preview.
+
 ### Before you install: the backup disk
 
 There is no setting for where backups go: they always go to
